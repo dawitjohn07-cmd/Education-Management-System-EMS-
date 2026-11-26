@@ -1,0 +1,262 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Announcement;
+use App\Models\Message;
+use App\Models\School;
+use App\Models\Student;
+use App\Models\StudentEnrollment;
+use App\Models\Teacher;
+use App\Models\TeacherAssignment;
+use App\Models\User;
+use App\Notifications\EmsMessageNotification;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Validation\Rule;
+
+class CommunicationController extends Controller
+{
+    private const ROLES = ['teacher', 'student', 'parent', 'record_officer', 'director', 'education_officer'];
+
+    public function announcements(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        $schoolIds = $this->accessibleSchoolIds($user);
+        $roleNames = $user->roles()->whereIn('name', self::ROLES)->pluck('name');
+        $announcements = Announcement::query()
+            ->whereIn('school_id', $schoolIds)
+            ->where(function (Builder $query) use ($roleNames): void {
+                foreach ($roleNames as $roleName) {
+                    $query->orWhereJsonContains('audience_roles', $roleName);
+                }
+            })
+            ->with(['school:id,name', 'author:id,name'])
+            ->orderByDesc('published_at')->paginate(25);
+
+        return response()->json($announcements);
+    }
+
+    public function publishAnnouncement(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        $validated = $request->validate([
+            'school_id' => ['required', 'integer', 'exists:schools,id'],
+            'title' => ['required', 'string', 'max:180'],
+            'body' => ['required', 'string', 'max:10000'],
+            'audience_roles' => ['required', 'array', 'min:1', 'max:6'],
+            'audience_roles.*' => ['required', 'distinct', Rule::in(self::ROLES)],
+        ]);
+        abort_unless(
+            ($user->hasRole('director') || $user->hasRole('record_officer'))
+            && $user->hasPermissionTo('announcements.manage'),
+            403,
+        );
+        abort_unless($user->schools()->where('schools.id', $validated['school_id'])->wherePivot('status', 'active')->exists(), 404);
+
+        $announcement = Announcement::query()->create([
+            ...$validated,
+            'created_by' => $user->id,
+            'published_at' => now(),
+        ]);
+        $this->notifySchoolAudience($announcement);
+
+        return response()->json(['data' => $announcement->load(['school:id,name', 'author:id,name'])], 201);
+    }
+
+    public function messages(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        $messages = Message::query()
+            ->where(fn (Builder $query) => $query->where('sender_id', $user->id)->orWhere('recipient_id', $user->id))
+            ->with(['school:id,name', 'student:id,registration_number,first_name,last_name', 'sender:id,name', 'recipient:id,name'])
+            ->orderByDesc('created_at')->paginate(50);
+
+        return response()->json($messages);
+    }
+
+    public function recipients(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        abort_unless($user->hasRole('teacher') || $user->hasRole('student') || $user->hasRole('parent'), 403);
+        $validated = $request->validate(['student_id' => ['required', 'integer', 'exists:students,id']]);
+        $student = Student::query()->with('parents.user')->findOrFail($validated['student_id']);
+        $enrollment = StudentEnrollment::query()->where('student_id', $student->id)
+            ->where('status', 'active')->orderByDesc('academic_year_id')->firstOrFail();
+
+        $recipients = collect();
+        if ($user->hasRole('teacher')) {
+            $teacher = $user->teacherProfile;
+            abort_unless($teacher !== null && $teacher->status === 'active'
+                && (int) $teacher->school_id === (int) $student->school_id
+                && $user->schools()->where('schools.id', $student->school_id)->wherePivot('status', 'active')->exists()
+                && $this->teacherAssignedToEnrollment($teacher, $enrollment), 404);
+            if ($student->user !== null) {
+                $recipients->push(['id' => $student->user->id, 'name' => $student->user->name, 'role' => 'student']);
+            }
+            foreach ($student->parents as $parent) {
+                $recipients->push(['id' => $parent->user->id, 'name' => $parent->user->name, 'role' => 'parent']);
+            }
+        } else {
+            $isStudent = $user->hasRole('student') && (int) $student->user_id === (int) $user->id;
+            $isParent = $user->hasRole('parent') && $user->parentProfile?->students()->whereKey($student->id)->exists();
+            abort_unless($isStudent || $isParent, 404);
+            $teacherIds = TeacherAssignment::query()
+                ->whereHas('classSubject', fn (Builder $query) => $query->where('section_id', $enrollment->section_id))
+                ->whereHas('teacher', fn (Builder $query) => $query->where('school_id', $student->school_id)->where('status', 'active'))
+                ->whereHas('teacher.user.schools', fn (Builder $query) => $query
+                    ->where('schools.id', $student->school_id)
+                    ->where('school_user.status', 'active'))
+                ->with('teacher.user:id,name')->get()
+                ->map(fn (TeacherAssignment $assignment): ?array => $assignment->teacher?->user === null ? null : [
+                    'id' => $assignment->teacher->user->id,
+                    'name' => $assignment->teacher->user->name,
+                    'role' => 'teacher',
+                ])->filter()->unique('id')->values();
+            $recipients = $teacherIds;
+        }
+
+        return response()->json(['data' => $recipients->unique('id')->values()]);
+    }
+
+    public function sendMessage(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        abort_unless($user->hasRole('teacher') || $user->hasRole('student') || $user->hasRole('parent'), 403);
+        $validated = $request->validate([
+            'student_id' => ['required', 'integer', 'exists:students,id'],
+            'recipient_id' => ['required', 'integer', 'exists:users,id'],
+            'body' => ['required', 'string', 'max:5000'],
+        ]);
+        $student = Student::query()->findOrFail($validated['student_id']);
+        $enrollment = StudentEnrollment::query()->where('student_id', $student->id)
+            ->where('status', 'active')->orderByDesc('academic_year_id')->firstOrFail();
+        $recipient = User::query()->findOrFail($validated['recipient_id']);
+        $this->assertParticipantsMayCommunicate($user, $recipient, $student, $enrollment);
+
+        $message = Message::query()->create([
+            'school_id' => $student->school_id,
+            'student_id' => $student->id,
+            'section_id' => $enrollment->section_id,
+            'sender_id' => $user->id,
+            'recipient_id' => $recipient->id,
+            'body' => $validated['body'],
+        ]);
+        $recipient->notify(new EmsMessageNotification(
+            'new_message',
+            'New school message',
+            'You received a message about '.$student->first_name.' '.$student->last_name.'.',
+            (int) $message->id,
+        ));
+
+        return response()->json(['data' => $message->load(['school:id,name', 'student:id,registration_number,first_name,last_name', 'sender:id,name', 'recipient:id,name'])], 201);
+    }
+
+    public function markMessageRead(Request $request, Message $message): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        abort_unless((int) $message->recipient_id === (int) $user->id, 404);
+        $message->forceFill(['read_at' => now()])->save();
+
+        return response()->json(['message' => 'Message marked as read.']);
+    }
+
+    /** @return list<int> */
+    private function accessibleSchoolIds(User $user): array
+    {
+        $schoolIds = $user->schools()->wherePivot('status', 'active')->pluck('schools.id')->all();
+        if ($user->hasRole('student') && $user->studentProfile !== null) {
+            $schoolIds[] = (int) $user->studentProfile->school_id;
+        }
+        if ($user->hasRole('parent') && $user->parentProfile !== null) {
+            $schoolIds = [...$schoolIds, ...$user->parentProfile->students()->pluck('students.school_id')->map(fn ($id): int => (int) $id)->all()];
+        }
+        $officer = $user->educationOfficerProfile;
+        if ($user->hasRole('education_officer') && $user->hasPermissionTo('reports.view_region') && $officer !== null) {
+            if ($officer->access_level === 'global') {
+                $schoolIds = [...$schoolIds, ...School::query()->pluck('id')->map(fn ($id): int => (int) $id)->all()];
+            } elseif ($officer->access_level === 'regional' && $officer->region_id !== null) {
+                $schoolIds = [...$schoolIds, ...School::query()->where('region_id', $officer->region_id)->pluck('id')->map(fn ($id): int => (int) $id)->all()];
+            } elseif ($officer->access_level === 'school' && $officer->school_id !== null) {
+                $schoolIds[] = (int) $officer->school_id;
+            }
+        }
+
+        return array_values(array_unique(array_map('intval', $schoolIds)));
+    }
+
+    private function assertParticipantsMayCommunicate(User $sender, User $recipient, Student $student, StudentEnrollment $enrollment): void
+    {
+        $teacherUser = null;
+        $otherParty = null;
+        $teacherIsSender = $sender->hasRole('teacher') && ! $recipient->hasRole('teacher');
+        if ($teacherIsSender) {
+            $teacher = $sender->teacherProfile;
+            abort_unless($teacher !== null && $teacher->status === 'active'
+                && (int) $teacher->school_id === (int) $student->school_id
+                && $sender->schools()->where('schools.id', $student->school_id)->wherePivot('status', 'active')->exists()
+                && $this->teacherAssignedToEnrollment($teacher, $enrollment), 404);
+            $isLinkedStudent = (int) $student->user_id === (int) $recipient->id;
+            $isLinkedParent = $recipient->hasRole('parent')
+                && $recipient->parentProfile?->students()->whereKey($student->id)->exists();
+            abort_unless($isLinkedStudent || $isLinkedParent, 404);
+            $teacherUser = $sender;
+            $otherParty = $recipient;
+        } else {
+            abort_unless($recipient->hasRole('teacher'), 403);
+            $teacher = $recipient->teacherProfile;
+            abort_unless($teacher !== null && $teacher->status === 'active'
+                && (int) $teacher->school_id === (int) $student->school_id
+                && $recipient->schools()->where('schools.id', $student->school_id)->wherePivot('status', 'active')->exists()
+                && $this->teacherAssignedToEnrollment($teacher, $enrollment), 404);
+            $isStudent = $sender->hasRole('student') && (int) $student->user_id === (int) $sender->id;
+            $isParent = $sender->hasRole('parent') && $sender->parentProfile?->students()->whereKey($student->id)->exists();
+            abort_unless($isStudent || $isParent, 404);
+            $teacherUser = $recipient;
+            $otherParty = $sender;
+        }
+
+        abort_unless($teacherUser instanceof User && $otherParty instanceof User, 404);
+    }
+
+    private function teacherAssignedToEnrollment(Teacher $teacher, StudentEnrollment $enrollment): bool
+    {
+        return TeacherAssignment::query()->where('teacher_id', $teacher->id)
+            ->whereHas('classSubject', fn (Builder $query) => $query
+                ->where('section_id', $enrollment->section_id)
+                ->whereHas('subject', fn (Builder $subject) => $subject->where('school_id', $teacher->school_id)))
+            ->exists();
+    }
+
+    private function notifySchoolAudience(Announcement $announcement): void
+    {
+        $schoolId = (int) $announcement->school_id;
+        $recipientIds = collect();
+        foreach ($announcement->audience_roles as $roleName) {
+            $query = User::query()->whereHas('roles', fn (Builder $role) => $role->where('name', $roleName));
+            $query->where(function (Builder $scope) use ($schoolId): void {
+                $scope->whereHas('schools', fn (Builder $schools) => $schools->where('schools.id', $schoolId)->where('school_user.status', 'active'))
+                    ->orWhereHas('studentProfile', fn (Builder $student) => $student->where('school_id', $schoolId))
+                    ->orWhereHas('parentProfile.students', fn (Builder $student) => $student->where('students.school_id', $schoolId));
+            });
+            $recipientIds = $recipientIds->merge($query->pluck('users.id'));
+        }
+
+        $recipients = User::query()->whereIn('id', $recipientIds->unique())->get();
+        Notification::send($recipients, new EmsMessageNotification(
+            'announcement_published',
+            $announcement->title,
+            $announcement->body,
+            (int) $announcement->id,
+        ));
+    }
+}

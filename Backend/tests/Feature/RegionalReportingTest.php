@@ -1,0 +1,616 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Assessment;
+use App\Models\AssessmentMark;
+use App\Models\EducationOfficer;
+use App\Models\Region;
+use App\Models\RegionalReportingAuditEvent;
+use App\Models\RegionalReportingPeriod;
+use App\Models\RegionalSubject;
+use App\Models\SchoolTermReportingPeriod;
+use App\Models\Student;
+use App\Models\StudentEnrollment;
+use App\Models\StudentMobilityRequest;
+use App\Models\Subject;
+use App\Models\Term;
+use App\Models\User;
+use Database\Seeders\EmsAccessControlSeeder;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Tests\Support\CreatesAttendanceScenario;
+use Tests\TestCase;
+
+class RegionalReportingTest extends TestCase
+{
+    use CreatesAttendanceScenario;
+    use DatabaseTransactions;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(EmsAccessControlSeeder::class);
+    }
+
+    public function test_education_officer_can_manage_periods_only_in_authorized_region(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $officer = $this->createOfficer($scenario['school']->region);
+        $other = $this->createAttendanceScenario();
+
+        $response = $this->actingAs($officer, 'sanctum')->postJson('/api/regional-reporting/periods', [
+            'region_id' => $scenario['school']->region_id,
+            'label' => 'Semester A', 'starts_on' => '2026-09-01', 'ends_on' => '2026-12-31',
+        ])->assertCreated();
+        $periodId = (int) $response->json('data.id');
+        $this->termFor($scenario);
+
+        $this->actingAs($officer, 'sanctum')->postJson('/api/regional-reporting/periods', [
+            'region_id' => $scenario['school']->region_id, 'label' => 'Invalid dates',
+            'starts_on' => '2026-12-31', 'ends_on' => '2026-09-01',
+        ])->assertUnprocessable()->assertJsonValidationErrors('ends_on');
+
+        $this->assertDatabaseHas('regional_reporting_audit_events', [
+            'actor_user_id' => $officer->id, 'action' => 'period.created',
+            'region_id' => $scenario['school']->region_id,
+        ]);
+        $createdEvent = RegionalReportingAuditEvent::query()->where('action', 'period.created')->firstOrFail();
+        $this->assertSame('Semester A', $createdEvent->new_values['label']);
+        $this->assertNotNull($createdEvent->created_at);
+        $this->actingAs($officer, 'sanctum')->putJson('/api/regional-reporting/periods/'.$periodId, [
+            'label' => 'Semester A archived', 'starts_on' => '2026-09-01', 'ends_on' => '2026-12-31', 'status' => 'archived',
+        ])->assertOk();
+        $this->assertDatabaseHas('regional_reporting_audit_events', [
+            'actor_user_id' => $officer->id, 'action' => 'period.archived', 'regional_reporting_period_id' => $periodId,
+        ]);
+        $archivedEvent = RegionalReportingAuditEvent::query()->where('action', 'period.archived')->firstOrFail();
+        $this->assertSame('active', $archivedEvent->old_values['status']);
+        $this->assertSame('archived', $archivedEvent->new_values['status']);
+        $otherOfficer = $this->createOfficer($other['school']->region);
+        $this->actingAs($otherOfficer, 'sanctum')->getJson('/api/regional-reporting/periods/'.$periodId.'/summary')->assertForbidden();
+        $this->actingAs($officer, 'sanctum')->getJson('/api/regional-reporting/periods/'.$periodId.'/unmapped-terms')
+            ->assertOk()->assertJsonPath('data.0.exclusion_reason', 'not included: period not mapped');
+        $sameRegionSchool = $this->createAttendanceScenario();
+        $sameRegionSchool['school']->forceFill(['region_id' => $scenario['school']->region_id])->save();
+        $schoolOfficer = $this->createOfficer($scenario['school']->region);
+        $schoolOfficer->educationOfficerProfile->forceFill([
+            'access_level' => 'school', 'school_id' => $scenario['school']->id,
+        ])->save();
+        $this->actingAs($schoolOfficer, 'sanctum')->getJson('/api/regional-reporting/periods')->assertOk()
+            ->assertJsonPath('data.can_manage', false);
+        $this->actingAs($schoolOfficer, 'sanctum')->getJson('/api/regional-reporting/periods/'.$periodId.'/summary')
+            ->assertOk()->assertJsonPath('data.enrollment.total', 1);
+        $this->actingAs($schoolOfficer, 'sanctum')->getJson('/api/regional-reporting/periods/'.$periodId.'/summary?school_id='.$sameRegionSchool['school']->id)
+            ->assertNotFound();
+        $this->actingAs($schoolOfficer, 'sanctum')->postJson('/api/regional-reporting/periods', [
+            'region_id' => $scenario['school']->region_id, 'label' => 'Not allowed',
+            'starts_on' => '2027-01-01', 'ends_on' => '2027-06-30',
+        ])->assertForbidden();
+        $this->actingAs($officer, 'sanctum')->postJson('/api/regional-reporting/periods', [
+            'region_id' => $other['school']->region_id,
+            'label' => 'Outside', 'starts_on' => '2026-09-01', 'ends_on' => '2026-12-31',
+        ])->assertForbidden();
+        $this->assertSame(1, RegionalReportingAuditEvent::query()->where('action', 'period.created')->count());
+        $this->assertSame('Semester A', $response->json('data.label'));
+    }
+
+    public function test_system_admin_and_record_officer_cannot_manage_regional_periods_or_mappings(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $officer = $this->createOfficer($scenario['school']->region);
+        $period = $this->createPeriod($officer, (int) $scenario['school']->region_id);
+        $systemAdmin = User::factory()->create();
+        $this->assignRole($systemAdmin, 'system_admin', 'System Admin');
+        $this->actingAs($systemAdmin, 'sanctum')->getJson('/api/regional-reporting/periods')->assertForbidden();
+        $this->actingAs($systemAdmin, 'sanctum')->getJson('/api/regional-reporting/periods/'.$period->id.'/summary')->assertForbidden();
+
+        $recordOfficer = User::factory()->create();
+        $this->assignRole($recordOfficer, 'record_officer', 'Record Officer');
+        $recordOfficer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+        $this->actingAs($recordOfficer, 'sanctum')->getJson('/api/regional-reporting/periods')->assertForbidden();
+
+        $term = $this->termFor($scenario);
+        $otherRoles = [$scenario['teacher_user']];
+        foreach (['student' => 'Student', 'parent' => 'Parent'] as $role => $label) {
+            $user = User::factory()->create();
+            $this->assignRole($user, $role, $label);
+            $otherRoles[] = $user;
+        }
+        foreach ([$systemAdmin, $recordOfficer, ...$otherRoles] as $user) {
+            $this->actingAs($user, 'sanctum')->putJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/terms/'.$term->id, [
+                'regional_reporting_period_id' => $period->id,
+            ])->assertForbidden();
+        }
+    }
+
+    public function test_regional_subject_catalog_and_school_mappings_enforce_roles_scope_and_audit(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $outside = $this->createAttendanceScenario();
+        $officer = $this->createOfficer($scenario['school']->region);
+
+        $created = $this->actingAs($officer, 'sanctum')->postJson('/api/regional-reporting/subjects', [
+            'region_id' => $scenario['school']->region_id, 'name' => 'Regional Mathematics', 'code' => 'MATH-R',
+        ])->assertCreated()->json('data');
+        $regionalSubject = RegionalSubject::query()->findOrFail($created['regional_subject_id']);
+        $this->actingAs($officer, 'sanctum')->postJson('/api/regional-reporting/subjects', [
+            'region_id' => $outside['school']->region_id, 'name' => 'Outside subject', 'code' => 'OUT-1',
+        ])->assertForbidden();
+
+        $this->actingAs($officer, 'sanctum')->putJson('/api/regional-reporting/subjects/'.$regionalSubject->id, [
+            'name' => 'Regional Mathematics Updated', 'code' => 'MATH-R2', 'status' => 'inactive',
+        ])->assertOk();
+        $this->assertDatabaseHas('regional_reporting_audit_events', [
+            'actor_user_id' => $officer->id, 'region_id' => $scenario['school']->region_id,
+            'action' => 'regional_subject.deactivated',
+        ]);
+        $catalogEvent = RegionalReportingAuditEvent::query()->where('action', 'regional_subject.deactivated')->firstOrFail();
+        $this->assertSame('Regional Mathematics', $catalogEvent->old_values['name']);
+        $this->assertSame('Regional Mathematics Updated', $catalogEvent->new_values['name']);
+        $this->actingAs($officer, 'sanctum')->putJson('/api/regional-reporting/subjects/'.$regionalSubject->id, [
+            'name' => $regionalSubject->name, 'code' => $regionalSubject->code, 'status' => 'active',
+        ])->assertOk();
+        $this->assertDatabaseHas('regional_reporting_audit_events', [
+            'actor_user_id' => $officer->id, 'action' => 'regional_subject.activated', 'region_id' => $scenario['school']->region_id,
+        ]);
+        $activationEvent = RegionalReportingAuditEvent::query()->where('action', 'regional_subject.activated')->firstOrFail();
+        $this->assertSame('inactive', $activationEvent->old_values['status']);
+        $this->assertSame('active', $activationEvent->new_values['status']);
+
+        $schoolOfficer = $this->createOfficer($scenario['school']->region);
+        $schoolOfficer->educationOfficerProfile->forceFill(['access_level' => 'school', 'school_id' => $scenario['school']->id, 'region_id' => null])->save();
+        $this->actingAs($schoolOfficer, 'sanctum')->postJson('/api/regional-reporting/subjects', [
+            'region_id' => $scenario['school']->region_id, 'name' => 'School-scope allowed', 'code' => 'SCOPE-1',
+        ])->assertCreated();
+        $this->actingAs($schoolOfficer, 'sanctum')->postJson('/api/regional-reporting/subjects', [
+            'region_id' => $outside['school']->region_id, 'name' => 'School-scope denied', 'code' => 'SCOPE-2',
+        ])->assertForbidden();
+
+        $director = $this->directorFor($scenario['school']);
+        $localSubject = $scenario['section']->classSubjects()->with('subject')->firstOrFail()->subject;
+        $activeCatalog = $this->createRegionalSubject($officer, $scenario['school']->region, 'Math Catalog', 'MATH-1');
+        $this->actingAs($director, 'sanctum')->putJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/subjects/'.$localSubject->id, [
+            'regional_subject_id' => $activeCatalog->id,
+        ])->assertOk();
+        $mappingEvent = RegionalReportingAuditEvent::query()->where('action', 'school_subject.mapped')->firstOrFail();
+        $this->assertSame($director->id, $mappingEvent->actor_user_id);
+        $this->assertSame($localSubject->id, $mappingEvent->new_values['subject_id']);
+        $this->assertSame($activeCatalog->id, $mappingEvent->new_values['regional_subject_id']);
+        $this->assertSame($localSubject->name, $mappingEvent->new_values['subject_name']);
+        $this->assertSame($activeCatalog->code, $mappingEvent->new_values['regional_subject_code']);
+
+        $this->actingAs($director, 'sanctum')->putJson('/api/regional-reporting/schools/'.$outside['school']->id.'/subjects/'.$localSubject->id, [
+            'regional_subject_id' => $activeCatalog->id,
+        ])->assertNotFound();
+        $outsideCatalog = $this->createRegionalSubject($this->createOfficer($outside['school']->region), $outside['school']->region,
+            'Outside Mathematics', 'MATH-OUT');
+        $this->actingAs($director, 'sanctum')->putJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/subjects/'.$localSubject->id, [
+            'regional_subject_id' => $outsideCatalog->id,
+        ])->assertForbidden();
+
+        $replacementCatalog = $this->createRegionalSubject($officer, $scenario['school']->region, 'Replacement Math', 'MATH-REPLACEMENT');
+        $this->actingAs($director, 'sanctum')->putJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/subjects/'.$localSubject->id, [
+            'regional_subject_id' => $replacementCatalog->id,
+        ])->assertOk();
+        $remapEvent = RegionalReportingAuditEvent::query()->where('action', 'school_subject.remapped')->firstOrFail();
+        $this->assertSame($activeCatalog->id, $remapEvent->old_values['regional_subject_id']);
+        $this->assertSame($replacementCatalog->id, $remapEvent->new_values['regional_subject_id']);
+        $this->assertSame($activeCatalog->code, $remapEvent->old_values['regional_subject_code']);
+        $this->assertSame($replacementCatalog->code, $remapEvent->new_values['regional_subject_code']);
+        $this->actingAs($director, 'sanctum')->deleteJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/subjects/'.$localSubject->id)
+            ->assertOk();
+        $this->assertDatabaseMissing('school_subject_regional_subjects', ['subject_id' => $localSubject->id]);
+        $unmapEvent = RegionalReportingAuditEvent::query()->where('action', 'school_subject.unmapped')->firstOrFail();
+        $this->assertSame($replacementCatalog->id, $unmapEvent->old_values['regional_subject_id']);
+        $this->assertNull($unmapEvent->new_values);
+
+        $recordOfficer = User::factory()->create();
+        $this->assignRole($recordOfficer, 'record_officer', 'Record Officer');
+        $this->actingAs($recordOfficer, 'sanctum')->getJson('/api/regional-reporting/subjects')->assertForbidden();
+        $this->actingAs($recordOfficer, 'sanctum')->getJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/subject-mappings')->assertForbidden();
+        foreach (['teacher' => 'Teacher', 'student' => 'Student', 'parent' => 'Parent'] as $role => $label) {
+            $user = User::factory()->create();
+            $this->assignRole($user, $role, $label);
+            $this->actingAs($user, 'sanctum')->getJson('/api/regional-reporting/subjects')->assertForbidden();
+            $this->actingAs($user, 'sanctum')->getJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/subject-mappings')->assertForbidden();
+        }
+        $systemAdmin = User::factory()->create();
+        $this->assignRole($systemAdmin, 'system_admin', 'System Admin');
+        $this->actingAs($systemAdmin, 'sanctum')->getJson('/api/regional-reporting/subjects')->assertForbidden();
+        $this->actingAs($systemAdmin, 'sanctum')->getJson('/api/regional-reporting/periods/'.$this->createPeriod($officer, (int) $scenario['school']->region_id)->id.'/summary')->assertForbidden();
+    }
+
+    public function test_regional_subject_mapping_combines_only_explicit_matches_and_reports_unmapped_subjects(): void
+    {
+        $first = $this->createAttendanceScenario();
+        $second = $this->createAttendanceScenario();
+        $third = $this->createAttendanceScenario();
+        $second['school']->forceFill(['region_id' => $first['school']->region_id])->save();
+        $third['school']->forceFill(['region_id' => $first['school']->region_id])->save();
+        $officer = $this->createOfficer($first['school']->region);
+        $director = $this->directorFor($first['school']);
+        $director->schools()->attach($second['school'], ['position' => 'Director', 'status' => 'active']);
+        $director->schools()->attach($third['school'], ['position' => 'Director', 'status' => 'active']);
+        $period = $this->createPeriod($officer, (int) $first['school']->region_id);
+        $firstTerm = $this->termFor($first);
+        $secondTerm = $this->termFor($second);
+        $thirdTerm = $this->termFor($third);
+        $firstAssessment = $this->publishedAssessment($first, $firstTerm, 16);
+        $secondAssessment = $this->publishedAssessment($second, $secondTerm, 12);
+        $thirdAssessment = $this->publishedAssessment($third, $thirdTerm, 10);
+        $firstLocal = Subject::query()->findOrFail($firstAssessment->subject_id);
+        $secondLocal = Subject::query()->findOrFail($secondAssessment->subject_id);
+        $secondLocal->update(['name' => $firstLocal->name, 'code' => $firstLocal->code]);
+        $thirdLocal = Subject::query()->findOrFail($thirdAssessment->subject_id);
+        $thirdLocal->update(['name' => $firstLocal->name, 'code' => $firstLocal->code]);
+        $sharedSubject = $this->createRegionalSubject($officer, $first['school']->region, 'Shared Mathematics', 'SH-MATH');
+        $this->mapSchoolSubject($director, $first['school'], $firstLocal, $sharedSubject);
+        $this->mapSchoolSubject($director, $second['school'], $secondLocal, $sharedSubject);
+        $unmappedLocal = $thirdLocal;
+        $this->map($director, $first['school']->id, $firstTerm->id, $period->id);
+        $this->map($director, $second['school']->id, $secondTerm->id, $period->id);
+        $this->map($director, $third['school']->id, $thirdTerm->id, $period->id);
+        $response = $this->actingAs($officer, 'sanctum')->getJson('/api/regional-reporting/periods/'.$period->id.'/summary')->assertOk();
+
+        $this->assertCount(1, $response->json('data.regional_subjects'));
+        $this->assertSame($sharedSubject->id, $response->json('data.regional_subjects.0.regional_subject_id'));
+        $this->assertSame(2, $response->json('data.regional_subjects.0.student_count'));
+        $this->assertEquals(70.0, $response->json('data.regional_subjects.0.average_percent'));
+        $this->assertSame($firstLocal->id, $firstAssessment->fresh()->subject_id);
+        $this->assertSame($secondLocal->id, $secondAssessment->fresh()->subject_id);
+        $this->assertContains($unmappedLocal->id, collect($response->json('data.unmapped_subjects'))->pluck('subject_id')->all());
+        $unmapped = collect($response->json('data.unmapped_subjects'))->firstWhere('subject_id', $unmappedLocal->id);
+        $this->assertSame('not included: subject not mapped to regional subject', $unmapped['exclusion_reason']);
+
+        $csv = $this->actingAs($officer, 'sanctum')->get('/api/regional-reporting/periods/'.$period->id.'/export')->assertOk()->streamedContent();
+        $this->assertStringNotContainsString($first['student']->registration_number, $csv);
+        $this->assertStringNotContainsString($second['student']->registration_number, $csv);
+        $this->assertStringContainsString('Shared Mathematics', $csv);
+
+        $this->actingAs($officer, 'sanctum')->putJson('/api/regional-reporting/subjects/'.$sharedSubject->id, [
+            'name' => $sharedSubject->name, 'code' => $sharedSubject->code, 'status' => 'inactive',
+        ])->assertOk();
+        $inactiveReport = $this->actingAs($officer, 'sanctum')->getJson('/api/regional-reporting/periods/'.$period->id.'/summary')->assertOk();
+        $this->assertSame([], $inactiveReport->json('data.regional_subjects'));
+        $this->assertSame(2, collect($inactiveReport->json('data.unmapped_subjects'))->where('exclusion_reason', 'not included: regional subject inactive')->count());
+    }
+
+    public function test_director_maps_only_own_school_terms_to_periods_in_its_region(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $outside = $this->createAttendanceScenario();
+        $director = $this->directorFor($scenario['school']);
+        $officer = $this->createOfficer($scenario['school']->region);
+        $period = $this->createPeriod($officer, (int) $scenario['school']->region_id);
+        $term = $this->termFor($scenario);
+
+        $this->actingAs($director, 'sanctum')->putJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/terms/'.$term->id, [
+            'regional_reporting_period_id' => $period->id,
+        ])->assertOk();
+
+        $this->assertDatabaseHas('school_term_reporting_periods', [
+            'term_id' => $term->id, 'school_id' => $scenario['school']->id,
+            'region_id' => $scenario['school']->region_id, 'regional_reporting_period_id' => $period->id,
+        ]);
+        $this->assertDatabaseHas('regional_reporting_audit_events', [
+            'actor_user_id' => $director->id, 'action' => 'school_term.mapped', 'term_id' => $term->id,
+        ]);
+        $mappedEvent = RegionalReportingAuditEvent::query()->where('action', 'school_term.mapped')->firstOrFail();
+        $this->assertNull($mappedEvent->old_values);
+        $this->assertSame($period->id, $mappedEvent->new_values['regional_reporting_period_id']);
+        $this->assertNotNull($mappedEvent->created_at);
+        $this->actingAs($director, 'sanctum')->putJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/terms/'.$term->id, [
+            'regional_reporting_period_id' => $period->id,
+        ])->assertOk();
+        $this->assertSame(1, SchoolTermReportingPeriod::query()->where('term_id', $term->id)->count());
+        $this->assertDatabaseHas('regional_reporting_audit_events', [
+            'actor_user_id' => $director->id, 'action' => 'school_term.remapped', 'term_id' => $term->id,
+        ]);
+        $remappedEvent = RegionalReportingAuditEvent::query()->where('action', 'school_term.remapped')->firstOrFail();
+        $this->assertSame($period->id, $remappedEvent->new_values['regional_reporting_period_id']);
+        $this->assertNotNull($remappedEvent->created_at);
+        $this->actingAs($director, 'sanctum')->putJson('/api/regional-reporting/schools/'.$outside['school']->id.'/terms/'.$this->termFor($outside)->id, [
+            'regional_reporting_period_id' => $period->id,
+        ])->assertNotFound();
+        $this->actingAs($director, 'sanctum')->putJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/terms/'.$term->id, [
+            'regional_reporting_period_id' => $this->createPeriod($this->createOfficer($outside['school']->region), (int) $outside['school']->region_id)->id,
+        ])->assertForbidden();
+        $this->actingAs($director, 'sanctum')->deleteJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/terms/'.$term->id)
+            ->assertOk();
+        $this->assertDatabaseMissing('school_term_reporting_periods', ['term_id' => $term->id]);
+        $unmappedEvent = RegionalReportingAuditEvent::query()->where('action', 'school_term.unmapped')->firstOrFail();
+        $this->assertSame($director->id, $unmappedEvent->actor_user_id);
+        $this->assertSame($period->id, $unmappedEvent->old_values['regional_reporting_period_id']);
+        $this->assertNull($unmappedEvent->new_values);
+        $this->actingAs($director, 'sanctum')->deleteJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/terms/'.$term->id)
+            ->assertOk();
+        $this->assertDatabaseMissing('school_term_reporting_periods', ['term_id' => $term->id]);
+        $unmappedEvent = RegionalReportingAuditEvent::query()->where('action', 'school_term.unmapped')->firstOrFail();
+        $this->assertSame($director->id, $unmappedEvent->actor_user_id);
+        $this->assertSame($period->id, $unmappedEvent->old_values['regional_reporting_period_id']);
+        $this->assertNull($unmappedEvent->new_values);
+    }
+
+    public function test_regional_average_weights_unique_students_and_csv_excludes_identifiers(): void
+    {
+        $first = $this->createAttendanceScenario();
+        $second = $this->createAttendanceScenario();
+        $second['school']->forceFill(['region_id' => $first['school']->region_id])->save();
+        $officer = $this->createOfficer($first['school']->region);
+        $director = $this->directorFor($first['school']);
+        $director->schools()->attach($second['school'], ['position' => 'Director', 'status' => 'active']);
+        $period = $this->createPeriod($officer, (int) $first['school']->region_id);
+        $firstTerm = $this->termFor($first);
+        $secondTerm = $this->termFor($second);
+        Term::query()->create(['academic_year_id' => $second['academic_year']->id, 'name' => 'Not mapped', 'sequence' => 2,
+            'starts_on' => '2026-09-01', 'ends_on' => '2026-12-31', 'status' => 'active']);
+        $firstAssessment = $this->publishedAssessment($first, $firstTerm, 16);
+        $secondAssessment = $this->publishedAssessment($second, $secondTerm, 12);
+        $firstLocal = Subject::query()->findOrFail($firstAssessment->subject_id);
+        $secondLocal = Subject::query()->findOrFail($secondAssessment->subject_id);
+        $firstRegionalSubject = $this->createRegionalSubject($officer, $first['school']->region, 'Regional '.$firstLocal->name, 'R-'.$firstLocal->code);
+        $secondRegionalSubject = $this->createRegionalSubject($officer, $first['school']->region, 'Regional '.$secondLocal->name, 'R-'.$secondLocal->code);
+        $this->mapSchoolSubject($director, $first['school'], $firstLocal, $firstRegionalSubject);
+        $this->mapSchoolSubject($director, $second['school'], $secondLocal, $secondRegionalSubject);
+        $students = [$first['student'], $second['student']];
+
+        foreach ([1, 2] as $index) {
+            $student = Student::factory()->for($second['school'])->create();
+            $students[] = $student;
+            $enrollment = StudentEnrollment::query()->create([
+                'student_id' => $student->id, 'academic_year_id' => $second['academic_year']->id,
+                'school_class_id' => $second['section']->school_class_id, 'section_id' => $second['section']->id,
+                'enrolled_on' => '2026-09-01', 'status' => 'active',
+            ]);
+            AssessmentMark::query()->create(['assessment_id' => $secondAssessment->id, 'student_enrollment_id' => $enrollment->id,
+                'entered_by' => $second['teacher_user']->id, 'marks_obtained' => 12]);
+        }
+
+        $this->map($director, $first['school']->id, $firstTerm->id, $period->id);
+        $this->map($director, $second['school']->id, $secondTerm->id, $period->id);
+        $response = $this->actingAs($officer, 'sanctum')->getJson('/api/regional-reporting/periods/'.$period->id.'/summary')->assertOk();
+
+        $regionalSubjects = collect($response->json('data.regional_subjects'))->keyBy('subject_name');
+        $firstSubjectName = 'Regional '.$firstLocal->name;
+        $secondSubjectName = 'Regional '.$secondLocal->name;
+        $this->assertCount(2, $regionalSubjects);
+        $this->assertSame(1, $regionalSubjects[$firstSubjectName]['student_count']);
+        $this->assertEquals(80.0, $regionalSubjects[$firstSubjectName]['average_percent']);
+        $this->assertSame(3, $regionalSubjects[$secondSubjectName]['student_count']);
+        $this->assertEquals(60.0, $regionalSubjects[$secondSubjectName]['average_percent']);
+        $this->assertSame(4, collect($response->json('data.regional_subjects'))->sum('student_count'));
+        $this->assertSame(4, $response->json('data.enrollment.total'));
+        $this->assertSame('not included: period not mapped', $response->json('data.unmapped_terms.0.exclusion_reason'));
+        $csv = $this->actingAs($officer, 'sanctum')->get('/api/regional-reporting/periods/'.$period->id.'/export')->assertOk()->streamedContent();
+        foreach ($students as $student) {
+            $this->assertStringNotContainsString($student->registration_number, $csv);
+            $this->assertStringNotContainsString($student->first_name, $csv);
+        }
+        $this->assertSame(['Scope', 'School', 'Subject', 'Student count', 'Average percentage'], str_getcsv(strtok($csv, "\n")));
+        $this->assertNotNull($firstAssessment->resultBatch);
+    }
+
+    public function test_regional_average_weights_each_eligible_student_for_the_same_subject(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $officer = $this->createOfficer($scenario['school']->region);
+        $director = $this->directorFor($scenario['school']);
+        $period = $this->createPeriod($officer, (int) $scenario['school']->region_id);
+        $term = $this->termFor($scenario);
+        $assessment = $this->publishedAssessment($scenario, $term, 16);
+        $localSubject = Subject::query()->findOrFail($assessment->subject_id);
+        $regionalSubject = $this->createRegionalSubject($officer, $scenario['school']->region, 'Regional '.$localSubject->name, 'R-'.$localSubject->code);
+        $this->mapSchoolSubject($director, $scenario['school'], $localSubject, $regionalSubject);
+        $this->publishedAssessment($scenario, $term, 16);
+        $studentsWithPublishedMarks = [$scenario['student']];
+
+        foreach ([1, 2, 3] as $index) {
+            $student = Student::factory()->for($scenario['school'])->create();
+            $studentsWithPublishedMarks[] = $student;
+            $enrollment = StudentEnrollment::query()->create([
+                'student_id' => $student->id, 'academic_year_id' => $scenario['academic_year']->id,
+                'school_class_id' => $scenario['section']->school_class_id, 'section_id' => $scenario['section']->id,
+                'enrolled_on' => '2026-09-01', 'status' => 'active',
+            ]);
+            AssessmentMark::query()->create([
+                'assessment_id' => $assessment->id, 'student_enrollment_id' => $enrollment->id,
+                'entered_by' => $scenario['teacher_user']->id, 'marks_obtained' => 12,
+            ]);
+        }
+
+        $studentWithoutMarks = Student::factory()->for($scenario['school'])->create();
+        $this->makeEnrollment($studentWithoutMarks, $scenario, '2026-09-01');
+        $studentWithUnpublishedMark = Student::factory()->for($scenario['school'])->create();
+        $unpublishedEnrollment = $this->makeEnrollment($studentWithUnpublishedMark, $scenario, '2026-09-01');
+        $unpublishedAssessment = Assessment::query()->create([
+            'school_id' => $scenario['school']->id, 'academic_year_id' => $scenario['academic_year']->id,
+            'term_id' => $term->id, 'school_class_id' => $scenario['section']->school_class_id,
+            'section_id' => $scenario['section']->id,
+            'subject_id' => $scenario['section']->classSubjects()->firstOrFail()->subject_id,
+            'teacher_id' => $scenario['teacher']->id, 'created_by' => $scenario['teacher_user']->id,
+            'title' => 'Unpublished assessment', 'type' => 'Test', 'maximum_marks' => 20, 'status' => 'closed',
+        ]);
+        $unpublishedAssessment->resultBatch()->create(['status' => 'approved', 'revision' => 1]);
+        AssessmentMark::query()->create([
+            'assessment_id' => $unpublishedAssessment->id, 'student_enrollment_id' => $unpublishedEnrollment->id,
+            'entered_by' => $scenario['teacher_user']->id, 'marks_obtained' => 20,
+        ]);
+
+        $this->map($director, (int) $scenario['school']->id, (int) $term->id, (int) $period->id);
+        $response = $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$period->id.'/summary')
+            ->assertOk();
+
+        $subject = $response->json('data.regional_subjects.0');
+        $this->assertSame(4, $subject['student_count']);
+        $this->assertEquals(65.0, $subject['average_percent']);
+        $this->assertSame(6, $response->json('data.enrollment.total'));
+        $this->assertCount(4, $studentsWithPublishedMarks);
+    }
+
+    public function test_period_end_enrollment_counts_transfers_once_and_uses_inclusive_destination_date(): void
+    {
+        $schoolA = $this->createAttendanceScenario();
+        $schoolB = $this->createAttendanceScenario();
+        $outside = $this->createAttendanceScenario();
+        $schoolB['school']->forceFill(['region_id' => $schoolA['school']->region_id])->save();
+        $officer = $this->createOfficer($schoolA['school']->region);
+        $period = $this->createPeriod($officer, (int) $schoolA['school']->region_id);
+        $director = $this->directorFor($schoolA['school']);
+        $director->schools()->attach($schoolB['school'], ['position' => 'Director', 'status' => 'active']);
+        $originalSchoolTerm = $this->termFor($schoolA);
+        $historicalAssessment = $this->publishedAssessment($schoolA, $originalSchoolTerm, 16);
+        $historicalLocalSubject = Subject::query()->findOrFail($historicalAssessment->subject_id);
+        $historicalRegionalSubject = $this->createRegionalSubject($officer, $schoolA['school']->region,
+            'Regional '.$historicalLocalSubject->name, 'R-'.$historicalLocalSubject->code);
+        $this->mapSchoolSubject($director, $schoolA['school'], $historicalLocalSubject, $historicalRegionalSubject);
+        $this->map($director, (int) $schoolA['school']->id, (int) $originalSchoolTerm->id, (int) $period->id);
+
+        $movedBetweenRegionalSchools = $schoolA['student'];
+        $regionalDestination = $this->makeEnrollment($movedBetweenRegionalSchools, $schoolB, '2026-12-31');
+        $this->recordApprovedTransfer($movedBetweenRegionalSchools, $schoolA, $schoolB, $regionalDestination, '2026-12-31');
+
+        $movedOut = $schoolB['student'];
+        $outsideDestination = $this->makeEnrollment($movedOut, $outside, '2026-12-01');
+        $this->recordApprovedTransfer($movedOut, $schoolB, $outside, $outsideDestination, '2026-12-01');
+
+        $movedIn = Student::factory()->for($outside['school'])->create();
+        $outsideSource = StudentEnrollment::query()->create(['student_id' => $movedIn->id, 'academic_year_id' => $outside['academic_year']->id,
+            'school_class_id' => $outside['section']->school_class_id, 'section_id' => $outside['section']->id, 'enrolled_on' => '2026-01-01', 'status' => 'transferred']);
+        $regionalIncoming = $this->makeEnrollment($movedIn, $schoolA, '2026-12-01');
+        $this->recordApprovedTransfer($movedIn, $outside, $schoolA, $regionalIncoming, '2026-12-01', $outsideSource);
+
+        $report = $this->actingAs($officer, 'sanctum')->getJson('/api/regional-reporting/periods/'.$period->id.'/summary')->assertOk();
+        $this->assertSame(2, $report->json('data.enrollment.total'));
+        $schoolCounts = collect($report->json('data.enrollment.schools'))->keyBy('school_id');
+        $this->assertSame(1, $schoolCounts[$schoolA['school']->id]['student_count']);
+        $this->assertSame(1, $schoolCounts[$schoolB['school']->id]['student_count']);
+        $this->assertArrayNotHasKey($outside['school']->id, $schoolCounts->all());
+
+        $historical = $this->actingAs($officer, 'sanctum')->getJson('/api/regional-reporting/periods/'.$period->id.'/schools/'.$schoolA['school']->id)->assertOk();
+        $this->assertEquals(80.0, $historical->json('data.regional_subjects.0.average_percent'));
+        $this->assertSame((int) $schoolA['school']->id, $historical->json('data.schools.0.school_id'));
+    }
+
+    public function test_global_officer_report_is_limited_to_selected_period_region(): void
+    {
+        $periodRegion = $this->createAttendanceScenario();
+        $otherRegion = $this->createAttendanceScenario();
+        $officer = $this->createOfficer($periodRegion['school']->region);
+        $officer->educationOfficerProfile->forceFill(['access_level' => 'global', 'region_id' => null])->save();
+        $period = $this->createPeriod($officer, (int) $periodRegion['school']->region_id);
+        $this->termFor($periodRegion);
+        $this->termFor($otherRegion);
+
+        $response = $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$period->id.'/summary')
+            ->assertOk();
+
+        $this->assertSame(1, $response->json('data.enrollment.total'));
+        $this->assertSame(
+            [$periodRegion['school']->name],
+            collect($response->json('data.unmapped_terms'))->pluck('school')->unique()->values()->all(),
+        );
+        $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$period->id.'/summary?school_id='.$otherRegion['school']->id)
+            ->assertNotFound();
+        $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$period->id.'/schools/'.$otherRegion['school']->id)
+            ->assertForbidden();
+    }
+
+    /** @param array<string, mixed> $scenario */
+    private function termFor(array $scenario): Term
+    {
+        return Term::query()->create(['academic_year_id' => $scenario['academic_year']->id, 'name' => 'Common name', 'sequence' => 1,
+            'starts_on' => '2026-09-01', 'ends_on' => '2026-12-31', 'status' => 'active']);
+    }
+
+    /** @param array<string, mixed> $scenario */
+    private function publishedAssessment(array $scenario, Term $term, int $mark): Assessment
+    {
+        $assessment = Assessment::query()->create(['school_id' => $scenario['school']->id, 'academic_year_id' => $scenario['academic_year']->id,
+            'term_id' => $term->id, 'school_class_id' => $scenario['section']->school_class_id, 'section_id' => $scenario['section']->id,
+            'subject_id' => $scenario['section']->classSubjects()->firstOrFail()->subject_id, 'teacher_id' => $scenario['teacher']->id,
+            'created_by' => $scenario['teacher_user']->id, 'title' => 'Assessment', 'type' => 'Test', 'maximum_marks' => 20, 'status' => 'closed']);
+        $assessment->resultBatch()->create(['status' => 'published', 'revision' => 1]);
+        AssessmentMark::query()->create(['assessment_id' => $assessment->id, 'student_enrollment_id' => $scenario['enrollment']->id,
+            'entered_by' => $scenario['teacher_user']->id, 'marks_obtained' => $mark]);
+
+        return $assessment;
+    }
+
+    private function createOfficer(Region $region): User
+    {
+        $user = User::factory()->create();
+        $this->assignRole($user, 'education_officer', 'Education Officer');
+        EducationOfficer::query()->create(['user_id' => $user->id, 'region_id' => $region->id, 'access_level' => 'regional',
+            'employee_number' => 'EO-'.fake()->unique()->numerify('######')]);
+
+        return $user;
+    }
+
+    private function directorFor($school): User
+    {
+        $user = User::factory()->create();
+        $this->assignRole($user, 'director', 'Director');
+        $user->schools()->attach($school, ['position' => 'Director', 'status' => 'active']);
+
+        return $user;
+    }
+
+    private function createRegionalSubject(User $officer, Region $region, string $name, string $code): RegionalSubject
+    {
+        $response = $this->actingAs($officer, 'sanctum')->postJson('/api/regional-reporting/subjects', [
+            'region_id' => $region->id, 'name' => $name, 'code' => $code,
+        ])->assertCreated();
+
+        return RegionalSubject::query()->findOrFail($response->json('data.regional_subject_id'));
+    }
+
+    private function mapSchoolSubject(User $director, $school, Subject $subject, RegionalSubject $regionalSubject): void
+    {
+        $this->actingAs($director, 'sanctum')->putJson('/api/regional-reporting/schools/'.$school->id.'/subjects/'.$subject->id, [
+            'regional_subject_id' => $regionalSubject->id,
+        ])->assertOk();
+    }
+
+    private function createPeriod(User $officer, int $regionId): RegionalReportingPeriod
+    {
+        $response = $this->actingAs($officer, 'sanctum')->postJson('/api/regional-reporting/periods', [
+            'region_id' => $regionId, 'label' => 'Period '.fake()->unique()->numerify('####'),
+            'starts_on' => '2026-09-01', 'ends_on' => '2026-12-31',
+        ])->assertCreated();
+
+        return RegionalReportingPeriod::query()->findOrFail($response->json('data.id'));
+    }
+
+    private function map(User $director, int $schoolId, int $termId, int $periodId): void
+    {
+        $this->actingAs($director, 'sanctum')->putJson('/api/regional-reporting/schools/'.$schoolId.'/terms/'.$termId, [
+            'regional_reporting_period_id' => $periodId,
+        ])->assertOk();
+    }
+
+    /** @param array<string, mixed> $destination */
+    private function makeEnrollment(Student $student, array $destination, string $date): StudentEnrollment
+    {
+        return StudentEnrollment::query()->create(['student_id' => $student->id, 'academic_year_id' => $destination['academic_year']->id,
+            'school_class_id' => $destination['section']->school_class_id, 'section_id' => $destination['section']->id,
+            'enrolled_on' => $date, 'status' => 'active']);
+    }
+
+    /** @param array<string, mixed> $source @param array<string, mixed> $destination */
+    private function recordApprovedTransfer(Student $student, array $source, array $destination, StudentEnrollment $target, string $effectiveOn, ?StudentEnrollment $sourceEnrollment = null): void
+    {
+        $from = $sourceEnrollment ?? $source['enrollment'];
+        $from->forceFill(['status' => 'transferred'])->save();
+        $student->forceFill(['school_id' => $destination['school']->id])->save();
+        StudentMobilityRequest::query()->create(['student_id' => $student->id, 'from_enrollment_id' => $from->id, 'to_enrollment_id' => $target->id,
+            'from_school_id' => $source['school']->id, 'to_school_id' => $destination['school']->id,
+            'to_academic_year_id' => $destination['academic_year']->id, 'to_school_class_id' => $destination['section']->school_class_id,
+            'to_section_id' => $destination['section']->id, 'requested_by' => $source['teacher_user']->id,
+            'reviewed_by' => $destination['teacher_user']->id, 'type' => 'transfer', 'status' => 'approved', 'effective_on' => $effectiveOn,
+            'reason' => 'Regional reporting test', 'reviewed_at' => now()]);
+    }
+}

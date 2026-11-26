@@ -1,0 +1,265 @@
+<?php
+
+namespace Tests\Feature\Attendance;
+
+use App\Models\AttendanceSession;
+use App\Models\Section;
+use App\Models\Student;
+use App\Models\StudentEnrollment;
+use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Tests\Support\CreatesAttendanceScenario;
+use Tests\TestCase;
+
+class RecordAttendanceTest extends TestCase
+{
+    use CreatesAttendanceScenario;
+    use DatabaseTransactions;
+
+    public function test_assigned_teacher_records_daily_periodic_and_homeroom_attendance(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $this->actingAs($scenario['teacher_user'], 'web');
+
+        foreach ([
+            ['session_type' => 'daily'],
+            ['session_type' => 'periodic', 'period_number' => 1],
+            ['session_type' => 'homeroom'],
+        ] as $sessionDetails) {
+            $response = $this->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => now()->toDateString(),
+                ...$sessionDetails,
+                'records' => [[
+                    'student_enrollment_id' => $scenario['enrollment']->id,
+                    'status' => 'present',
+                ]],
+            ]);
+
+            $response->assertCreated();
+            $response->assertJsonPath('data.session_type', $sessionDetails['session_type']);
+        }
+
+        $this->assertDatabaseCount('attendance_sessions', 3);
+        $this->assertDatabaseCount('attendance_records', 3);
+    }
+
+    public function test_unassigned_teacher_cannot_record_attendance_for_a_section(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $unassignedTeacher = User::factory()->create();
+        $this->assignRole($unassignedTeacher, 'teacher', 'Teacher');
+
+        $response = $this->actingAs($unassignedTeacher, 'web')
+            ->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => now()->toDateString(),
+                'session_type' => 'daily',
+                'records' => [[
+                    'student_enrollment_id' => $scenario['enrollment']->id,
+                    'status' => 'present',
+                ]],
+            ]);
+
+        $response->assertNotFound();
+        $this->assertDatabaseCount('attendance_sessions', 0);
+    }
+
+    public function test_teacher_cannot_mark_enrollment_from_a_different_section(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSection = Section::factory()
+            ->for($scenario['section']->schoolClass, 'schoolClass')
+            ->create(['name' => 'Different section']);
+        $otherStudent = Student::factory()->for($scenario['school'])->create();
+        $otherEnrollment = StudentEnrollment::factory()
+            ->for($otherStudent)
+            ->for($scenario['academic_year'])
+            ->for($scenario['section']->schoolClass, 'schoolClass')
+            ->for($otherSection)
+            ->create();
+
+        $response = $this->actingAs($scenario['teacher_user'], 'web')
+            ->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => now()->toDateString(),
+                'session_type' => 'daily',
+                'records' => [[
+                    'student_enrollment_id' => $otherEnrollment->id,
+                    'status' => 'present',
+                ]],
+            ]);
+
+        $response->assertUnprocessable();
+        $response->assertJsonValidationErrors('records.0.student_enrollment_id');
+        $this->assertDatabaseCount('attendance_sessions', 0);
+    }
+
+    public function test_periodic_attendance_requires_a_period_number(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+
+        $response = $this->actingAs($scenario['teacher_user'], 'web')
+            ->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => now()->toDateString(),
+                'session_type' => 'periodic',
+                'records' => [[
+                    'student_enrollment_id' => $scenario['enrollment']->id,
+                    'status' => 'present',
+                ]],
+            ]);
+
+        $response->assertUnprocessable();
+        $response->assertJsonValidationErrors('period_number');
+        $this->assertDatabaseCount('attendance_sessions', 0);
+    }
+
+    public function test_duplicate_session_for_section_date_type_and_period_is_rejected(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $this->actingAs($scenario['teacher_user'], 'web');
+
+        $payload = [
+            'section_id' => $scenario['section']->id,
+            'attendance_date' => now()->toDateString(),
+            'session_type' => 'periodic',
+            'period_number' => 2,
+            'records' => [[
+                'student_enrollment_id' => $scenario['enrollment']->id,
+                'status' => 'late',
+            ]],
+        ];
+
+        $this->postJson('/api/attendance/sessions', $payload)->assertCreated();
+        $this->postJson('/api/attendance/sessions', $payload)->assertUnprocessable();
+
+        $this->assertDatabaseCount('attendance_sessions', 1);
+        $this->assertDatabaseCount('attendance_records', 1);
+    }
+
+    public function test_assigned_teacher_can_edit_marks_while_a_session_is_draft(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $createResponse = $this->actingAs($scenario['teacher_user'], 'web')
+            ->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => now()->toDateString(),
+                'session_type' => 'daily',
+                'records' => [[
+                    'student_enrollment_id' => $scenario['enrollment']->id,
+                    'status' => 'present',
+                ]],
+            ]);
+        $createResponse->assertCreated();
+        $sessionId = $createResponse->json('data.id');
+
+        $this->putJson("/api/attendance/sessions/{$sessionId}", [
+            'records' => [[
+                'student_enrollment_id' => $scenario['enrollment']->id,
+                'status' => 'absent',
+                'notes' => 'Attendance corrected before submission.',
+            ]],
+        ])->assertOk()->assertJsonPath('data.records.0.status', 'absent');
+
+        $this->assertDatabaseHas('attendance_records', [
+            'attendance_session_id' => $sessionId,
+            'student_enrollment_id' => $scenario['enrollment']->id,
+            'status' => 'absent',
+        ]);
+    }
+
+    public function test_submitted_session_cannot_be_edited(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $createResponse = $this->actingAs($scenario['teacher_user'], 'web')
+            ->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => now()->toDateString(),
+                'session_type' => 'daily',
+                'records' => [[
+                    'student_enrollment_id' => $scenario['enrollment']->id,
+                    'status' => 'present',
+                ]],
+            ]);
+        $createResponse->assertCreated();
+        $sessionId = $createResponse->json('data.id');
+
+        $this->postJson("/api/attendance/sessions/{$sessionId}/submit")->assertOk();
+        $this->putJson("/api/attendance/sessions/{$sessionId}", [
+            'records' => [[
+                'student_enrollment_id' => $scenario['enrollment']->id,
+                'status' => 'absent',
+            ]],
+        ])->assertForbidden();
+
+        $this->assertDatabaseHas('attendance_records', [
+            'attendance_session_id' => $sessionId,
+            'student_enrollment_id' => $scenario['enrollment']->id,
+            'status' => 'present',
+        ]);
+    }
+
+    public function test_teacher_session_list_is_limited_to_assigned_sections(): void
+    {
+        $firstScenario = $this->createAttendanceScenario();
+        $secondScenario = $this->createAttendanceScenario();
+
+        $this->assertTrue($secondScenario['teacher_user']->hasRole('teacher'));
+        $this->assertSame($secondScenario['teacher_user']->id, $secondScenario['teacher']->user_id);
+        $this->assertSame(
+            (int) $secondScenario['school']->id,
+            (int) $secondScenario['teacher']->school_id,
+        );
+        $this->assertTrue($secondScenario['teacher_user']->schools()
+            ->where('schools.id', $secondScenario['school']->id)
+            ->wherePivot('status', 'active')
+            ->exists());
+        $this->assertDatabaseHas('teacher_assignments', [
+            'teacher_id' => $secondScenario['teacher']->id,
+            'class_subject_id' => $secondScenario['section']->classSubjects()->value('id'),
+        ]);
+
+        $this->actingAs($firstScenario['teacher_user'], 'sanctum')
+            ->postJson('/api/attendance/sessions', [
+                'section_id' => $firstScenario['section']->id,
+                'attendance_date' => now()->toDateString(),
+                'session_type' => 'daily',
+                'records' => [[
+                    'student_enrollment_id' => $firstScenario['enrollment']->id,
+                    'status' => 'present',
+                ]],
+            ])
+            ->assertCreated();
+
+        $firstSessionId = AttendanceSession::query()->value('id');
+
+        $secondTeacherUser = $secondScenario['teacher_user'];
+        $this->actingAs($secondTeacherUser, 'sanctum');
+        $this->assertSame($secondTeacherUser->id, auth('sanctum')->id());
+        $this->assertSame($secondTeacherUser->id, auth()->id());
+
+        $this->postJson('/api/attendance/sessions', [
+            'section_id' => $secondScenario['section']->id,
+            'attendance_date' => now()->toDateString(),
+            'session_type' => 'daily',
+            'records' => [[
+                'student_enrollment_id' => $secondScenario['enrollment']->id,
+                'status' => 'present',
+            ]],
+        ])->assertCreated();
+
+        $secondSessionId = AttendanceSession::query()->orderByDesc('id')->value('id');
+        $this->assertDatabaseHas('attendance_sessions', [
+            'id' => $secondSessionId,
+            'recorded_by' => $secondTeacherUser->id,
+        ]);
+
+        $response = $this->actingAs($firstScenario['teacher_user'], 'sanctum')
+            ->getJson('/api/attendance/sessions');
+
+        $response->assertOk();
+        $response->assertJsonFragment(['id' => $firstSessionId]);
+        $response->assertJsonMissing(['id' => $secondSessionId]);
+    }
+}

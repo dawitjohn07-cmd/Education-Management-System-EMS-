@@ -1,0 +1,322 @@
+<?php
+
+namespace Tests\Feature\Auth;
+
+use App\Models\AccountAuditEvent;
+use App\Models\Role;
+use App\Models\School;
+use App\Models\User;
+use Database\Seeders\EmsAccessControlSeeder;
+use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
+use Tests\TestCase;
+
+class AuthAccountWorkflowTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    public function test_profile_and_password_changes_require_authentication(): void
+    {
+        $this->putJson('/api/auth/profile', [])->assertUnauthorized();
+        $this->putJson('/api/auth/password', [])->assertUnauthorized();
+    }
+
+    public function test_public_auth_routes_share_a_six_request_rate_limit(): void
+    {
+        $this->assertSame('array', config('cache.default'));
+        $this->assertSame('array', config('cache.limiter'));
+
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $this->postJson('/api/auth/password/forgot', ['email' => 'not-an-email'])
+                ->assertUnprocessable();
+        }
+
+        $this->postJson('/api/auth/password/reset', [])->assertUnprocessable();
+
+        $this->postJson('/api/auth/password/forgot', ['email' => 'not-an-email'])
+            ->assertTooManyRequests();
+    }
+
+    public function test_user_updates_only_their_own_profile_after_confirming_password(): void
+    {
+        Notification::fake();
+        $user = User::factory()->create([
+            'name' => 'Original Name',
+            'email' => 'profile-before@example.test',
+            'password' => 'Current password 123',
+        ]);
+        $this->actingAs($user, 'sanctum')->putJson('/api/auth/profile', [
+            'name' => 'Updated Name',
+            'email' => 'profile-after@example.test',
+            'current_password' => 'Current password 123',
+            'is_active' => false,
+            'roles' => ['director'],
+        ])->assertOk()
+            ->assertJsonPath('data.name', 'Updated Name')
+            ->assertJsonPath('data.email', 'profile-after@example.test')
+            ->assertJsonMissingPath('data.password');
+
+        $user->refresh();
+        $this->assertNull($user->email_verified_at);
+        $this->assertTrue($user->is_active);
+        $this->assertTrue(Hash::check('Current password 123', $user->password));
+        $this->assertSame(0, $user->roles()->count());
+        Notification::assertSentTo($user, VerifyEmail::class);
+        $verification = Notification::sent($user, VerifyEmail::class)->first();
+        $this->assertInstanceOf(VerifyEmail::class, $verification);
+        $verificationMail = $verification->toMail($user);
+        $this->assertStringContainsString('/api/auth/email/verify/'.$user->id.'/', $verificationMail->actionUrl);
+
+        $verificationPath = parse_url($verificationMail->actionUrl, PHP_URL_PATH);
+        $verificationQuery = parse_url($verificationMail->actionUrl, PHP_URL_QUERY);
+        $this->get($verificationPath.'?'.$verificationQuery)
+            ->assertRedirect(rtrim((string) config('services.ems.frontend_url'), '/').'/login?emailVerified=1');
+        $this->assertTrue($user->fresh()->hasVerifiedEmail());
+    }
+
+    public function test_user_cannot_change_profile_with_an_incorrect_current_password(): void
+    {
+        $user = User::factory()->create([
+            'name' => 'Original Name',
+            'email' => 'profile-locked@example.test',
+            'password' => 'Current password 123',
+        ]);
+
+        $this->actingAs($user, 'sanctum')->putJson('/api/auth/profile', [
+            'name' => 'Changed Name',
+            'email' => 'profile-changed@example.test',
+            'current_password' => 'wrong password',
+        ])->assertUnprocessable()->assertJsonValidationErrors('current_password');
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'name' => 'Original Name',
+            'email' => 'profile-locked@example.test',
+        ]);
+    }
+
+    public function test_user_can_resend_verification_for_their_own_email(): void
+    {
+        Notification::fake();
+        $user = User::factory()->unverified()->create();
+
+        $this->actingAs($user, 'sanctum')->postJson('/api/auth/email/verification-notification')
+            ->assertAccepted()
+            ->assertJsonPath('message', 'A verification link has been sent to your email address.');
+
+        Notification::assertSentTo($user, VerifyEmail::class);
+    }
+
+    public function test_user_changes_password_after_confirming_the_current_password(): void
+    {
+        $user = User::factory()->create(['password' => 'Current password 123']);
+        $previousRememberToken = $user->remember_token;
+
+        $this->actingAs($user, 'sanctum')->putJson('/api/auth/password', [
+            'current_password' => 'Current password 123',
+            'password' => 'A stronger password 2026',
+            'password_confirmation' => 'A stronger password 2026',
+        ])->assertOk()->assertJsonPath('message', 'Password changed successfully.');
+
+        $this->assertTrue(Hash::check('A stronger password 2026', $user->fresh()->password));
+        $this->assertFalse(Hash::check('Current password 123', $user->fresh()->password));
+        $this->assertNotSame($previousRememberToken, $user->fresh()->remember_token);
+    }
+
+    public function test_password_reset_link_response_does_not_reveal_whether_email_exists_and_valid_token_resets_password(): void
+    {
+        Notification::fake();
+        $user = User::factory()->create(['email' => 'recovery@example.test']);
+
+        $knownEmailResponse = $this->postJson('/api/auth/password/forgot', ['email' => $user->email])
+            ->assertAccepted();
+        $unknownEmailResponse = $this->postJson('/api/auth/password/forgot', ['email' => 'unknown@example.test'])
+            ->assertAccepted();
+
+        $this->assertSame($knownEmailResponse->json('message'), $unknownEmailResponse->json('message'));
+        Notification::assertSentTo($user, ResetPassword::class);
+        $notification = Notification::sent($user, ResetPassword::class)->first();
+        $this->assertInstanceOf(ResetPassword::class, $notification);
+        $mail = $notification->toMail($user);
+        $this->assertSame('http://localhost:4200/reset-password', explode('?', $mail->actionUrl, 2)[0]);
+
+        parse_str((string) parse_url($mail->actionUrl, PHP_URL_QUERY), $query);
+        $this->assertSame($user->email, $query['email'] ?? null);
+        $this->assertSame($notification->token, $query['token'] ?? null);
+
+        $this->postJson('/api/auth/password/reset', [
+            'email' => $user->email,
+            'token' => $notification->token,
+            'password' => 'Recovered password 2026',
+            'password_confirmation' => 'Recovered password 2026',
+        ])->assertOk()->assertJsonPath('message', 'Password reset successfully.');
+
+        $this->assertTrue(Hash::check('Recovered password 2026', $user->fresh()->password));
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => $user->email]);
+    }
+
+    public function test_password_reset_rejects_an_invalid_token_without_changing_the_password(): void
+    {
+        $user = User::factory()->create(['password' => 'Current password 123']);
+
+        $this->postJson('/api/auth/password/reset', [
+            'email' => $user->email,
+            'token' => 'invalid-reset-token',
+            'password' => 'Recovered password 2026',
+            'password_confirmation' => 'Recovered password 2026',
+        ])->assertUnprocessable()->assertJsonValidationErrors('email');
+
+        $this->assertTrue(Hash::check('Current password 123', $user->fresh()->password));
+    }
+
+    public function test_system_admin_can_create_staff_and_change_role_and_scope_with_audit_events(): void
+    {
+        $this->seed(EmsAccessControlSeeder::class);
+        $admin = $this->createSystemAdmin();
+        $firstSchool = School::factory()->create();
+        $secondSchool = School::factory()->create();
+
+        $created = $this->actingAs($admin, 'sanctum')->postJson('/api/admin/accounts', [
+            'name' => 'Taylor Teacher',
+            'email' => 'taylor.teacher@example.test',
+            'role' => 'teacher',
+            'first_name' => 'Taylor',
+            'last_name' => 'Teacher',
+            'employee_number' => 'EMP-PHASE1-001',
+            'school_id' => $firstSchool->id,
+        ])->assertCreated()
+            ->assertJsonPath('data.must_change_password', true)
+            ->assertJsonPath('data.roles.0', 'teacher');
+
+        $staff = User::query()->where('email', 'taylor.teacher@example.test')->firstOrFail();
+        $this->assertTrue(Hash::check($created->json('temporary_password'), $staff->password));
+        $this->assertTrue($staff->must_change_password);
+        $this->assertTrue($admin->hasPermissionTo('accounts.manage'));
+        $this->assertFalse($admin->hasPermissionTo('results.view'));
+        $this->assertFalse($admin->hasPermissionTo('attendance.review'));
+        $this->assertDatabaseHas('teachers', [
+            'user_id' => $staff->id,
+            'school_id' => $firstSchool->id,
+            'employee_number' => 'EMP-PHASE1-001',
+        ]);
+        $this->assertDatabaseHas('account_audit_events', [
+            'actor_user_id' => $admin->id,
+            'subject_user_id' => $staff->id,
+            'action' => 'account.created',
+        ]);
+
+        $this->putJson('/api/admin/accounts/'.$staff->id.'/access', [
+            'role' => 'teacher',
+            'school_id' => $secondSchool->id,
+            'employee_number' => 'EMP-PHASE1-001',
+            'first_name' => 'Taylor',
+            'last_name' => 'Teacher',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('account_audit_events', [
+            'actor_user_id' => $admin->id,
+            'subject_user_id' => $staff->id,
+            'action' => 'account.scope_changed',
+        ]);
+        $scopeEvent = AccountAuditEvent::query()
+            ->where('subject_user_id', $staff->id)
+            ->where('action', 'account.scope_changed')
+            ->firstOrFail();
+        $this->assertSame([(int) $firstSchool->id], $scopeEvent->old_values['school_ids']);
+        $this->assertSame([(int) $secondSchool->id], $scopeEvent->new_values['school_ids']);
+        $this->assertNotNull($scopeEvent->created_at);
+        $this->assertDatabaseHas('school_user', [
+            'user_id' => $staff->id,
+            'school_id' => $firstSchool->id,
+            'status' => 'inactive',
+        ]);
+        $this->assertDatabaseHas('school_user', [
+            'user_id' => $staff->id,
+            'school_id' => $secondSchool->id,
+            'status' => 'active',
+        ]);
+
+        $this->putJson('/api/admin/accounts/'.$staff->id.'/access', [
+            'role' => 'record_officer',
+            'school_id' => $secondSchool->id,
+        ])->assertOk();
+        $this->assertDatabaseHas('account_audit_events', [
+            'actor_user_id' => $admin->id,
+            'subject_user_id' => $staff->id,
+            'action' => 'account.role_changed',
+        ]);
+        $roleEvent = AccountAuditEvent::query()
+            ->where('subject_user_id', $staff->id)
+            ->where('action', 'account.role_changed')
+            ->firstOrFail();
+        $this->assertSame(['teacher'], $roleEvent->old_values['roles']);
+        $this->assertSame(['record_officer'], $roleEvent->new_values['roles']);
+    }
+
+    public function test_system_admin_cannot_change_own_access_or_use_education_data_routes(): void
+    {
+        $this->seed(EmsAccessControlSeeder::class);
+        $admin = $this->createSystemAdmin();
+        $teacherRole = Role::query()->where('name', 'teacher')->firstOrFail();
+        $admin->roles()->attach($teacherRole);
+        $this->actingAs($admin, 'sanctum');
+
+        $this->getJson('/api/admin/accounts')->assertOk();
+        $this->putJson('/api/admin/accounts/'.$admin->id.'/access', ['role' => 'system_admin'])->assertForbidden();
+        $this->getJson('/api/students')->assertForbidden();
+        $this->getJson('/api/attendance/sessions')->assertForbidden();
+        $this->getJson('/api/assessments')->assertForbidden();
+        $this->getJson('/api/results/me')->assertForbidden();
+    }
+
+    public function test_public_registration_and_non_admin_account_management_are_denied(): void
+    {
+        $user = User::factory()->create();
+
+        $this->postJson('/api/auth/register', [
+            'name' => 'Public User',
+            'email' => 'public.user@example.test',
+            'password' => 'User selected password 2026',
+        ])->assertNotFound();
+
+        $this->actingAs($user, 'sanctum')->getJson('/api/admin/accounts')->assertForbidden();
+        $this->postJson('/api/admin/accounts', [
+            'name' => 'Injected Director',
+            'email' => 'injected.director@example.test',
+            'role' => 'director',
+        ])->assertForbidden();
+        $this->assertDatabaseMissing('users', ['email' => 'injected.director@example.test']);
+    }
+
+    public function test_first_login_accounts_must_change_the_temporary_password_before_using_ems_routes(): void
+    {
+        $user = User::factory()->create([
+            'password' => 'Temporary account password 2026',
+            'must_change_password' => true,
+        ]);
+        $this->actingAs($user, 'sanctum');
+
+        $this->getJson('/api/auth/me')->assertOk()->assertJsonPath('data.must_change_password', true);
+        $this->getJson('/api/students')->assertStatus(423)->assertJsonPath('code', 'password_change_required');
+        $this->putJson('/api/auth/password', [
+            'current_password' => 'Temporary account password 2026',
+            'password' => 'User selected password 2026',
+            'password_confirmation' => 'User selected password 2026',
+        ])->assertOk();
+
+        $this->assertFalse($user->fresh()->must_change_password);
+        $this->getJson('/api/students')->assertForbidden();
+    }
+
+    private function createSystemAdmin(): User
+    {
+        $user = User::factory()->create();
+        $role = Role::query()->where('name', 'system_admin')->firstOrFail();
+        $user->roles()->attach($role);
+
+        return $user;
+    }
+}

@@ -1,0 +1,23 @@
+# Local environment files and credentials
+/.env
+/.env.*
+/Backend/.env
+/Backend/.env.*
+!/Backend/.env.example
+/Backend/.composer-cache/
+
+# Installed dependencies and generated output
+/Backend/vendor/
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.angular/
+
+# Runtime data and logs
+/Backend/storage/**
+!/Backend/storage/**/
+!/Backend/storage/**/.gitignore
+/composer-tmp/
+/.composer-cache/
+/.composer-home/
+/.composer-write-test.tmp
+*.log

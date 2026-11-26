@@ -1,0 +1,345 @@
+import { DatePipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { AuthService } from '../../core/auth/auth.service';
+import { AssessmentApiService } from './assessment-api.service';
+import { AssessmentAssignment, AssessmentRecord, AssessmentRosterEntry, StudentResults, StudentTranscript } from './assessment.models';
+import { StudentApiService, AcademicOptions } from '../students/student-api.service';
+
+@Component({
+  selector: 'app-assessment-workspace',
+  standalone: true,
+  imports: [FormsModule, DatePipe],
+  template: `
+    <main class="page">
+      <header class="topbar"><div><p class="eyebrow">Education Management System</p><h1>Assessments & results</h1></div>
+        <button type="button" class="secondary" (click)="refresh()">Refresh</button></header>
+
+      @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+      @if (notice()) { <div class="notice success" role="status">{{ notice() }}</div> }
+      @if (busy()) { <p class="loading" role="status">Loading…</p> }
+
+      @if (isTeacher()) {
+        <section class="panel"><div class="section-heading"><div><p class="eyebrow">Teacher</p><h2>Create assessment</h2></div></div>
+          @if (assignments().length === 0) { <p class="empty">No active subject and section assignments are available.</p> }
+          @else {
+            <form (ngSubmit)="createAssessment()" class="form-grid">
+              <label class="wide">Assigned section and subject<select name="assignment" [(ngModel)]="selectedAssignmentKey" (ngModelChange)="assignmentChanged()" required>
+                @for (assignment of assignments(); track assignment.section_id + ':' + assignment.subject_id) {
+                  <option [value]="assignment.section_id + ':' + assignment.subject_id">{{ assignment.grade }} · {{ assignment.school_class }} / {{ assignment.section }} · {{ assignment.subject }} ({{ assignment.academic_year }})</option>
+                }
+              </select></label>
+              <label>Assessment title<input name="title" [(ngModel)]="draft.title" maxlength="180" required></label>
+              <label>Type<select name="type" [(ngModel)]="draft.type" required>@for (type of types(); track type) { <option [value]="type">{{ type }}</option> }</select></label>
+              <label>Maximum marks<input name="maximum_marks" type="number" min="0.01" step="0.01" [(ngModel)]="draft.maximum_marks" required></label>
+              <label>Assessment date<input name="assessment_date" type="date" [(ngModel)]="draft.assessment_date"></label>
+              <label>Term<select name="term_id" [(ngModel)]="draft.term_id"><option [ngValue]="null">No term</option>@for (term of selectedAssignment()?.terms ?? []; track term.id) { <option [ngValue]="term.id">{{ term.name }}</option> }</select></label>
+              <label>Submission deadline<input name="submission_deadline" type="datetime-local" [(ngModel)]="draft.submission_deadline"></label>
+              <label class="wide">Instructions<textarea name="instructions" rows="3" [(ngModel)]="draft.instructions"></textarea></label>
+              <div class="wide"><button type="submit" [disabled]="busy()">Save draft</button></div>
+            </form>
+          }
+        </section>
+
+        <section class="panel"><div class="section-heading"><div><p class="eyebrow">My work</p><h2>Assessments</h2></div></div>
+          @if (assessments().length === 0) { <p class="empty">No assessments yet.</p> }
+          <div class="card-list">@for (assessment of assessments(); track assessment.id) {
+            <article class="assessment-card"><div><h3>{{ assessment.title }}</h3><p>{{ assessment.subject?.name }} · {{ assessment.school_class?.name }} / {{ assessment.section?.name }} · {{ assessment.maximum_marks }} marks</p></div>
+              <div class="card-actions"><span class="badge">{{ assessment.result_batch?.status ?? assessment.status }}</span>
+                @if (assessment.status === 'draft') { <button type="button" class="secondary" (click)="activate(assessment)">Open</button> }
+                @if (assessment.status === 'open' && !['submitted','approved','published'].includes(assessment.result_batch?.status ?? '')) { <button type="button" (click)="openRoster(assessment)">Enter marks</button> }
+              </div>
+            </article>
+          }</div>
+        </section>
+
+        @if (selectedAssessment(); as selected) {
+          <section class="panel"><div class="section-heading"><div><p class="eyebrow">{{ selected.title }}</p><h2>Student marks</h2></div><button type="button" class="secondary" (click)="closeRoster()">Close</button></div>
+            @if (roster().length === 0) { <p class="empty">No active students are enrolled in this section.</p> }
+            <div class="table-wrap"><table><thead><tr><th>Student</th><th>Registration</th><th>Mark / {{ selected.maximum_marks }}</th><th>Feedback</th></tr></thead><tbody>
+              @for (entry of roster(); track entry.student_enrollment_id) { <tr><td>{{ entry.student.first_name }} {{ entry.student.last_name }}</td><td>{{ entry.student.registration_number }}</td>
+                <td><input class="mark-input" type="number" min="0" [max]="selected.maximum_marks" step="0.01" [(ngModel)]="entry.markInput" [name]="'mark-' + entry.student_enrollment_id" required></td>
+                <td><input type="text" [(ngModel)]="entry.feedbackInput" [name]="'feedback-' + entry.student_enrollment_id" maxlength="2000"></td></tr> }
+            </tbody></table></div>
+            @if (roster().length > 0) { <div class="actions"><button type="button" class="secondary" (click)="saveMarks()" [disabled]="busy()">Save draft marks</button><button type="button" (click)="submitMarks()" [disabled]="busy()">Submit for review</button></div> }
+          </section>
+        }
+      }
+
+      @if (isDirector()) {
+        <section class="panel"><div class="section-heading"><div><p class="eyebrow">Director</p><h2>Submitted results</h2></div></div>
+          @if (reviewQueue().length === 0) { <p class="empty">There are no submitted result batches to review.</p> }
+          <div class="card-list">@for (item of reviewQueue(); track item.id) { <article class="assessment-card"><div><h3>{{ item.title }}</h3><p>{{ item.subject?.name }} · {{ item.school_class?.name }} / {{ item.section?.name }} · {{ item.teacher?.first_name }} {{ item.teacher?.last_name }}</p><p>{{ item.marks?.length ?? 0 }} student marks</p></div>
+            <div class="card-actions"><button type="button" class="secondary" (click)="inspectReview(item)">Review marks</button><button type="button" (click)="decide(item, 'approved')">Approve</button><button type="button" class="danger" (click)="decide(item, 'rejected')">Reject</button></div>
+          </article> }</div>
+        </section>
+        <section class="panel"><div class="section-heading"><div><p class="eyebrow">Approved</p><h2>Ready to publish</h2></div></div>
+          @if (approvedQueue().length === 0) { <p class="empty">No approved results are waiting for publication.</p> }
+          <div class="card-list">@for (item of approvedQueue(); track item.id) { <article class="assessment-card"><div><h3>{{ item.title }}</h3><p>{{ item.subject?.name }} · {{ item.school_class?.name }} / {{ item.section?.name }}</p></div><button type="button" (click)="publish(item)">Publish results</button></article> }</div>
+        </section>
+        @if (selectedAssessment(); as selected) { <section class="panel"><div class="section-heading"><div><p class="eyebrow">Review details</p><h2>{{ selected.title }}</h2></div><button class="secondary" type="button" (click)="closeRoster()">Close</button></div>
+          <div class="table-wrap"><table><thead><tr><th>Student</th><th>Registration</th><th>Mark</th><th>Feedback</th></tr></thead><tbody>@for (mark of selected.marks ?? []; track mark.id) { <tr><td>{{ mark.student.first_name }} {{ mark.student.last_name }}</td><td>{{ mark.student.registration_number }}</td><td>{{ mark.marks_obtained }} / {{ selected.maximum_marks }}</td><td>{{ mark.feedback || '—' }}</td></tr> }</tbody></table></div>
+          @for (event of selected.workflow_history ?? []; track $index) { <p class="history">{{ event.event }} · {{ event.actor }} · {{ event.occurred_at }} @if (event.note) { <span>— {{ event.note }}</span> }</p> }
+        </section> }
+      }
+
+      @if (isStudent() || isParent()) {
+        <section class="panel"><div class="section-heading"><div><p class="eyebrow">Published only</p><h2>Student results</h2></div></div>
+          @if (isParent()) { <label class="child-select">Choose linked child<select name="child" [ngModel]="selectedChildId()" (ngModelChange)="loadChildResults($event)"><option [ngValue]="null">Select a child</option>@for (child of children(); track child.id) { <option [ngValue]="child.id">{{ child.first_name }} {{ child.last_name }} · {{ child.registration_number }}</option> }</select></label> }
+          @if (results(); as result) { <p class="student-name">{{ result.student.first_name }} {{ result.student.last_name }} · {{ result.student.registration_number }}</p>
+            <div class="summary"><strong>{{ result.overall['percentage'] ?? '—' }}%</strong><span>Overall published performance · {{ result.overall['grade'] ?? 'No grade configured' }}</span></div>
+            <div class="table-wrap"><table><thead><tr><th>School</th><th>Year</th><th>Term</th><th>Subject</th><th>Marks</th><th>Percent</th><th>Grade</th></tr></thead><tbody>@for (subject of result.subject_results; track subject.school_id + ':' + subject.academic_year_id + ':' + subject.term_id + ':' + subject.subject_id) { <tr><td>{{ subject.school_name }}</td><td>{{ subject.academic_year }}</td><td>{{ subject.term || '—' }}</td><td>{{ subject.subject }}</td><td>{{ subject.marks_obtained }} / {{ subject.maximum_marks }}</td><td>{{ subject.percentage ?? '—' }}%</td><td>{{ subject.grade ?? '—' }}</td></tr> }</tbody></table></div>
+            <h3>Assessment marks</h3><div class="table-wrap"><table><thead><tr><th>School</th><th>Assessment</th><th>Subject</th><th>Date</th><th>Marks</th><th>Feedback</th></tr></thead><tbody>@for (assessment of result.assessment_results; track assessment.id) { <tr><td>{{ assessment.school_name }}</td><td>{{ assessment.title }}</td><td>{{ assessment.subject.name }}</td><td>{{ assessment.assessment_date || '—' }}</td><td>{{ assessment.marks_obtained }} / {{ assessment.maximum_marks }}</td><td>{{ assessment.feedback || '—' }}</td></tr> }</tbody></table></div>
+          } @else if (!busy() && (!isParent() || selectedChildId())) { <p class="empty">No published results are available for this learner.</p> }
+          @if (results()) { <button type="button" class="secondary" (click)="printTranscript()" [disabled]="busy()">Prepare and print unofficial transcript</button> }
+        </section>
+      }
+
+      @if (transcript(); as document) {
+        <section class="panel transcript-sheet">
+          <p class="eyebrow">Unofficial student transcript</p>
+          <h2>{{ document.student.first_name }} {{ document.student.middle_name || '' }} {{ document.student.last_name }}</h2>
+          <p>{{ document.student.registration_number }} · Generated {{ document.generated_at | date:'medium' }}</p>
+          <h3>Published subjects</h3>
+          <div class="table-wrap"><table><thead><tr><th>School</th><th>Year</th><th>Term</th><th>Subject</th><th>Marks</th><th>Percent</th><th>Grade</th></tr></thead><tbody>
+            @for (subject of document.subject_results; track subject.school_id + ':' + subject.academic_year_id + ':' + subject.term_id + ':' + subject.subject_id) { <tr><td>{{ subject.school_name }}</td><td>{{ subject.academic_year }}</td><td>{{ subject.term || '—' }}</td><td>{{ subject.subject }}</td><td>{{ subject.marks_obtained }} / {{ subject.maximum_marks }}</td><td>{{ subject.percentage ?? '—' }}%</td><td>{{ subject.grade ?? '—' }}</td></tr> }
+          </tbody></table></div>
+          <p>Overall: {{ document.overall['percentage'] ?? '—' }}% · {{ document.overall['grade'] ?? 'No grade configured' }}</p>
+          <p class="help">This transcript includes published assessment results only and is not an official certified record.</p>
+        </section>
+      }
+
+      @if (canReport()) { <section class="panel"><div class="section-heading"><div><p class="eyebrow">Reporting</p><h2>Class result export</h2></div></div>
+        @if (reportOptionsLoading()) { <p role="status">Loading your school report options…</p> }
+        @if (!reportSchools().length && !reportOptionsLoading()) { <p class="empty">No active school membership is available for class reports.</p> }
+        @if (reportSchools().length) {
+          <form class="form-grid" (ngSubmit)="exportReport()">
+            <label>School<select name="reportSchool" [(ngModel)]="report.school_id" (ngModelChange)="reportSchoolChanged($event)" required><option [ngValue]="null">Choose a school</option>@for (school of reportSchools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+            <label>Academic year<select name="reportYear" [(ngModel)]="report.academic_year_id" (ngModelChange)="reportYearChanged()" [disabled]="!reportAcademicOptions()" required><option [ngValue]="null">Choose an academic year</option>@for (year of reportAcademicOptions()?.academic_years ?? []; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label>
+            @if (selectedSchoolReportYear()?.terms?.length) { <label>Term (optional)<select name="reportTerm" [(ngModel)]="report.term_id"><option [ngValue]="null">All terms</option>@for (term of selectedSchoolReportYear()?.terms ?? []; track term.id) { <option [ngValue]="term.id">{{ term.name }}</option> }</select></label> }
+            @if (reportSections().length) { <label>Section (optional)<select name="reportSection" [(ngModel)]="report.section_id"><option [ngValue]="null">All sections</option>@for (section of reportSections(); track section.id) { <option [ngValue]="section.id">{{ section.label }}</option> }</select></label> }
+            <div><button type="submit" [disabled]="busy() || reportOptionsLoading() || !report.academic_year_id">Download class results CSV</button></div>
+          </form>
+        }
+        <p class="help">The export contains published student-level results for the selected school. The server verifies your school access.</p>
+      </section> }
+    </main>
+  `,
+  styleUrl: './assessment-workspace.component.scss',
+})
+export class AssessmentWorkspaceComponent {
+  private readonly api = inject(AssessmentApiService);
+  private readonly auth = inject(AuthService);
+  private readonly studentsApi = inject(StudentApiService);
+
+  readonly busy = signal(false);
+  readonly error = signal<string | null>(null);
+  readonly notice = signal<string | null>(null);
+  readonly assignments = signal<AssessmentAssignment[]>([]);
+  readonly types = signal<string[]>([]);
+  readonly assessments = signal<AssessmentRecord[]>([]);
+  readonly reviewQueue = signal<AssessmentRecord[]>([]);
+  readonly approvedQueue = signal<AssessmentRecord[]>([]);
+  readonly roster = signal<Array<AssessmentRosterEntry & { markInput: number | null; feedbackInput: string }>>([]);
+  readonly selectedAssessment = signal<AssessmentRecord | null>(null);
+  readonly children = signal<Array<{ id: number; registration_number: string; first_name: string; middle_name: string; last_name: string }>>([]);
+  readonly results = signal<StudentResults | null>(null);
+  readonly transcript = signal<StudentTranscript | null>(null);
+  readonly selectedChildId = signal<number | null>(null);
+  readonly user = computed(() => this.auth.currentUser());
+  readonly reportSchools = computed(() => this.user()?.schools ?? []);
+  readonly reportOptionsLoading = signal(false);
+  readonly reportAcademicOptions = signal<AcademicOptions | null>(null);
+  readonly isTeacher = computed(() => this.hasRole('teacher'));
+  readonly isDirector = computed(() => this.hasRole('director'));
+  readonly isStudent = computed(() => this.hasRole('student'));
+  readonly isParent = computed(() => this.hasRole('parent'));
+  readonly canReport = computed(() => this.hasRole('record_officer') || this.isDirector());
+
+  selectedAssignmentKey = '';
+  draft = { title: '', type: 'Quiz', maximum_marks: 100, assessment_date: '', submission_deadline: '', term_id: null as number | null, instructions: '' };
+  report = { school_id: null as number | null, academic_year_id: null as number | null, term_id: null as number | null, section_id: null as number | null };
+
+  constructor() {
+    this.refresh();
+    this.loadReportOptions();
+  }
+
+  private loadReportOptions(): void {
+    if (this.canReport()) {
+      const firstSchoolId = this.reportSchools()[0]?.id ?? null;
+      this.report.school_id = firstSchoolId;
+      if (firstSchoolId !== null) {
+        this.reportSchoolChanged(firstSchoolId);
+      }
+    }
+
+  }
+
+  reportSchoolChanged(schoolId: number | null): void {
+    this.report.school_id = schoolId;
+    this.report.academic_year_id = null;
+    this.report.term_id = null;
+    this.report.section_id = null;
+    this.reportAcademicOptions.set(null);
+    if (schoolId === null) return;
+
+    this.reportOptionsLoading.set(true);
+    this.studentsApi.academicOptions(schoolId).subscribe({
+      next: (response) => {
+        if (this.report.school_id === schoolId) {
+          this.reportAcademicOptions.set(response.data);
+        }
+        this.reportOptionsLoading.set(false);
+      },
+      error: (error: unknown) => {
+        this.reportOptionsLoading.set(false);
+        this.fail(error);
+      },
+    });
+  }
+
+  reportYearChanged(): void {
+    this.report.term_id = null;
+    this.report.section_id = null;
+  }
+
+  selectedSchoolReportYear(): AcademicOptions['academic_years'][number] | undefined {
+    return this.reportAcademicOptions()?.academic_years.find((year) => year.id === this.report.academic_year_id);
+  }
+
+  reportSections(): Array<{ id: number; label: string }> {
+    const academicYearId = this.report.academic_year_id;
+    if (academicYearId === null) return [];
+
+    return (this.reportAcademicOptions()?.classes ?? [])
+      .filter((schoolClass) => schoolClass.academic_year_id === academicYearId)
+      .flatMap((schoolClass) => schoolClass.sections.map((section) => ({
+        id: section.id,
+        label: `${schoolClass.grade_level.name} · ${schoolClass.name} / ${section.name}`,
+      })));
+  }
+
+  refresh(): void {
+    this.error.set(null);
+    this.busy.set(true);
+    if (this.isTeacher()) {
+      this.api.options().subscribe({
+        next: (response) => { this.assignments.set(response.data.assignments); this.types.set(response.data.assessment_types); if (!this.selectedAssignmentKey && response.data.assignments[0]) { this.selectedAssignmentKey = this.key(response.data.assignments[0]); this.assignmentChanged(); } this.loadAssessments(); },
+        error: (error: unknown) => this.fail(error),
+      });
+    } else if (this.isDirector()) {
+      let pending = 2;
+      const done = (): void => { pending -= 1; if (pending === 0) this.busy.set(false); };
+      this.api.reviewQueue().subscribe({ next: (response) => { this.reviewQueue.set(response.data); done(); }, error: (error: unknown) => this.fail(error) });
+      this.api.reviewQueue('approved').subscribe({ next: (response) => { this.approvedQueue.set(response.data); done(); }, error: (error: unknown) => this.fail(error) });
+    } else if (this.isParent()) {
+      this.api.children().subscribe({ next: (response) => { this.children.set(response.data); this.busy.set(false); }, error: (error: unknown) => this.fail(error) });
+    } else if (this.isStudent()) {
+      this.api.myResults().subscribe({ next: (response) => { this.results.set(response.data); this.busy.set(false); }, error: (error: unknown) => this.fail(error) });
+    } else { this.busy.set(false); }
+  }
+
+  selectedAssignment(): AssessmentAssignment | undefined { return this.assignments().find((item) => this.key(item) === this.selectedAssignmentKey); }
+  assignmentChanged(): void { this.draft.term_id = this.selectedAssignment()?.terms[0]?.id ?? null; }
+
+  createAssessment(): void {
+    const assignment = this.selectedAssignment();
+    if (!assignment) return;
+    this.run(this.api.create({
+      section_id: assignment.section_id, subject_id: assignment.subject_id, term_id: this.draft.term_id,
+      title: this.draft.title, type: this.draft.type, maximum_marks: this.draft.maximum_marks,
+      assessment_date: this.draft.assessment_date || null, submission_deadline: this.draft.submission_deadline || null,
+      instructions: this.draft.instructions || null,
+    }), 'Assessment draft created.', () => { this.draft.title = ''; this.loadAssessments(); });
+  }
+
+  activate(item: AssessmentRecord): void { this.run(this.api.activate(item.id), 'Assessment opened for mark entry.', () => this.loadAssessments()); }
+
+  openRoster(item: AssessmentRecord): void {
+    this.busy.set(true); this.error.set(null);
+    this.api.assessment(item.id).subscribe({ next: (response) => { this.selectedAssessment.set(response.data); this.api.roster(item.id).subscribe({ next: (rosterResponse) => { this.roster.set(rosterResponse.data.map((entry) => ({ ...entry, markInput: entry.mark ? Number(entry.mark.marks_obtained) : null, feedbackInput: entry.mark?.feedback ?? '' }))); this.busy.set(false); }, error: (error: unknown) => this.fail(error) }); }, error: (error: unknown) => this.fail(error) });
+  }
+
+  saveMarks(): void {
+    const selected = this.selectedAssessment(); if (!selected) return;
+    const marks = this.roster().map((entry) => ({ student_enrollment_id: entry.student_enrollment_id, marks_obtained: Number(entry.markInput), feedback: entry.feedbackInput || null }));
+    if (marks.some((entry) => !Number.isFinite(entry.marks_obtained) || entry.marks_obtained < 0 || entry.marks_obtained > Number(selected.maximum_marks))) { this.error.set('Every mark must be between zero and the maximum marks.'); return; }
+    this.run(this.api.saveMarks(selected.id, marks), 'Draft marks saved.', () => this.openRoster(selected));
+  }
+
+  submitMarks(): void {
+    const selected = this.selectedAssessment(); if (!selected) return;
+    if (!confirm('Submit all marks for director review? You will not be able to edit them unless they are rejected.')) return;
+    this.run(this.api.submit(selected.id), 'Results submitted for review.', () => { this.selectedAssessment.set(null); this.loadAssessments(); });
+  }
+
+  closeRoster(): void { this.selectedAssessment.set(null); this.roster.set([]); }
+  inspectReview(item: AssessmentRecord): void { this.api.assessment(item.id).subscribe({ next: (response) => this.selectedAssessment.set(response.data), error: (error: unknown) => this.fail(error) }); }
+
+  decide(item: AssessmentRecord, decision: 'approved' | 'rejected'): void {
+    const review_note = decision === 'rejected' ? prompt('Enter the reason for rejecting these results:') : undefined;
+    if (decision === 'rejected' && !review_note?.trim()) return;
+    if (!confirm(`${decision === 'approved' ? 'Approve' : 'Reject'} results for “${item.title}”?`)) return;
+    this.run(this.api.decide(item.id, decision, review_note ?? undefined), `Results ${decision}.`, () => { this.selectedAssessment.set(null); this.refresh(); });
+  }
+
+  publish(item: AssessmentRecord): void {
+    if (!confirm(`Publish results for “${item.title}” to students and parents?`)) return;
+    this.run(this.api.publish(item.id), 'Results published.', () => this.refresh());
+  }
+
+  loadChildResults(id: number | null = this.selectedChildId()): void {
+    this.transcript.set(null);
+    if (!id) { this.results.set(null); return; }
+    this.selectedChildId.set(id); this.busy.set(true); this.error.set(null);
+    this.api.results(id).subscribe({ next: (response) => { this.results.set(response.data); this.busy.set(false); }, error: (error: unknown) => this.fail(error) });
+  }
+
+  printTranscript(): void {
+    const studentId = this.isParent() ? this.selectedChildId() : this.results()?.student.id;
+    if (!studentId) return;
+    this.busy.set(true); this.error.set(null);
+    this.api.transcript(studentId).subscribe({
+      next: (response) => {
+        this.transcript.set(response.data);
+        this.busy.set(false);
+        setTimeout(() => window.print(), 100);
+      },
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  exportReport(): void {
+    if (!this.report.school_id || !this.report.academic_year_id) {
+      this.error.set('Choose a school and academic year for the class results export.');
+      return;
+    }
+    this.busy.set(true); this.error.set(null);
+    this.api.exportClassResults(
+      this.report.school_id,
+      this.report.academic_year_id,
+      this.report.term_id ?? undefined,
+      this.report.section_id ?? undefined,
+    ).subscribe({
+      next: (blob) => { this.downloadCsv(blob, 'ems-class-results.csv'); this.busy.set(false); this.notice.set('Class results CSV downloaded.'); },
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  private downloadCsv(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  private loadAssessments(): void { this.api.assessments().subscribe({ next: (response) => { this.assessments.set(response.data); this.busy.set(false); }, error: (error: unknown) => this.fail(error) }); }
+  private run<T>(request: import('rxjs').Observable<T>, message: string, after: () => void): void { this.busy.set(true); this.error.set(null); this.notice.set(null); request.subscribe({ next: () => { this.busy.set(false); this.notice.set(message); after(); }, error: (error: unknown) => this.fail(error) }); }
+  private fail(error: unknown): void { this.busy.set(false); const response = error as HttpErrorResponse; const errors = response.error?.errors as Record<string, string[]> | undefined; this.error.set(errors ? Object.values(errors).flat().join(' ') : response.error?.message ?? 'The request could not be completed.'); }
+  private key(item: AssessmentAssignment): string { return `${item.section_id}:${item.subject_id}`; }
+  private hasRole(role: string): boolean { return this.user()?.roles.includes(role) ?? false; }
+}

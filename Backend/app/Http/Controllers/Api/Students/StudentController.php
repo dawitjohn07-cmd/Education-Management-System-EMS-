@@ -1,0 +1,311 @@
+<?php
+
+namespace App\Http\Controllers\Api\Students;
+
+use App\Http\Controllers\Controller;
+use App\Http\Resources\Students\StudentResource;
+use App\Models\AcademicYear;
+use App\Models\AccountAuditEvent;
+use App\Models\Role;
+use App\Models\SchoolClass;
+use App\Models\Section;
+use App\Models\Student;
+use App\Models\StudentEnrollment;
+use App\Models\StudentParent;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+
+class StudentController extends Controller
+{
+    public function index(Request $request): AnonymousResourceCollection
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        Gate::authorize('viewAny', Student::class);
+        abort_unless(
+            ($user->hasRole('teacher') || $user->hasRole('record_officer') || $user->hasRole('director'))
+            && $user->hasPermissionTo('students.view'),
+            403,
+        );
+
+        $filters = $request->validate([
+            'school_id' => ['sometimes', 'integer', 'exists:schools,id'],
+            'academic_year_id' => ['sometimes', 'integer', 'exists:academic_years,id'],
+            'section_id' => ['sometimes', 'integer', 'exists:sections,id'],
+            'search' => ['sometimes', 'string', 'max:120'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $students = Student::query()
+            ->visibleTo($user)
+            ->when(isset($filters['school_id']), fn (Builder $query) => $query->where('school_id', $filters['school_id']))
+            ->when(
+                isset($filters['academic_year_id']) || isset($filters['section_id']),
+                fn (Builder $query) => $query->whereHas('enrollments', function (Builder $enrollmentQuery) use ($filters): void {
+                    $enrollmentQuery->where('status', 'active')
+                        ->when(isset($filters['academic_year_id']), fn (Builder $query) => $query->where('academic_year_id', $filters['academic_year_id']))
+                        ->when(isset($filters['section_id']), fn (Builder $query) => $query->where('section_id', $filters['section_id']));
+                }),
+            )
+            ->when(isset($filters['search']), fn (Builder $query) => $query->where(function (Builder $searchQuery) use ($filters): void {
+                $term = '%'.$filters['search'].'%';
+                $searchQuery->where('registration_number', 'ilike', $term)
+                    ->orWhere('first_name', 'ilike', $term)
+                    ->orWhere('last_name', 'ilike', $term);
+            }))
+            ->with(['enrollments' => fn (Builder $query) => $query
+                ->where('status', 'active')
+                ->with(['academicYear', 'schoolClass', 'section'])])
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->paginate($filters['per_page'] ?? 25);
+
+        return StudentResource::collection($students);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'school_id' => ['required', 'integer', 'exists:schools,id'],
+            'registration_number' => [
+                'required', 'string', 'max:80',
+                Rule::unique('students', 'registration_number')->where('school_id', $request->integer('school_id')),
+            ],
+            'first_name' => ['required', 'string', 'max:120'],
+            'middle_name' => ['nullable', 'string', 'max:120'],
+            'last_name' => ['required', 'string', 'max:120'],
+            'date_of_birth' => ['nullable', 'date', 'before:today'],
+            'gender' => ['nullable', 'in:female,male,other'],
+            'academic_year_id' => ['required', 'integer', 'exists:academic_years,id'],
+            'school_class_id' => ['required', 'integer', 'exists:school_classes,id'],
+            'section_id' => ['required', 'integer', 'exists:sections,id'],
+            'enrolled_on' => ['required', 'date'],
+            'parent_links' => ['sometimes', 'array', 'max:4'],
+            'parent_links.*.parent_id' => ['required', 'integer', 'distinct', 'exists:parents,id'],
+            'parent_links.*.relationship' => ['nullable', 'string', 'max:50'],
+            'parent_links.*.is_primary_contact' => ['sometimes', 'boolean'],
+            'student_account_email' => ['nullable', 'email', 'max:255', 'unique:users,email'],
+            'parent_accounts' => ['sometimes', 'array', 'max:4'],
+            'parent_accounts.*.email' => ['required', 'email', 'max:255', 'distinct', 'unique:users,email'],
+            'parent_accounts.*.first_name' => ['required', 'string', 'max:120'],
+            'parent_accounts.*.last_name' => ['required', 'string', 'max:120'],
+            'parent_accounts.*.phone' => ['nullable', 'string', 'max:40'],
+            'parent_accounts.*.relationship' => ['nullable', 'string', 'max:50'],
+            'parent_accounts.*.is_primary_contact' => ['sometimes', 'boolean'],
+        ]);
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        Gate::authorize('create', [Student::class, (int) $validated['school_id']]);
+        $this->assertEnrollmentMatchesSchool(
+            (int) $validated['school_id'],
+            (int) $validated['academic_year_id'],
+            (int) $validated['school_class_id'],
+            (int) $validated['section_id'],
+        );
+
+        $initialCredentials = [];
+        $student = DB::transaction(function () use ($validated, $user, &$initialCredentials): Student {
+            $studentUser = null;
+            if (! empty($validated['student_account_email'])) {
+                $temporaryPassword = Str::password(32);
+                $studentUser = User::query()->create([
+                    'name' => trim($validated['first_name'].' '.($validated['middle_name'] ?? '').' '.$validated['last_name']),
+                    'email' => mb_strtolower($validated['student_account_email']),
+                    'password' => $temporaryPassword,
+                    'is_active' => true,
+                    'must_change_password' => true,
+                ]);
+                $studentRole = Role::query()->where('name', 'student')->firstOrFail();
+                $studentUser->roles()->attach($studentRole);
+                $initialCredentials[] = [
+                    'account_type' => 'student',
+                    'email' => $studentUser->email,
+                    'temporary_password' => $temporaryPassword,
+                ];
+            }
+
+            $student = Student::query()->create([
+                'user_id' => $studentUser?->id,
+                'school_id' => $validated['school_id'],
+                'registration_number' => $validated['registration_number'],
+                'first_name' => $validated['first_name'],
+                'middle_name' => $validated['middle_name'] ?? null,
+                'last_name' => $validated['last_name'],
+                'date_of_birth' => $validated['date_of_birth'] ?? null,
+                'gender' => $validated['gender'] ?? null,
+                'status' => 'active',
+            ]);
+            $student->enrollments()->create([
+                'academic_year_id' => $validated['academic_year_id'],
+                'school_class_id' => $validated['school_class_id'],
+                'section_id' => $validated['section_id'],
+                'enrolled_on' => $validated['enrolled_on'],
+                'status' => 'active',
+            ]);
+
+            if (($validated['parent_links'] ?? []) !== []) {
+                $parentLinks = collect($validated['parent_links'])
+                    ->mapWithKeys(fn (array $link): array => [$link['parent_id'] => [
+                        'relationship' => $link['relationship'] ?? null,
+                        'is_primary_contact' => $link['is_primary_contact'] ?? false,
+                    ]])
+                    ->all();
+                $student->parents()->sync($parentLinks);
+            }
+
+            if ($studentUser instanceof User) {
+                AccountAuditEvent::query()->create([
+                    'actor_user_id' => $user->id,
+                    'actor_label' => $user->email,
+                    'subject_user_id' => $studentUser->id,
+                    'subject_email' => $studentUser->email,
+                    'action' => 'account.created',
+                    'new_values' => ['role' => 'student', 'school_id' => (int) $validated['school_id'], 'student_id' => (int) $student->id],
+                ]);
+            }
+
+            foreach ($validated['parent_accounts'] ?? [] as $parentAccount) {
+                $temporaryPassword = Str::password(32);
+                $parentUser = User::query()->create([
+                    'name' => trim($parentAccount['first_name'].' '.$parentAccount['last_name']),
+                    'email' => mb_strtolower($parentAccount['email']),
+                    'password' => $temporaryPassword,
+                    'is_active' => true,
+                    'must_change_password' => true,
+                ]);
+                $parentRole = Role::query()->where('name', 'parent')->firstOrFail();
+                $parentUser->roles()->attach($parentRole);
+                $parent = StudentParent::query()->create([
+                    'user_id' => $parentUser->id,
+                    'first_name' => $parentAccount['first_name'],
+                    'last_name' => $parentAccount['last_name'],
+                    'phone' => $parentAccount['phone'] ?? null,
+                ]);
+                $student->parents()->attach($parent->id, [
+                    'relationship' => $parentAccount['relationship'] ?? null,
+                    'is_primary_contact' => $parentAccount['is_primary_contact'] ?? false,
+                ]);
+                $initialCredentials[] = [
+                    'account_type' => 'parent',
+                    'email' => $parentUser->email,
+                    'temporary_password' => $temporaryPassword,
+                ];
+                AccountAuditEvent::query()->create([
+                    'actor_user_id' => $user->id,
+                    'actor_label' => $user->email,
+                    'subject_user_id' => $parentUser->id,
+                    'subject_email' => $parentUser->email,
+                    'action' => 'account.created',
+                    'new_values' => ['role' => 'parent', 'school_id' => (int) $validated['school_id'], 'student_id' => (int) $student->id],
+                ]);
+            }
+
+            return $student->load(['enrollments.academicYear', 'enrollments.schoolClass', 'enrollments.section']);
+        });
+
+        return (new StudentResource($student))
+            ->additional(['initial_credentials' => $initialCredentials])
+            ->response()
+            ->setStatusCode(201);
+    }
+
+    public function show(Student $student): StudentResource
+    {
+        Gate::authorize('view', $student);
+
+        return new StudentResource($student->load([
+            'enrollments.academicYear', 'enrollments.schoolClass', 'enrollments.section',
+        ]));
+    }
+
+    public function update(Request $request, Student $student): StudentResource
+    {
+        Gate::authorize('update', $student);
+        $validated = $request->validate([
+            'first_name' => ['sometimes', 'required', 'string', 'max:120'],
+            'middle_name' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'last_name' => ['sometimes', 'required', 'string', 'max:120'],
+            'date_of_birth' => ['sometimes', 'nullable', 'date', 'before:today'],
+            'gender' => ['sometimes', 'nullable', 'in:female,male,other'],
+            'status' => ['sometimes', 'required', 'in:active,inactive,graduated,transferred'],
+        ]);
+        $student->fill($validated)->save();
+
+        return new StudentResource($student->fresh()->load([
+            'enrollments.academicYear', 'enrollments.schoolClass', 'enrollments.section',
+        ]));
+    }
+
+    public function enrollments(Student $student): JsonResponse
+    {
+        Gate::authorize('view', $student);
+
+        return response()->json(['data' => $student->enrollments()
+            ->with(['academicYear', 'schoolClass', 'section'])
+            ->orderByDesc('academic_year_id')->get()]);
+    }
+
+    public function enroll(Request $request, Student $student): JsonResponse
+    {
+        Gate::authorize('update', $student);
+        $validated = $request->validate([
+            'academic_year_id' => ['required', 'integer', 'exists:academic_years,id'],
+            'school_class_id' => ['required', 'integer', 'exists:school_classes,id'],
+            'section_id' => ['required', 'integer', 'exists:sections,id'],
+            'enrolled_on' => ['required', 'date'],
+        ]);
+        $this->assertEnrollmentMatchesSchool(
+            (int) $student->school_id,
+            (int) $validated['academic_year_id'],
+            (int) $validated['school_class_id'],
+            (int) $validated['section_id'],
+        );
+
+        $enrollment = DB::transaction(function () use ($student, $validated): StudentEnrollment {
+            $alreadyEnrolled = $student->enrollments()
+                ->where('academic_year_id', $validated['academic_year_id'])
+                ->exists();
+            if ($alreadyEnrolled) {
+                throw ValidationException::withMessages([
+                    'academic_year_id' => 'This student already has an enrollment for the selected academic year.',
+                ]);
+            }
+
+            return $student->enrollments()->create([
+                'academic_year_id' => $validated['academic_year_id'],
+                'school_class_id' => $validated['school_class_id'],
+                'section_id' => $validated['section_id'],
+                'enrolled_on' => $validated['enrolled_on'],
+                'status' => 'active',
+            ])->load(['academicYear', 'schoolClass', 'section']);
+        });
+
+        return response()->json(['data' => $enrollment], 201);
+    }
+
+    private function assertEnrollmentMatchesSchool(int $schoolId, int $yearId, int $classId, int $sectionId): void
+    {
+        $schoolClass = SchoolClass::query()->with(['gradeLevel', 'academicYear'])->findOrFail($classId);
+        $sectionMatchesClass = Section::query()->whereKey($sectionId)->where('school_class_id', $classId)->exists();
+        $year = AcademicYear::query()->whereKey($yearId)->where('school_id', $schoolId)->exists();
+        $classMatchesSchool = (int) $schoolClass->gradeLevel->school_id === $schoolId
+            && (int) $schoolClass->academic_year_id === $yearId
+            && (int) $schoolClass->academicYear->school_id === $schoolId;
+
+        if ($sectionMatchesClass && $year && $classMatchesSchool) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'section_id' => 'The selected year, class, section, and school must belong together.',
+        ]);
+    }
+}

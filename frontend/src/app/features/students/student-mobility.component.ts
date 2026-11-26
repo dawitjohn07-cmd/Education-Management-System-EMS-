@@ -1,0 +1,178 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { AuthService } from '../../core/auth/auth.service';
+import { AcademicOptions, MobilityRequestView, StudentApiService, StudentView } from './student-api.service';
+
+@Component({
+  selector: 'app-student-mobility',
+  standalone: true,
+  imports: [FormsModule],
+  template: `
+    <main class="page">
+      <header><div><p class="eyebrow">Student records</p><h1>Promotions and transfers</h1></div><button type="button" class="secondary" (click)="refresh()">Refresh</button></header>
+      @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
+      @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
+      @if (busy()) { <p role="status">Loading student mobility records…</p> }
+
+      @if (isRecordOfficer()) {
+        <section class="panel filters"><label>School<select name="school" [(ngModel)]="schoolId" (ngModelChange)="loadSchool()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+          @if (options(); as setup) { <label>Student<select name="student" [(ngModel)]="studentId" (ngModelChange)="selectedStudentChanged()"><option [ngValue]="null">Choose student</option>@for (student of students(); track student.id) { <option [ngValue]="student.id">{{ student.registration_number }} · {{ student.first_name }} {{ student.last_name }}</option> }</select></label>
+            <label>Current enrollment<select name="sourceEnrollment" [(ngModel)]="sourceEnrollmentId"><option [ngValue]="null">Choose active enrollment</option>@for (enrollment of selectedStudent()?.enrollments ?? []; track enrollment.id) { @if (enrollment.status === 'active') { <option [ngValue]="enrollment.id">{{ enrollment.academic_year }} · {{ enrollment.school_class }} / {{ enrollment.section }}</option> } }</select></label> }
+        </section>
+
+        @if (options(); as setup) {
+          <section class="panel"><h2>Promote student</h2><form class="form-grid" (ngSubmit)="promote()">
+            <label>Next academic year<select name="promotionYear" [(ngModel)]="promotion.academic_year_id" (ngModelChange)="promotionClassChanged(setup)" required><option [ngValue]="null">Choose year</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label>
+            <label>Next grade and class<select name="promotionClass" [(ngModel)]="promotion.school_class_id" (ngModelChange)="promotionClassChanged(setup)" required><option [ngValue]="null">Choose class</option>@for (schoolClass of promotionClasses(setup); track schoolClass.id) { <option [ngValue]="schoolClass.id">{{ schoolClass.grade_level.name }} · {{ schoolClass.name }}</option> }</select></label>
+            <label>Section<select name="promotionSection" [(ngModel)]="promotion.section_id" required><option [ngValue]="null">Choose section</option>@for (section of classById(setup, promotion.school_class_id)?.sections ?? []; track section.id) { <option [ngValue]="section.id">{{ section.name }}</option> }</select></label>
+            <label>Effective on<input type="date" name="promotionDate" [(ngModel)]="promotion.effective_on" required></label>
+            <label class="wide">Reason (optional)<textarea name="promotionReason" rows="2" [(ngModel)]="promotion.reason"></textarea></label>
+            <button type="submit" [disabled]="busy() || !studentId || !sourceEnrollmentId">Promote student</button>
+          </form></section>
+
+          <section class="panel"><h2>Request a transfer</h2><form class="form-grid" (ngSubmit)="transfer()">
+            <label>Destination school<select name="destinationSchool" [(ngModel)]="transferDraft.to_school_id" (ngModelChange)="loadDestinationOptions()" required><option [ngValue]="null">Choose school</option>@for (school of transferSchools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+            @if (destinationOptions(); as destination) {
+              <label>Academic year<select name="transferYear" [(ngModel)]="transferDraft.academic_year_id" (ngModelChange)="transferDraft.school_class_id = null; transferDraft.section_id = null" required><option [ngValue]="null">Choose year</option>@for (year of destination.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label>
+              <label>Class<select name="transferClass" [(ngModel)]="transferDraft.school_class_id" (ngModelChange)="transferDraft.section_id = null" required><option [ngValue]="null">Choose class</option>@for (schoolClass of destination.classes; track schoolClass.id) { @if (schoolClass.academic_year_id === transferDraft.academic_year_id) { <option [ngValue]="schoolClass.id">{{ schoolClass.grade_level.name }} · {{ schoolClass.name }}</option> } }</select></label>
+              <label>Section<select name="transferSection" [(ngModel)]="transferDraft.section_id" required><option [ngValue]="null">Choose section</option>@for (section of classById(destination, transferDraft.school_class_id)?.sections ?? []; track section.id) { <option [ngValue]="section.id">{{ section.name }}</option> }</select></label>
+            }
+            <label>Effective on<input type="date" name="transferDate" [(ngModel)]="transferDraft.effective_on" required></label>
+            <label class="wide">Reason<textarea name="transferReason" rows="2" [(ngModel)]="transferDraft.reason" required></textarea></label>
+            <button type="submit" [disabled]="busy() || !studentId || !sourceEnrollmentId || !destinationOptions()">Request transfer approval</button>
+          </form></section>
+        }
+      }
+
+      <section class="panel"><h2>Mobility history <small>{{ requests().length }}</small></h2>
+        @if (!requests().length && !busy()) { <p class="empty">No promotions or transfers were found.</p> }
+        <div class="table-wrap"><table><thead><tr><th>Student</th><th>Type</th><th>From school</th><th>To school</th><th>Effective</th><th>Status</th><th>Action</th></tr></thead><tbody>
+          @for (item of requests(); track item.id) { <tr><td>{{ item.student.registration_number }} · {{ item.student.first_name }} {{ item.student.last_name }}</td><td>{{ item.type }}</td><td>{{ item.from_school.name }}</td><td>{{ item.to_school.name }}</td><td>{{ item.effective_on || '—' }}</td><td>{{ item.status }}{{ item.review_note ? ' · ' + item.review_note : '' }}</td><td>
+            @if (isDirector() && item.type === 'transfer' && item.status === 'pending') { <button type="button" (click)="review(item, 'approved')">Approve</button><button type="button" class="secondary" (click)="review(item, 'rejected')">Reject</button> } @else { <span>—</span> }
+          </td></tr> }
+        </tbody></table></div>
+      </section>
+    </main>
+  `,
+  styleUrl: './student-operations.component.scss',
+})
+export class StudentMobilityComponent {
+  private readonly api = inject(StudentApiService);
+  private readonly auth = inject(AuthService);
+  private readonly user = computed(() => this.auth.currentUser());
+  readonly schools = computed(() => this.user()?.schools ?? []);
+  readonly transferSchools = computed(() => this.schools().filter((school) => school.id !== this.schoolId));
+  readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
+  readonly isDirector = computed(() => this.hasRole('director'));
+  readonly options = signal<AcademicOptions | null>(null);
+  readonly destinationOptions = signal<AcademicOptions | null>(null);
+  readonly students = signal<StudentView[]>([]);
+  readonly requests = signal<MobilityRequestView[]>([]);
+  readonly busy = signal(false);
+  readonly error = signal<string | null>(null);
+  readonly notice = signal<string | null>(null);
+  schoolId: number | null = this.schools()[0]?.id ?? null;
+  studentId: number | null = null;
+  sourceEnrollmentId: number | null = null;
+  promotion = { academic_year_id: null as number | null, school_class_id: null as number | null, section_id: null as number | null, effective_on: new Date().toISOString().slice(0, 10), reason: '' };
+  transferDraft = { to_school_id: null as number | null, academic_year_id: null as number | null, school_class_id: null as number | null, section_id: null as number | null, effective_on: new Date().toISOString().slice(0, 10), reason: '' };
+
+  constructor() {
+    this.refresh();
+    if (this.isRecordOfficer()) this.loadSchool();
+  }
+
+  refresh(): void {
+    this.busy.set(true);
+    this.api.mobility().subscribe({
+      next: (response) => { this.requests.set(response.data); this.busy.set(false); },
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  loadSchool(): void {
+    if (!this.schoolId) return;
+    this.options.set(null);
+    this.api.academicOptions(this.schoolId).subscribe({
+      next: (response) => this.options.set(response.data),
+      error: (error: unknown) => this.fail(error),
+    });
+    this.api.list({ school_id: this.schoolId, per_page: 100 }).subscribe({
+      next: (response) => { this.students.set(response.data); this.studentId = null; this.sourceEnrollmentId = null; },
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  loadDestinationOptions(): void {
+    this.destinationOptions.set(null);
+    this.transferDraft.academic_year_id = null;
+    this.transferDraft.school_class_id = null;
+    this.transferDraft.section_id = null;
+    if (!this.transferDraft.to_school_id) return;
+    this.api.academicOptions(this.transferDraft.to_school_id).subscribe({
+      next: (response) => this.destinationOptions.set(response.data),
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  selectedStudent(): StudentView | undefined { return this.students().find((student) => student.id === this.studentId); }
+
+  selectedStudentChanged(): void {
+    this.sourceEnrollmentId = this.selectedStudent()?.enrollments.find((enrollment) => enrollment.status === 'active')?.id ?? null;
+  }
+
+  promotionClasses(setup: AcademicOptions): AcademicOptions['classes'] {
+    const source = this.selectedStudent()?.enrollments.find((enrollment) => enrollment.id === this.sourceEnrollmentId);
+    const currentSequence = setup.classes.find((schoolClass) => schoolClass.id === source?.school_class_id)?.grade_level.sequence ?? 0;
+    return setup.classes.filter((schoolClass) => schoolClass.academic_year_id === this.promotion.academic_year_id && schoolClass.grade_level.sequence > currentSequence);
+  }
+
+  classById(setup: AcademicOptions, classId: number | null): AcademicOptions['classes'][number] | undefined {
+    return setup.classes.find((schoolClass) => schoolClass.id === classId);
+  }
+
+  promotionClassChanged(setup: AcademicOptions): void {
+    if (!this.promotionClasses(setup).some((schoolClass) => schoolClass.id === this.promotion.school_class_id)) {
+      this.promotion.school_class_id = null;
+    }
+    this.promotion.section_id = this.classById(setup, this.promotion.school_class_id)?.sections[0]?.id ?? null;
+  }
+
+  promote(): void {
+    const studentId = this.studentId;
+    if (!studentId || !this.sourceEnrollmentId || !this.promotion.academic_year_id || !this.promotion.school_class_id || !this.promotion.section_id) return;
+    this.run(this.api.promote(studentId, { from_enrollment_id: this.sourceEnrollmentId, ...this.promotion }), 'Student promoted and history recorded.');
+  }
+
+  transfer(): void {
+    const studentId = this.studentId;
+    if (!studentId || !this.sourceEnrollmentId || !this.transferDraft.to_school_id || !this.transferDraft.academic_year_id || !this.transferDraft.school_class_id || !this.transferDraft.section_id) return;
+    this.run(this.api.requestTransfer(studentId, { from_enrollment_id: this.sourceEnrollmentId, ...this.transferDraft }), 'Transfer request submitted for director approval.');
+  }
+
+  review(item: MobilityRequestView, decision: 'approved' | 'rejected'): void {
+    const note = window.prompt(decision === 'rejected' ? 'Reason for rejection:' : 'Review note (optional):');
+    if (note === null) return;
+    if (!window.confirm(`Confirm ${decision} for this transfer?`)) return;
+    this.run(this.api.reviewTransfer(item.id, decision, note || null), `Transfer ${decision}.`);
+  }
+
+  private run<T>(request: import('rxjs').Observable<T>, success: string): void {
+    this.busy.set(true);
+    this.error.set(null);
+    request.subscribe({
+      next: () => { this.busy.set(false); this.notice.set(success); this.refresh(); this.loadSchool(); },
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  private hasRole(role: string): boolean { return this.user()?.roles.includes(role) ?? false; }
+
+  private fail(error: unknown): void {
+    this.busy.set(false);
+    const response = error as HttpErrorResponse;
+    const errors = response.error?.errors as Record<string, string[]> | undefined;
+    this.error.set(errors ? Object.values(errors).flat().join(' ') : response.error?.message ?? 'The request could not be completed.');
+  }
+}
