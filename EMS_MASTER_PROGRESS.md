@@ -1342,3 +1342,96 @@ This final update supersedes earlier environment and build statements in the his
 - Source review confirms the assessment calculator associates marks through the assessment's enrollment and the regional report source requires explicit term/subject mappings, excludes unpublished results, deduplicates period-end enrollment, and emits aggregate regional CSV fields. These are source-level findings, not runtime verification.
 - No complete frontend browser/integration check or full authorization runtime verification was possible. The application is **not release-ready / not fully verified** until a valid private PostgreSQL connection to `ems_test_database` is supplied and the migration ledger, pending additive migrations, focused suites, and full test suite are safely checked.
 - Files changed in this pass: `README.md` (safe local development and database guidance), `Backend/database/EMS_SCHEMA.md` (correct role count, test DB rules, and current module list), `Backend/tests/Feature/Assessments/AssessmentResultsWorkflowTest.php` (post-transfer transcript regression), and this progress record.
+
+## Initial System Admin bootstrap attempt (2026-11-26)
+
+- Inspected the existing `SystemAdminBootstrapSeeder`, access-control seeder, `User` password hashing, first-login password-change middleware, account-management permission assignment, and System Admin route restriction.
+- Attempted a read-only Laravel connection probe with `DB_CONNECTION=pgsql`, `DB_DATABASE=ems_database`, `DB_URL` cleared, and local PostgreSQL host/port explicitly selected. PostgreSQL rejected authentication for the configured application user before returning `current_database()`.
+- **No account was created and no database write was attempted.** No seeder, migration, test, or account-existence query ran because the target database identity could not be verified. No password was generated or recorded.
+- Required next action: configure valid existing private PostgreSQL credentials for the intended `ems_database` without changing committed or private project configuration through this process. Then repeat the live identity check and inspect whether `admin@ems.local` exists before running only the approved bootstrap seeder. Never proceed if the query does not return exactly `ems_database`.
+
+## PostgreSQL authentication follow-up (2026-11-26)
+
+- Confirmed the Windows PostgreSQL 18 service is running as `NT AUTHORITY\NetworkService`; local PostgreSQL listens on port 5432. Port 5433 is owned by Docker Desktop forwarding and was not accessed.
+- The private EMS environment files configure PostgreSQL role name `ems` and database `ems_database`; password values were not displayed. No PostgreSQL password-helper/service file or `PGPASSWORD` environment override is configured.
+- Read-only Laravel identity check to `127.0.0.1:5432/ems_database` failed with password authentication rejected for role `ems`. A non-prompting `psql` role-list query also failed because no password was available. Therefore the existence/configuration of database role `ems`, current database identity, and `admin@ems.local` cannot be verified.
+- No `.env`, `.env.docker`, PostgreSQL role, password, `pg_hba.conf`, or service configuration was changed. No role was created/reset; no Docker command, migration, seeder, account query, or database write was run.
+- **Initial System Admin account creation remains blocked.** Required local action: have the PostgreSQL administrator provide the already-valid credentials for the configured `ems` role through an approved private runtime secret mechanism (do not send the password in chat). Do not reset the role or alter authentication settings. Once available, verify through Laravel that `current_database()` is exactly `ems_database`; then check the target email and run only `SystemAdminBootstrapSeeder` if it is absent.
+
+## EMS database location investigation (2026-11-26)
+
+- The user reported that a successful local PostgreSQL connection as `postgres` listed only `perntodo`, `postgres`, `template0`, `template1`, and `todo`; `ems_database` was absent. This is user-reported output, not a query performed by this session.
+- Inspected the checked-in EMS configuration without reading or printing password values: both `Backend/.env` and `Backend/.env.docker` specify database `ems_database`, role `ems`, host `postgres`, and port `5432`.
+- `docker-compose.yml` defines a PostgreSQL 18 service named `postgres`, initializes `ems_database` with role `ems`, and stores its data in the named volume `postgres_data`. It publishes container port 5432 as host port 5433. Thus the intended EMS database is the Compose service/volume, not the separate local PostgreSQL service on host port 5432. The repository configuration does not prove that the Compose service or volume currently exists or contains EMS data.
+- Confirmed port 5432 is owned by the local `postgres` process and port 5433 is owned by Docker forwarding (`com.docker.backend`/`wslrelay`). The Docker listener was not accessed.
+- No account was created; no migration, seeder, Docker command, or database write was run. No config, database role, password, or service setting was changed.
+- Next step requires the user's decision on an authorized way to access/provision the intended EMS database. The current restriction forbids accessing Docker's host port 5433, while the separate local PostgreSQL server does not contain `ems_database`. Do not proceed with account setup until the exact target is available and Laravel verifies `current_database() = ems_database`.
+
+## Existing EMS database access restored (2026-11-26)
+
+- Used read-only Docker inspection after the user requested recovery. The existing PostgreSQL container `ems-postgres-1` was running and healthy; its actual mounted volume was `ems_postgres_data` at `/var/lib/postgresql`. No container or volume was started, recreated, or modified, and host port 5433 was not accessed.
+- A read-only query inside that existing container returned `ems_database` and PostgreSQL role `ems`. A Laravel query from the existing `ems-backend-1` container independently returned `ems_database` and `ems`; the application connection target is verified.
+- A read-only account query found zero rows for `admin@ems.local`. The `users` and `roles` tables exist, but the System Admin role and `accounts.manage` permission are not yet seeded. `users.must_change_password` and `account_audit_events` are absent.
+- Read-only migration status showed `2026_11_26_000000_add_account_access_auditing` pending, along with unrelated module migrations. Reviewed the account migration: it adds indexed `users.must_change_password` with default false and creates `account_audit_events` with nullable actor/subject references and indexes.
+- Asked for permission to apply only the required account-audit migration. The user declined. Therefore no migration, seeder, account creation, temporary-password generation, role/permission write, or other database write was performed. No credentials/configuration were changed.
+- Account setup remains blocked until the user approves that specific additive migration. After approval, re-verify the target email and active database, apply only the approved migration, then run only `SystemAdminBootstrapSeeder` and verify its account/audit/password properties before returning the generated temporary password.
+
+## Approved account-audit migration applied (2026-11-26)
+
+- After the user explicitly approved only `2026_11_26_000000_add_account_access_auditing.php`, rechecked Laravel identity (`ems_database`, role `ems`) and confirmed that exact migration was still pending.
+- Applied only `2026_11_26_000000_add_account_access_auditing.php` to the verified `ems_database`; Artisan reported success and migration batch 4. No other pending migrations were run.
+- Read-only verification confirmed the migration ledger marks it Ran, `users.must_change_password` and `account_audit_events` are present, and Laravel still connects to `ems_database` as `ems`. The existing Docker PostgreSQL volume `ems_postgres_data` remains mounted at `/var/lib/postgresql`.
+- A post-migration read-only check confirmed zero `admin@ems.local` rows and that `system_admin` role and `accounts.manage` permission records remain absent. No seeder, account creation, temporary-password generation, or PostgreSQL role/configuration change occurred, as instructed.
+- Account setup remains incomplete until separately authorized to run the existing bootstrap seeder. The seeder calls `EmsAccessControlSeeder`, which creates/updates EMS application role and permission records before creating the first System Admin; no such records have yet been written.
+
+## Initial System Admin account created and verified (2026-11-26)
+
+- Reconfirmed via Laravel immediately before seeding that the active connection was `ems_database` as PostgreSQL role `ems`, the required account schema was present, and `admin@ems.local` had zero existing rows.
+- Ran only `SystemAdminBootstrapSeeder`; its nested `EmsAccessControlSeeder` populated the required EMS roles and permissions. No other seeder or migration was run, and no PostgreSQL role, application configuration, or academic data was changed.
+- Created exactly one account: `EMS System Administrator`, email `admin@ems.local`, active, with the `system_admin` role and `accounts.manage` permission; no school or regional scope. The account has `must_change_password=true`.
+- Verified the `account.created` audit event, exact user count of one, and Laravel `Hash::check` acceptance for the generated temporary password. The stored password is hashed (bcrypt); the plaintext password is intentionally not recorded here.
+- Account setup completed successfully. The temporary password was returned to the user after verification and must be changed at first login.
+
+## EMS login failure diagnosed and repaired (2026-11-26)
+
+### Root causes
+
+- The reported `127.0.0.1:8001` request came from an old, separate temporary frontend/backend pair, not the current Compose app. Its frontend environment explicitly targeted port 8001, and its host-run Laravel process used Docker-only database host `postgres`, which is not a valid host-side database address.
+- The repository frontend already targets `http://localhost:8000/api`; Compose publishes the backend on port 8000. The stale host frontend at port 4201 was not built from that current environment file.
+- For the Compose login, Laravel's `artisan serve` child process did not inherit the Compose `SANCTUM_STATEFUL_DOMAINS` override. It loaded the default Sanctum domains, did not recognize `localhost:4200` as stateful, and skipped session middleware. Credential verification succeeded, but `AuthController` then failed at session regeneration with `Session store not set on request`.
+- The backend container's runtime database-password override did not match the existing database role credential. Verified the existing credential from `Backend/.env.docker` against the preserved database and recreated only the backend container with that existing value; no database password or encryption key was changed.
+- The Compose frontend's earlier log contained a stale Angular TS2774 compilation failure. The current source compiled successfully and the frontend served after restarting only that container.
+
+### Fixes and files
+
+- Added `SANCTUM_STATEFUL_DOMAINS=localhost:4200,127.0.0.1:4200` to local `Backend/.env` and the backend `.env.example` / `.env.docker` configuration. No secret values were added or changed.
+- Updated the login page to distinguish invalid credentials, network failures, rate limits, and other HTTP failures; server failures now display their HTTP status instead of the misleading generic availability message.
+- Added a Laravel regression test for first-party login session persistence and the mandatory first-login password-change flag.
+- Recreated/restarted only the backend and frontend application containers. PostgreSQL container and volume `ems_postgres_data` were not recreated, reset, or modified. Stopped only the identified stale host development processes on ports 4201 and 8001.
+
+### Verification
+
+- `docker compose exec -T frontend npm run build` — passed Angular production build.
+- An initial auth-suite invocation inherited the Compose local environment and the added stateful-login test returned 419. `AuthAccountWorkflowTest` uses `DatabaseTransactions`; no migration or destructive command was run. Re-ran the suite with explicit `APP_ENV=testing`, `DB_CONNECTION=pgsql`, and `DB_DATABASE=ems_test_database` after confirming the isolated test database and auth tables existed — 13 tests passed, 96 assertions.
+- Live Laravel status returned HTTP 200 and confirmed `ems_database`, PostgreSQL 18.7. Read-only Laravel verification confirmed exactly one active `admin@ems.local` System Admin remains, with `must_change_password=true`.
+- Browser at `http://localhost:4200/login`: CSRF-cookie request returned 204; login POST to `http://localhost:8000/api/auth/login` returned 200; reloading the first-login page fetched `/api/auth/me` successfully with HTTP 200.
+- Verified the `/workspace` route redirects to the required first-login password page while `must_change_password=true`. No live password was changed or reset.
+- `git diff --check` passed. No post-fix session-store errors were logged.
+
+### Remaining
+
+- The account is authenticated, but the dashboard is intentionally gated until the account owner completes the first-login password change. The live password was left untouched under the instruction not to reset it; the isolated feature test verifies the password-change workflow.
+
+## Complete requirements audit and project status (2026-11-28)
+
+A read-only audit was completed against the complete requirements prompt, current source/routes/policies/migrations/tests/Angular routes, and existing progress history. The full 153-row atomic traceability matrix, evidence, findings, security/database review and roadmap are in [EMS_REQUIREMENTS_AUDIT.md](EMS_REQUIREMENTS_AUDIT.md).
+
+- Source confirms implementation for authentication/account lifecycle, student registration/enrollment/mobility, attendance, assessment/results, timetables, assignments, communication, student documents/individual ID cards, dashboards/navigation, and explicit regional reporting/subject mapping.
+- Matrix status counts: 21 A (historical requirement-specific passing evidence), 0 B (confirmed broken), 19 C (partial), 7 D (not started), 106 E (implemented but current/adequate verification missing), 153 total. Equal-weight evidence estimate: 19.9%; this is not a release-readiness score.
+- Essential gaps include ranking, exam timetables, bulk ID printing, official transcript/roster/verification output, Education Officer attendance analytics, complete school attendance/statistical reports, richer grade comparisons/progress, and SMS/homeroom workflows.
+- Historical RegionalReportingTest (7/62), AssessmentReportsTest (2/5), full feature suite (59/373), auth tests and Angular builds/live login are prior results only. They were not rerun and do not verify the latest source.
+- No current Docker command, test, build, migration, database query, or source/config change was performed. Current DB identity, migration ledger/schema, runtime health and latest historical-result regression remain unverified. Git status access was denied, so worktree state is unknown.
+- No current runtime defect was confirmed. Two source-level policy questions are documented: transfer requesters must be members of the destination school; account management allows an existing System Admin to create another System Admin.
+- No database or volume was accessed. No application implementation was changed. This documentation entry and EMS_REQUIREMENTS_AUDIT.md are the only intended file changes.
+
+Recommended next phase: from an authorized existing runtime, first prove the Laravel connection is exactly ems_test_database and inspect migration status without applying anything. Run current historical-transfer/reporting and all-role authorization tests. Resolve the two access-policy questions before changing access behavior. Then complete missing reports/documents/rank/exam requirements, followed by communication delivery and role-by-role browser verification.

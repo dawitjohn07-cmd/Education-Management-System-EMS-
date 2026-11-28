@@ -79,11 +79,14 @@ export class LoginPageComponent {
       },
       error: (error: HttpErrorResponse) => {
         this.isSubmitting.set(false);
-        this.errorMessage.set(
-          error.status === 422
-            ? 'The email or password is incorrect, or the account is inactive.'
-            : 'Sign in is temporarily unavailable. Please try again.',
-        );
+        const message = error.status === 422
+          ? 'The email or password is incorrect, or the account is inactive.'
+          : error.status === 0
+            ? 'Unable to reach the sign-in service. Check that the EMS server is running.'
+            : error.status === 429
+              ? 'Too many sign-in attempts. Please wait a minute and try again.'
+              : `Sign in failed (HTTP ${error.status}).`;
+        this.errorMessage.set(message);
       },
     });
   }

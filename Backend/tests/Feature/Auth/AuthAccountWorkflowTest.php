@@ -24,6 +24,26 @@ class AuthAccountWorkflowTest extends TestCase
         $this->putJson('/api/auth/password', [])->assertUnauthorized();
     }
 
+    public function test_local_frontend_login_starts_a_session_and_preserves_first_login_requirement(): void
+    {
+        $user = User::factory()->create([
+            'password' => 'Temporary test password 2026',
+            'must_change_password' => true,
+        ]);
+
+        $this->withHeaders([
+            'Origin' => 'http://localhost:4200',
+            'Referer' => 'http://localhost:4200/login',
+        ])->postJson('/api/auth/login', [
+            'email' => $user->email,
+            'password' => 'Temporary test password 2026',
+        ])->assertOk()->assertJsonPath('data.must_change_password', true);
+
+        $this->getJson('/api/auth/me')->assertOk()
+            ->assertJsonPath('data.id', $user->id)
+            ->assertJsonPath('data.must_change_password', true);
+    }
+
     public function test_public_auth_routes_share_a_six_request_rate_limit(): void
     {
         $this->assertSame('array', config('cache.default'));
