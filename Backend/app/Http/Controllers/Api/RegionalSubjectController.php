@@ -78,6 +78,9 @@ class RegionalSubjectController extends Controller
 
         DB::transaction(function () use ($user, $regionalSubject, $validated): void {
             $old = $this->catalogSnapshot($regionalSubject);
+            if ($old !== ['regional_subject_id' => (int) $regionalSubject->id, 'name' => $validated['name'], 'code' => $validated['code'], 'status' => $validated['status']]) {
+                abort_if($this->hasArchivedReportForRegionalSubject((int) $regionalSubject->id), 409, 'Regional subjects used by archived reports cannot be changed.');
+            }
             $regionalSubject->update($validated);
             $action = match (true) {
                 $old['status'] === 'active' && $validated['status'] === 'inactive' => 'regional_subject.deactivated',
@@ -138,6 +141,10 @@ class RegionalSubjectController extends Controller
         $mapping = DB::transaction(function () use ($user, $school, $subject, $regionalSubject): SchoolSubjectRegionalSubject {
             $mapping = SchoolSubjectRegionalSubject::query()->where('subject_id', $subject->id)->lockForUpdate()->first();
             $old = $mapping === null ? null : $this->mappingSnapshot($mapping);
+            $mappingChanges = $mapping === null || (int) $mapping->regional_subject_id !== (int) $regionalSubject->id;
+            if ($mappingChanges) {
+                abort_if($this->hasArchivedReportForSchool((int) $school->id), 409, 'Subjects for schools with archived regional reports cannot be remapped.');
+            }
             $mapping ??= new SchoolSubjectRegionalSubject;
             $mapping->fill([
                 'subject_id' => $subject->id,
@@ -163,6 +170,7 @@ class RegionalSubjectController extends Controller
         $mapping = SchoolSubjectRegionalSubject::query()->where('subject_id', $subject->id)->where('school_id', $school->id)->firstOrFail();
 
         DB::transaction(function () use ($user, $school, $mapping): void {
+            abort_if($this->hasArchivedReportForSchool((int) $school->id), 409, 'Subjects for schools with archived regional reports cannot be unmapped.');
             $this->audit($user, (int) $school->region_id, 'school_subject.unmapped', $this->mappingSnapshot($mapping), null, (int) $school->id);
             $mapping->delete();
         });
@@ -186,6 +194,25 @@ class RegionalSubjectController extends Controller
         abort_unless($candidate->schools()->whereKey($school->id)->wherePivot('status', 'active')->exists(), 404);
 
         return $candidate;
+    }
+
+    private function hasArchivedReportForSchool(int $schoolId): bool
+    {
+        return DB::table('school_term_reporting_periods as term_mappings')
+            ->join('regional_reporting_periods as periods', 'periods.id', '=', 'term_mappings.regional_reporting_period_id')
+            ->where('term_mappings.school_id', $schoolId)
+            ->where('periods.status', 'archived')
+            ->exists();
+    }
+
+    private function hasArchivedReportForRegionalSubject(int $regionalSubjectId): bool
+    {
+        return DB::table('school_subject_regional_subjects as subject_mappings')
+            ->join('school_term_reporting_periods as term_mappings', 'term_mappings.school_id', '=', 'subject_mappings.school_id')
+            ->join('regional_reporting_periods as periods', 'periods.id', '=', 'term_mappings.regional_reporting_period_id')
+            ->where('subject_mappings.regional_subject_id', $regionalSubjectId)
+            ->where('periods.status', 'archived')
+            ->exists();
     }
 
     /** @return Collection<int, int> */
@@ -216,7 +243,7 @@ class RegionalSubjectController extends Controller
     /** @return array<string, mixed> */
     private function mappingSnapshot(SchoolSubjectRegionalSubject $mapping): array
     {
-        $mapping->loadMissing(['subject', 'regionalSubject']);
+        $mapping->load(['subject', 'regionalSubject']);
 
         return ['subject_id' => (int) $mapping->subject_id, 'school_id' => (int) $mapping->school_id,
             'subject_name' => $mapping->subject->name, 'subject_code' => $mapping->subject->code,

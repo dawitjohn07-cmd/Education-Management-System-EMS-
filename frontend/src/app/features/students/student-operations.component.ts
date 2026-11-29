@@ -87,7 +87,9 @@ import { AcademicOptions, InitialAccountCredential, StudentApiService, StudentVi
         <form class="form-grid subform" (ngSubmit)="assignSubject()"><label>Section<select name="subject_section_id" [(ngModel)]="subjectDraft.section_id" required><option [ngValue]="null">Choose section</option>@for (schoolClass of setup.classes; track schoolClass.id) { @for (section of schoolClass.sections; track section.id) { <option [ngValue]="section.id">{{ schoolClass.name }} / {{ section.name }}</option> } }</select></label><label>Subject<select name="subject_id" [(ngModel)]="subjectDraft.subject_id" required><option [ngValue]="null">Choose subject</option>@for (subject of setup.subjects; track subject.id) { <option [ngValue]="subject.id">{{ subject.name }} ({{ subject.code }})</option> }</select></label><label>Teacher (optional)<select name="teacher_id" [(ngModel)]="subjectDraft.teacher_id"><option [ngValue]="null">Unassigned</option>@for (teacher of setup.teachers; track teacher.id) { <option [ngValue]="teacher.id">{{ teacher.first_name }} {{ teacher.last_name }} · {{ teacher.employee_number }}</option> }</select></label><div><button type="submit" class="secondary" [disabled]="busy()">Assign subject</button></div></form>
       </section> } }
 
-      <section class="panel"><div class="panel-heading"><div><p class="eyebrow">Authorized roster</p><h2>Students <small>{{ studentCount() }}</small></h2></div><button class="secondary" type="button" (click)="loadStudents()">Search</button></div>
+      <section class="panel"><div class="panel-heading"><div><p class="eyebrow">Authorized roster</p><h2>Students <small>{{ studentCount() }}</small></h2></div><div><button class="secondary" type="button" (click)="loadStudents()">Search</button>@if (canManageAcademics()) { <button type="button" (click)="downloadRoster()" [disabled]="busy() || !selectedSchoolId || !isSelectedYearCurrent()">Download current-year roster CSV</button> }</div></div>
+        @if (canManageAcademics() && filters.academic_year_id && !isSelectedYearCurrent()) { <p class="help">Choose the school's active current academic year to export its roster.</p> }
+        @if (canManageAcademics() && !filters.academic_year_id) { <p class="help">Select the school's active current academic year to export its roster.</p> }
         @if (students().length === 0 && !busy()) { <p class="empty">No students matched these filters.</p> }
         <div class="table-wrap"><table><thead><tr><th>Registration</th><th>Student</th><th>Current class</th><th>Section</th><th>Status</th>@if (canRegister()) { <th>Actions</th> }</tr></thead><tbody>@for (student of students(); track student.id) { <tr><td>{{ student.registration_number }}</td><td>{{ student.first_name }} {{ student.middle_name || '' }} {{ student.last_name }}</td><td>{{ student.enrollments[0]?.school_class || 'Not enrolled' }}</td><td>{{ student.enrollments[0]?.section || '—' }}</td><td>{{ student.status }}</td>@if (canRegister()) { <td><button class="secondary" type="button" (click)="openEnrollment(student)">Enroll for another year</button></td> }</tr> }</tbody></table></div>
       </section>
@@ -238,6 +240,30 @@ export class StudentOperationsComponent {
   }
 
   loadAssignedRoster(): void { this.loadStudents(); }
+
+  downloadRoster(): void {
+    if (!this.selectedSchoolId || !this.filters.academic_year_id || !this.canManageAcademics() || !this.isSelectedYearCurrent()) return;
+    this.busy.set(true);
+    this.error.set(null);
+    this.api.exportRoster(this.selectedSchoolId, this.filters.academic_year_id, this.filters.section_id).subscribe({
+      next: (blob) => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'ems-school-student-roster.csv';
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        this.busy.set(false);
+        this.notice.set('Active student roster CSV downloaded.');
+      },
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  isSelectedYearCurrent(): boolean {
+    const year = this.options()?.academic_years.find((item) => item.id === this.filters.academic_year_id);
+    return year?.is_current === true && year.status === 'active';
+  }
 
   searchChanged(): void {
     if (this.searchTimer) clearTimeout(this.searchTimer);

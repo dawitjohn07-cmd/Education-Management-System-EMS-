@@ -1,6 +1,6 @@
 # EMS Master Progress and Handover
 
-Updated: 2026-11-26
+Updated: 2026-11-29
 Project: `D:\EMS`
 
 ## Current environment access
@@ -1435,3 +1435,373 @@ A read-only audit was completed against the complete requirements prompt, curren
 - No database or volume was accessed. No application implementation was changed. This documentation entry and EMS_REQUIREMENTS_AUDIT.md are the only intended file changes.
 
 Recommended next phase: from an authorized existing runtime, first prove the Laravel connection is exactly ems_test_database and inspect migration status without applying anything. Run current historical-transfer/reporting and all-role authorization tests. Resolve the two access-policy questions before changing access behavior. Then complete missing reports/documents/rank/exam requirements, followed by communication delivery and role-by-role browser verification.
+
+
+---
+
+## Five-Phase Execution — Phase 1: Foundation, security, and data integrity (2026-11-28)
+
+- **Start date:** 2026-11-28
+- **Target verification DB:** Confirmed `current_database() = ems_test_database` (`ems` on PostgreSQL 18.7). Main database `ems_database` was left untouched.
+- **Migration applied to `ems_test_database` only:** `2026_11_27_010000_create_regional_subject_catalog_tables.php` (was pending on `ems_test_database`; not applied to `ems_database`).
+- **Completed tasks:**
+  - Verified Docker Compose services (`ems-backend-1` on port 8000, `ems-frontend-1` on port 4200, `ems-postgres-1` healthy on port 5433), live `/api/status` (HTTP 200), frontend (HTTP 200), CORS, and Sanctum stateful auth.
+  - Fixed `AssessmentResultCalculator::forStudent()` (`Call to a member function getKey() on int` when collecting `school_id` values on an Eloquent collection).
+  - Fixed `RegionalSubjectController::mappingSnapshot()` to reload `subject` and `regionalSubject` relations so remap audit events record the new `regional_subject_code` accurately.
+  - Fixed `phpunit.xml` (`APP_ENV=testing` with `force="true"`) and `Tests\TestCase::setUp()` (`putenv('APP_ENV=testing')` before `parent::setUp()`) so PHPUnit inside Docker runs in `testing` environment rather than inheriting `APP_ENV=local`.
+  - Fixed `CreateAssessmentRequest::authorize()` to reject non-teacher or missing `assessments.manage` requests with HTTP 403 before validation runs.
+  - Fixed `RegionalReportingTest.php` stale duplicate unmap assertion and `actingAs` ordering bug in `test_regional_subject_catalog_and_mapping_authorization_and_auditing`, and `AssessmentResultsWorkflowTest.php` stale `$studentUser` relation cache after transfer.
+  - Completed Phase 1.3 account activation/deactivation (`PUT /api/admin/accounts/{user}/status` with self/last-active-admin protection, `remember_token` rotation, `account.activated`/`account.deactivated` audit logging, inactive-account middleware enforcement in `RequireFirstLoginPasswordChange`, and Angular Account Management UI controls).
+  - Isolated peer `system_admin` creation conservatively behind `config('services.ems.allow_peer_system_admin_creation', false)` (disabled by default; requires supervisor policy confirmation).
+  - Added `RoleAuthorizationMatrixTest` covering all 7 roles, school/region/child/self boundaries, and System Admin academic denial.
+- **Files created or changed:**
+  - `Backend/phpunit.xml`
+  - `Backend/config/services.php`
+  - `Backend/routes/api.php`
+  - `Backend/app/Services/Assessments/AssessmentResultCalculator.php`
+  - `Backend/app/Http/Controllers/Api/RegionalSubjectController.php`
+  - `Backend/app/Http/Controllers/Api/AccountManagementController.php`
+  - `Backend/app/Http/Middleware/RequireFirstLoginPasswordChange.php`
+  - `Backend/app/Http/Requests/Assessments/CreateAssessmentRequest.php`
+  - `Backend/database/factories/UserFactory.php`
+  - `Backend/tests/TestCase.php`
+  - `Backend/tests/Feature/Auth/AuthAccountWorkflowTest.php`
+  - `Backend/tests/Feature/Auth/RoleAuthorizationMatrixTest.php`
+  - `Backend/tests/Feature/RegionalReportingTest.php`
+  - `Backend/tests/Feature/Assessments/AssessmentResultsWorkflowTest.php`
+  - `frontend/src/app/features/admin/account-management.service.ts`
+  - `frontend/src/app/features/admin/account-management.component.ts`
+- **Tests run:** `php artisan test --compact` against `ems_test_database` -> **66 passed (585 assertions)**; `vendor/bin/pint --test` -> **PASS (13 files)**; `ng build` -> **PASS**.
+- **Decisions still requiring supervisor confirmation:**
+  - Whether existing System Admins should be permitted to create peer System Admin accounts (`EMS_ALLOW_PEER_SYSTEM_ADMIN_CREATION` defaults to `false`).
+  - Whether a source-school Record Officer may initiate a transfer without active membership in the destination school (current conservative boundary retained).
+- **Completion status:** **Complete** (verified against `ems_test_database`).
+
+## Five-phase continuation and current verification (2026-11-28)
+
+This entry continues the prior Phase 1 record. Earlier verification counts remain historical and are not represented as rerun in this continuation.
+
+### Baseline confirmed
+
+- `D:\EMS` is the existing project. Git reports branch `main` and a dirty worktree with existing account, regional reporting, assessment, student ranking, exam-schedule, Angular, and progress changes. All were preserved; no reset/cleanup command was used.
+- Source and project instructions describe Angular 22.3, Laravel 13, PHP 8.5, PostgreSQL 18, Sanctum and Compose services `backend`, `frontend`, and `postgres`. This confirms repository architecture, not current live-container versions or health.
+- `Backend/vendor/autoload.php` exists locally. PHP 8.5.3, Composer 2.11.2, Node 24.14.1, npm 11.11.0 and PostgreSQL client 18.4 are available.
+- The exact Antigravity Phase 1 report was not found in project documents or file-name search. Its claim is recorded in prior progress only. The prior Phase 1 entry records test DB identity, regional subject migration, 66 tests/585 assertions, Pint, and Angular build as passed at that time; those results were not independently rerun here.
+
+### Source work completed in this continuation
+
+- Connected the existing exam-schedule source to the API and Angular navigation/workspace. The workflow source supports Record Officer draft/edit/submit, Director review, and authorized read-only schedules for teachers, students, parents, and Education Officers. It limits teacher visibility to their approved assignments and student/parent visibility to approved schedules matching active enrollment.
+- Strengthened schedule validation: the class must belong to the selected academic year and school; the selected teacher must have the exact section-subject assignment; term, section, subject, and teacher must match the same school/year context.
+- Connected the existing ranking API/service to guarded routes and Record Officer/Director workspaces. Source behavior is currently a **preview only**: the institution has not defined cohort, ties, absence, incomplete/missing-result, or publication rules. The API marks its policy metadata provisional and the UI prominently warns against official use.
+- Fixed the whole-school policy-warning condition: the controller sends `scope=school`, while the prior service checked `overall`; the warning is now attached to `school` scope. Added a focused regression assertion for the provisional response metadata.
+- Reviewed the exam migration: `2026_11_28_000000_create_exam_schedules_table.php` creates only the new `exam_schedules` table, with school/year/term/class/section/subject/teacher and reviewer/creator foreign keys plus date/schedule indexes. It was not applied here. The test-database ledger and schema remain unverified in this continuation.
+
+### Files in the continuation worktree
+
+- Backend exam schedule: `Backend/app/Http/Controllers/Api/Timetables/ExamScheduleController.php`, `Backend/app/Http/Resources/Timetables/ExamScheduleResource.php`, `Backend/app/Models/ExamSchedule.php`, `Backend/database/migrations/2026_11_28_000000_create_exam_schedules_table.php`, `Backend/routes/api.php`, `Backend/tests/Feature/Timetables/ExamScheduleWorkflowTest.php`.
+- Backend ranking and role restriction coverage: `Backend/app/Http/Controllers/Api/Assessments/StudentRankingController.php`, `Backend/app/Services/Assessments/StudentRankingService.php`, `Backend/tests/Feature/Assessments/StudentRankingTest.php`, `Backend/tests/Feature/Auth/RoleAuthorizationMatrixTest.php`.
+- Angular: `frontend/src/app/app.routes.ts`, `frontend/src/app/features/assessments/ranking-api.service.ts`, `frontend/src/app/features/assessments/ranking-workspace.component.ts`, `frontend/src/app/features/timetables/exam-schedule-api.service.ts`, `frontend/src/app/features/timetables/exam-schedule-workspace.component.ts`, `frontend/src/app/features/workspace/workspace-page.component.ts`.
+- Audit and handover: `EMS_REQUIREMENTS_AUDIT.md`, this progress file, and the new `EMS_FINAL_COMPLETION_REPORT.md`.
+
+### Checks actually run in this continuation
+
+- `php -l` passed across 195 PHP files under `Backend/app`, `bootstrap`, `config`, `database`, `routes`, and `tests` before the final small ranking metadata/test edit. The final changed PHP files passed Pint parsing/format checks afterward.
+- `composer validate --no-check-publish` passed; `composer check-platform-reqs` passed on local PHP 8.5.3.
+- `vendor/bin/pint --test --format agent` passed for the changed backend PHP files. A direct Pint write was refused by the environment as “not writable”; source was not force-written by Pint.
+- Angular TypeScript `tsc --noEmit` and Angular compiler `ngc --noEmit` passed before the final ranking warning template edit. They must be rerun after that template edit.
+- `npm run build` was attempted and failed before compilation because local Node v24.14.1 is below Angular CLI's minimum v24.15.0 (also accepts v22.22.3 or v26.0.0). No package installation or Node version change was made.
+- No Laravel test ran. Docker engine access was previously denied for `npipe:////./pipe/dockerDesktopLinuxEngine`; that persistent failure was not retried. The database target could not be independently checked as `ems_test_database`; therefore no database-dependent test, migration, seeder, query, or write was run.
+- No database, container, volume, `.env`, `.env.docker`, encryption key or credentials were changed.
+
+### Phase and acceptance status
+
+- Phase 1: prior progress records 66 tests/585 assertions on `ems_test_database` and the explicit regional subject mapping migration applied there. These are prior-session results; no fresh Phase 1 runtime verification was possible.
+- Phase 2: assessment, attendance, school/regional reports and normal timetables are present per source audit/history. Exam schedule source was added/connected in this continuation. Ranking preview exists but is not an approved official workflow. Education Officer attendance analytics and complete school attendance/statistical exports remain missing or partial per the source audit.
+- Phase 3: registration, enrollment, promotion/transfer, protected student records, ID issuance and unofficial transcript/print exist per source audit/history. Official transcript/roster/verification issuance and bulk ID printing remain incomplete; format/signature/numbering policy is unresolved.
+- Phase 4: messaging, announcements and in-app notifications are present in source. Teacher announcement/homeroom authority and notification completeness need policy/coverage; no configured SMS provider was established.
+- Phase 5: route/source compilation checks passed as recorded above, but production build, backend suite, DB integration, service health, login/browser workflow and role-by-role end-to-end verification were not completed in this continuation.
+
+### Safe verification commands for a Docker-enabled Windows PowerShell
+
+From `D:\EMS`, first prove the active Laravel connection points at the isolated test database. Stop if the output is not exactly `ems_test_database`:
+
+```powershell
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan tinker --execute 'dump(DB::selectOne("select current_database() as database_name")->database_name);'
+```
+
+Only after the exact identity is confirmed, inspect migration status. The only migration added by this continuation creates `exam_schedules`; inspect the output and schema before applying any pending migration. Then run focused tests and the full suite with explicit test DB environment overrides, followed by the frontend build:
+
+```powershell
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan migrate:status --database=pgsql
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan test --compact tests/Feature/Timetables/ExamScheduleWorkflowTest.php tests/Feature/Assessments/StudentRankingTest.php tests/Feature/Auth/RoleAuthorizationMatrixTest.php
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan test --compact
+docker compose exec frontend npm run build
+```
+
+The test-only exam migration is not applied by these commands. If it is pending, review its one-table effect and apply it only to a positively identified `ems_test_database` before executing its feature test.
+
+### Verification follow-up
+
+After the ranking warning template edit above, the following were rerun and passed: `tsc --project tsconfig.app.json --noEmit`, Angular `ngc -p tsconfig.app.json --noEmit`, `php -l` for the final changed ranking service and test, and Pint `--test` for those PHP files. This supersedes the preceding note that those final checks were still outstanding. The Angular production build, Laravel feature tests, database identity/ledger and runtime workflows remain unverified/blocked as stated.
+
+### Remaining decisions and blockers
+
+- Confirm ranking cohort, tie, absence, incomplete/missing-result and publication rules before treating preview ranks as official.
+- Confirm official transcript/roster/verification formats, signatures, numbering and issuance audit requirements before implementing official documents.
+- Confirm teacher announcement and homeroom communication authority/content, and select an approved SMS provider before claiming external delivery.
+- Preserve the existing conservative transfer destination-membership check until its policy is confirmed.
+- Fresh PostgreSQL migration ledger, schema, full backend feature run, test DB identity, Angular production build and browser workflows require a session with Docker engine access and a supported Node version. Do not call this project complete or release-ready until those and remaining essential workflows are verified.
+
+## Continued completion pass — regional attendance summary and ID card printing (2026-11-28)
+
+This entry records source changes and checks performed after the previous continuation report. The earlier Node-related build failure is superseded by the successful production build below. Database-backed tests remain unrun in this pass.
+
+### Node/runtime and Angular
+
+- PowerShell resolved `node` to the Codex bundled Node runtime, version **v24.22.3**. `npm` is not on this session's PATH; no package manager or Node installation was changed.
+- Invoked the existing installed Angular CLI directly with Node: `& $node .\node_modules\@angular\cli\bin\ng.js build` from `D:\EMS\frontend`.
+- The first build exposed a missing `</article>` in the new bulk ID-card print template. Added the closing tag and reran the same build. **Result: PASS**, “Application bundle generation complete,” output `D:\EMS\frontend\dist\ems` (2026-11-28 09:16 UTC).
+- This confirms the installed Angular CLI/dependencies build under the Node executable available in this Codex session. It does not verify which Node version the user's regular PowerShell or Docker frontend container uses. A Node upgrade alone does not alter EMS source or database state; dependency/runtime compatibility is verified here by the actual successful build.
+- Angular unit tests remain unavailable in this checkout: `angular.json` has no test target and no `*.spec.ts`/`*.test.ts` sources were found. `npm` is not on this session's PATH.
+
+### Source additions in this pass
+
+- Added regional attendance summary for Education Officers. It is scoped to the selected reporting period's region, includes approved attendance sessions within the period, validates school/year/section/class/grade ownership in its query, and returns only aggregate per-school and regional counts grouped by attendance status. The UI labels these as attendance-record counts, not distinct student counts or attendance rates, and supports aggregate CSV download. No table or migration was added.
+- Added a focused regional attendance feature test for approved-only/date-period aggregation, omission of identifiers, and region/school boundary denial. It was not run because Docker is unavailable and active database identity cannot be checked.
+- Added Record Officer-only bulk ID-card printing for the officer's active school. Backend returns only active, unexpired cards for students currently at that school, paginated; an out-of-scope school is denied. Angular prints the current page of already-issued cards. It does not issue or replace cards. Focused backend coverage was added but not run.
+- Bulk ID-card generation remains unimplemented pending an explicit issuance/expiration/reissue/audit policy; printing and issuance are separate operations.
+
+### Files changed in this pass
+
+- Backend: `Backend/app/Services/Attendance/RegionalAttendanceReportService.php` (new), `Backend/app/Http/Controllers/Api/RegionalReportingController.php`, `Backend/app/Http/Controllers/Api/Students/StudentRecordsController.php`, `Backend/app/Policies/StudentPolicy.php`, `Backend/routes/api.php`, `Backend/tests/Feature/RegionalAttendanceReportTest.php` (new), `Backend/tests/Feature/Students/StudentRecordsTest.php`.
+- Angular: `frontend/src/app/features/reports/regional-reporting.service.ts`, `frontend/src/app/features/reports/regional-reporting.component.ts`, `frontend/src/app/features/students/student-records-api.service.ts`, `frontend/src/app/features/students/student-records.component.ts`, `frontend/src/app/features/students/student-operations.component.scss`, `frontend/src/styles.scss`.
+- Documentation: this file, `EMS_REQUIREMENTS_AUDIT.md`, and `EMS_FINAL_COMPLETION_REPORT.md`.
+- No migration was added in this pass. No database, container, volume, environment file, encryption key, or credential was changed.
+
+### Checks actually run
+
+- Angular production build through local installed CLI and available Node v24.22.3: **PASS** after fixing the missing HTML closing tag.
+- `php -l` on the seven changed backend implementation/test/route files: **PASS**.
+- Pint style check on those same seven PHP files: first run flagged formatting in `StudentRecordsController.php`; corrected it manually and reran `php vendor/bin/pint --test --format agent ...`: **PASS**. Direct Pint write was refused as non-writable.
+- Laravel focused tests and full feature suite: **NOT RUN**. Docker remains unavailable via the existing named-pipe access restriction. The session did not retry Docker and did not run PHP tests because it cannot independently verify that Laravel targets `ems_test_database`.
+- Database identity, migration ledger, regional subject migration status, exam schedule migration status, and runtime API responses: **NOT VERIFIED**.
+- Angular test suite: no configured Angular test target or spec files found; therefore **NOT RUN**.
+
+### Requirement audit update and remaining gaps
+
+- `EMS_REQUIREMENTS_AUDIT.md` marks regional attendance analytics and active issued-card printing as implemented but unverified. It includes a separate not-started requirement for bulk card issuance because generating/replacing cards requires policy decisions not established by source.
+- Regional attendance here is limited to approved-session record counts; it does not claim student population, attendance rate, enrollment denominator, or school attendance statistics. Those reporting requirements remain open.
+- Current major unresolved items remain: official transcript/roster/verification artifacts and issuance rules; bulk ID generation rules; official ranking policy; complete school attendance/enrollment statistics and exports; communication/homeroom authority and external notification provider; pending migration/schema status; and fresh database-backed/full-suite plus six-role browser verification.
+- Historical test results recorded earlier remain historical and are not evidence for this source state. The project is not complete or release-ready.
+
+### Safe manual verification (PowerShell)
+
+From `D:\EMS`, first verify Laravel's exact database identity; stop unless output is exactly `ems_test_database`:
+
+```powershell
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan tinker --execute 'dump(DB::selectOne("select current_database() as database_name")->database_name);'
+```
+
+Only after the identity check succeeds, run the focused tests and full suite. Build the frontend in the existing container:
+
+```powershell
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan test --compact tests/Feature/RegionalAttendanceReportTest.php tests/Feature/Students/StudentRecordsTest.php
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan test --compact
+docker compose exec frontend npm run build
+```
+
+No migration is required for these additions. Do not treat these commands as evidence until actually run and reported.
+
+## Continuation update — authorized student roster export (2026-11-28)
+
+- Added `GET /api/schools/{school}/students/roster/export` for Records Officers and Directors with `students.view` and `reports.view_school`, and active membership in the requested school. School access is checked before academic-year filters. The export is restricted to an active current academic year at that school; optional section IDs are checked against that same school/year.
+- Export rows contain registration number, student names, grade, class, section, and academic year only. Inactive students/enrollments and cross-school or inconsistent relationships are excluded. Birth dates and unrelated sensitive fields are not exported. User-controlled CSV values are prefixed safely to prevent spreadsheet formula execution.
+- Added a download action to the existing student roster UI; it is disabled unless the selected year is the school's active current year. Added focused tests for authorized export and cross-school denial, but they were not run.
+- Changed files: `Backend/app/Policies/StudentPolicy.php`, `Backend/app/Http/Controllers/Api/Students/StudentController.php`, `Backend/routes/api.php`, `Backend/tests/Feature/Students/StudentOperationsTest.php`, `frontend/src/app/features/students/student-api.service.ts`, `frontend/src/app/features/students/student-operations.component.ts`, `EMS_REQUIREMENTS_AUDIT.md`.
+- No migrations or database/configuration changes.
+- Verification after this source change: PHP syntax and Pint passed for the changed backend files; `php artisan route:list --path=students/roster` resolved the export route; Angular production build passed to a fresh temporary output directory. Feature tests remain blocked because neither Docker nor a local PostgreSQL server is available to confirm `ems_test_database`.
+- The requirements matrix now records 154 items: 21 with historical pass evidence, 114 implemented but currently unverified, 18 partial, and 1 not started. This count is source-evidence only; the 21 historical passes were not rerun.
+
+## Continuation update — school attendance and enrollment reports (2026-11-28)
+
+This advances the open reporting work while preserving the existing modules. The authoritative current done/left matrix is updated in `EMS_REQUIREMENTS_AUDIT.md`.
+
+### Completed in source
+
+- Added `GET /api/attendance/reports/school-summary` and `/export`. Both authorize through the existing `AssessmentPolicy::viewReports`, which requires `reports.view_school` for active Record Officer/Director school membership and applies Education Officer scope rules.
+- The report counts approved attendance sessions and status records over a required date range, grouped by grade/class/section and session type. The query cross-checks school, year, class, section, and enrollment keys to avoid counting inconsistent cross-school data. The CSV is aggregate and contains no student names or identifiers.
+- Added a separately labeled current enrollment snapshot: distinct active students with active enrollment in an active current academic year at the selected school, grouped by grade/class/section and constrained through school/year/class/section ownership joins. It is not presented as the attendance denominator or as a historical as-of population.
+- Added a school report panel to the attendance workspace for Directors and Record Officers, with school/date filters, validation, loading/error/empty states and aggregate CSV download.
+- Added four feature tests covering aggregate counts, cross-school 404, teacher 403, and CSV exclusion of student names/registration numbers. They are not executed yet.
+
+### Files changed
+
+- Backend: `Backend/app/Services/Attendance/SchoolAttendanceReportService.php` (new), `Backend/app/Http/Controllers/Api/Attendance/SchoolAttendanceReportController.php` (new), `Backend/routes/api.php`, `Backend/tests/Feature/Attendance/SchoolAttendanceReportTest.php` (new).
+- Frontend: `frontend/src/app/features/attendance/attendance-workspace.component.ts`.
+- Requirements/status: `EMS_REQUIREMENTS_AUDIT.md`.
+- No schema or migration changes were needed; no database or environment files were touched.
+
+### Verification actually run
+
+- PHP syntax (`php -l`) for the new service/controller/test and changed routes: **PASS**.
+- Pint `--test --format agent` for those PHP files: **PASS**.
+- `php artisan route:list --path=attendance/reports --except-vendor`: **PASS**, both summary and export routes resolve.
+- `composer validate --no-check-publish`: **PASS**, `composer.json` valid.
+- `composer check-platform-reqs`: **PASS** on local PHP 8.5.3.
+- Angular production build using local installed Angular CLI through Node v24.22.3 with a unique temporary output path: **PASS**, application bundle generation complete (2026-11-28 09:50 UTC). The normal `frontend/dist` output path separately reported EPERM while unlinking an existing `3rdpartylicenses.txt`; using a fresh temp directory avoids that existing artifact lock.
+- Database availability: local `psql.exe` v18 is installed, but localhost port 5432 did not respond; querying Windows service status was denied by the host. Docker was not retried. No direct DB connection or test was made.
+- Targeted tests and full feature suite: **NOT RUN** because this session could not verify a connection to exactly `ems_test_database`. Historical test counts are not current verification.
+- `git diff --check` could not run because Git reports this checkout is not a work tree in the current execution context.
+
+### Current completion and remaining work
+
+- `EMS_REQUIREMENTS_AUDIT.md` now records 154 atomic requirements: 21 with historical requirement-specific pass evidence, 114 implemented but not currently verified, 18 partial, and 1 not started. The 21 passing-evidence items are historical, not claims for this current source.
+- School-level attendance summaries and current enrollment snapshot/export moved from partial to implemented-but-unverified. Broader student demographics/statistics and attendance rates with a defensible as-of enrollment denominator remain partial.
+- Student roster CSV generation is now implemented for authorized Record Officers and Directors at an active school/current year; source has focused tests but no runtime verification.
+- Still unresolved by policy: official ranking cohort/ties/missing results; official transcript/roster/verification formats and signing; bulk ID issuance/reissue/expiry/audit; teacher announcements and homeroom scope; SMS/email provider/consent/retries; source-school transfer initiation authority; regional missing/unpublished-result denominator.
+- Still needs runtime verification: `ems_test_database` identity and migration ledger, pending `exam_schedules` status, all changed feature tests, full backend feature suite, current integration flows and role walkthroughs. No migration should be applied until its target and effect are reviewed.
+
+### Safe PowerShell verification after database access is available
+
+From `D:\EMS`, first run the database identity check already documented above and stop unless it prints exactly `ems_test_database`. Then run:
+
+```powershell
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan test --compact tests/Feature/Attendance/SchoolAttendanceReportTest.php tests/Feature/RegionalAttendanceReportTest.php tests/Feature/Students/StudentRecordsTest.php tests/Feature/Students/StudentOperationsTest.php
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan test --compact
+docker compose exec frontend npm run build
+```
+
+## Continuation update — fixing reported regional attendance and exam-schedule checks (2026-11-28)
+
+### Confirmed findings from the supplied Windows PowerShell output
+
+- The Laravel identity query returned exactly `ems_test_database`; this is user-run output, not a command run by this Codex session.
+- `2026_11_28_000000_create_exam_schedules_table` is still Pending in that database. The exam workflow test then failed because PostgreSQL reported that `exam_schedules` does not exist. This requires that additive migration to be applied to the verified test database before that workflow can pass; no migration was applied here.
+- The regional attendance service selected `sessions.school_id` but grouped by unqualified `school_id` after joining other tables with a `school_id` column. PostgreSQL raised `SQLSTATE[42702] Ambiguous column`; this caused the 500 response.
+- A separate exam workflow test created an additional academic year for the same school using the factory's default current-year name. The existing unique key `(school_id, name)` correctly rejected that duplicate. This is a fixture defect, not a data/schema defect.
+- User-run checks before this fix: targeted report set had 15 passed and 1 failed (95 assertions); full suite had 77 passed and 3 failed (654 assertions). The three full-suite failures were the regional attendance ambiguous-column exception, the exam workflow's pending-table exception, and the exam test's duplicate academic-year fixture. The Angular production build succeeded in the supplied output.
+
+### Changes made in source
+
+- `Backend/app/Services/Attendance/RegionalAttendanceReportService.php`: qualified the grouping key as `sessions.school_id`, matching the selected column and removing ambiguity without changing scope or aggregate semantics. The existing regional report feature test exercises this query and checks region isolation and aggregate counts.
+- `Backend/tests/Feature/Timetables/ExamScheduleWorkflowTest.php`: made the deliberately different academic year use the next calendar year and matching start/end dates, so the test satisfies the existing per-school unique constraint while still testing class/year mismatch.
+- No migration, database, container, volume, environment file, credential, or application key was changed.
+
+### Verification after source edits
+
+- `php -l` for both changed PHP files: **PASS**.
+- Pint `--test --format agent` for both changed PHP files: **PASS**.
+- Regional attendance and exam feature tests: **NOT RERUN** in this session. Prior environment constraints prohibit retrying Docker here; moreover the user-run migration ledger shows the exam schedule migration remains Pending, so the exam API test cannot pass until that migration is separately reviewed and applied to `ems_test_database`.
+- Full feature suite: **NOT RERUN** after edits.
+- Angular production build: no frontend source changed; the supplied pre-edit build succeeded. No new build was run.
+
+### Remaining verification action
+
+After reviewing and applying only `2026_11_28_000000_create_exam_schedules_table` to the already-confirmed isolated `ems_test_database` (it creates `exam_schedules` with foreign keys and indexes), rerun the focused regional attendance and exam schedule tests, then the full backend feature suite. Recheck the database identity immediately before any migration or test command. Do not reset the database or volumes.
+
+## User-reported verification update — exam schedule migration and full suite (2026-11-28)
+
+The user supplied Windows PowerShell output confirming the exact Laravel database identity as `ems_test_database`, then applied the single pending additive migration `2026_11_28_000000_create_exam_schedules_table` to that database. Artisan reported the migration `DONE`. The migration creates the `exam_schedules` table; the main `ems_database`, project files, Docker volumes, and application key were not reported changed.
+
+User-run verification after the migration and source fixes:
+
+- Focused regional attendance and exam schedule tests: **4 passed, 28 assertions**.
+- Full backend feature suite against `ems_test_database`: **80 passed, 676 assertions**.
+- Angular production build: the last user-reported build succeeded before the latest backend-only verification; the subsequent bulk-ID frontend change has now also built successfully in this session, as recorded below.
+
+These are user-run results supplied in chat. I did not rerun Docker, the tests, or the frontend build in this session. They supersede the immediately preceding addendum that said the exam migration was pending and the tests had not been rerun. PHP syntax and Pint were run here on the two PHP source/test files changed in the prior pass and both passed.
+
+### Remaining work from the acceptance audit
+
+The passing suite and build establish a strong verified checkpoint, not completion of every business requirement. The audit still lists open items requiring explicit business decisions (ranking cohort/ties/missing marks, official transcript and document formats/signing, bulk ID issuance/replacement/expiry, teacher announcement/homeroom authority, external notification provider/consent/retries, source-school transfer initiation rules, and regional missing-result denominators). These cannot be completed safely by choosing policy on the user's behalf. Broader school statistical reports and longitudinal parent progress also need a precise metric definition and focused acceptance criteria before implementation. Current browser walkthroughs and production database/service verification remain outstanding; this update does not establish production readiness.
+
+## Continuation — bulk ID issuance workflow (2026-11-28)
+
+Completed the only item previously classified as not started, using the existing individual card issuance rules and current Record Officer authorization rather than introducing new replacement policy.
+
+- Added an authorized bulk endpoint for explicitly selected 1–100 students in one school. It returns 404 for mixed/foreign-school selections before writing; card creation is transactional and student rows are locked in stable ID order. The actor must have the existing ID-card permission and active school membership. New cards preserve issuer, issue date and optional expiry; prior active cards are revoked and retained as historical records, matching single-student replacement behavior.
+- Added a Record Officer screen to select students from the current search results, set issuance dates, confirm the impact of replacements, and receive loading, validation, success and error states. No new tables or migrations were required.
+- Added focused tests covering successful batch issuance and replacement, cross-school all-or-nothing behavior, Director denial, and invalid expiry/no write.
+- Files changed: backend controller/policy/routes/StudentRecords feature test; frontend student-records API service/component and shared student-operation SCSS; this document and `EMS_REQUIREMENTS_AUDIT.md`.
+
+### Verification in this continuation
+
+- PHP `-l` on changed controller, policy, routes and feature test: **PASS**.
+- Pint formatter on the same files: **PASS**.
+- Angular production build using Node v24.22.3 and existing installed Angular CLI: **PASS**, application bundle generation complete (2026-11-28 11:41 UTC); output went to a new temporary folder.
+- `php artisan route:list --path=id-cards/bulk --except-vendor`: **PASS**, GET list and POST issuance endpoints registered.
+- New backend feature tests: **NOT RUN**. The session did not access Docker; the prior 80-test/676-assertion run predates this change. Run `StudentRecordsTest.php` and then the full suite against `ems_test_database` after verifying database identity.
+- No migrations, database writes, environment changes, encryption-key changes, or volume operations were performed.
+
+Bulk issuance is now implemented but not runtime-verified. Remaining business decisions and incomplete workflows are listed in `EMS_REQUIREMENTS_AUDIT.md`; this project should not be called complete until those are resolved and the new backend tests plus role walkthroughs pass.
+
+## Owner-decision implementation continuation (2026-11-29)
+
+### Owner responses reconciled
+
+The owner response is recorded in `EMS_REQUIREMENTS_DECISIONS.md`; the original question history remains intact. D1, D2, D3, D5, D6, D7, D10, and D11 are recorded as approved requirements or approved interim handling. D4, D8, and D9 have approved safe interim behavior, with official ranking rules, regional denominator/coverage thresholds, and exact-period-end transfer attribution still open. No unapproved role, transfer, notification, or document authority was added.
+
+### Confirmed defects and source changes
+
+- `Backend/app/Services/Assessments/StudentRankingService.php`: students are now excluded from the provisional score list if they lack marks for any assessment in the selected section set with a submitted, approved, or published batch. Draft/rejected assessments do not define the current result set. Published marks remain the only score inputs. Numeric rank and tie-policy output were removed; the endpoint retains a provisional score-ordered list and explains the existing total-marks/total-maximum score formula.
+- `frontend/src/app/features/assessments/ranking-workspace.component.ts` and `ranking-api.service.ts`: removed rank/tie presentation; the preview explains incomplete-result exclusion, the provisional score method, and the unresolved institutional policy.
+- `Backend/app/Http/Controllers/Api/RegionalReportingController.php`: period-end enrollment now excludes and counts students when an approved transfer is effective exactly on period end, has no effective date, or a transferred enrollment has no corresponding approved transfer record. Exact-end transfer records in the scoped region are flagged even if their school-year records do not cover that date. The report labels this as unresolved instead of assigning the student to either school. Regional subject summaries now report represented school counts and a coverage explanation; the aggregate CSV labels represented counts and remains identifier-free.
+- `Backend/app/Http/Controllers/Api/RegionalReportingController.php` and `RegionalSubjectController.php`: archived reporting periods can no longer be edited. A term mapped to an archived period cannot be moved or unmapped; subject mappings for schools with archived regional reports cannot be changed; catalog values used by archived reporting schools cannot be changed. This broader school-level lock also keeps the archived report's unmapped-subject list stable. The Angular regional reporting screen marks archived period/term mappings read-only. No recalculation mechanism was introduced.
+- `frontend/src/app/features/reports/regional-reporting.service.ts` and `regional-reporting.component.ts`: added the coverage/count fields and displays for represented schools, the separate enrollment snapshot, and unresolved transfer exclusions.
+- Focused regression tests were added/updated in `Backend/tests/Feature/Assessments/StudentRankingTest.php`, `Backend/tests/Feature/Assessments/AssessmentResultsWorkflowTest.php`, `Backend/tests/Feature/RegionalReportingTest.php`, and `Backend/tests/Feature/Communication/CommunicationWorkflowTest.php`. They cover incomplete marks, absence of formal tie ranks, parent linked-child/published-only results, period-end and undated transfers, regional coverage counts, archived report immutability, and the continued teacher announcement prohibition.
+- No migration or database table change was made. Historical result rows continue to be attributed by their enrollment and assessment school/year/term keys. Existing promotion and transfer permissions were inspected and preserved; no source-school initiation bypass was introduced.
+
+### Verification performed in this continuation
+
+- PHP syntax checks on all seven changed backend source/test files: **PASS**.
+- Pint formatting on those same files: **PASS**.
+- Local Laravel database identity check: **BLOCKED**. The app's configured PostgreSQL host `postgres` does not resolve from the Windows execution environment. The Tinker identity command could not complete; a read-only `db:show --database=pgsql` attempt confirmed the host-resolution error but could not establish the connected database name. No database-backed test was run, and tests were not attempted against an unverified target. Docker was not retried.
+- Angular `npm run build`: compilation and bundle generation succeeded, but the default output cleanup failed with Windows `EPERM` trying to unlink the existing `frontend/dist/ems/3rdpartylicenses.txt`. A second build directed to `C:\Users\dawit\Documents\Codex\ems-build-verify` completed with exit code 0 and “Application bundle generation complete.” The normal project `dist` output was not cleaned or claimed as successfully rebuilt.
+- No migrations, database writes, environment/key edits, container operations, or volume operations were performed.
+
+### Still outstanding
+
+- Run the focused ranking, assessment-results, regional-reporting, communication, and Student Records tests, then the complete feature suite, only after a safe local/approved execution path confirms the active database is exactly `ems_test_database`. The existing `postgres` hostname is Docker-network-only from this Windows session. User-reported historical results (80 tests / 676 assertions and prior Angular build) predate this continuation and do not verify these changes.
+- Official ranking cohort, score weighting, absence/exemption, tie, correction, and publication rules remain open. Current output is deliberately an unofficial staff preview without formal rank numbers.
+- Regional average denominator/coverage thresholds remain open. Current response provides represented counts and explicit exclusions, not an “all enrolled” claim or a coverage rate.
+- Transfers exactly on the reporting-period end are now safely excluded and flagged, but final source/destination ownership at that boundary still requires policy.
+- Archived report inputs are now guarded against forward mapping edits. No immutable report snapshot/recalculation workflow exists, and the school-subject/catalog lock is intentionally broad once a school has a term mapped to an archived period. Historical outputs affected by mapping changes made before this guard cannot be restored from current mappings alone; review the existing audit snapshots before any future recalculation.
+- Official transcript/roster certification, teacher announcement authority, external notification providers, deployment recovery procedure for an inaccessible existing System Admin, production database/service verification, and six-role browser walkthroughs remain open or unverified. No module is declared finished solely from these source checks.
+
+## Test-output correction and handover refresh (2026-11-29)
+
+### User-run database verification and test results
+
+The user supplied a PowerShell output showing `current_database()` returned exactly `ems_test_database` before running tests. This is user-run evidence; Codex did not rerun Docker or the database tests.
+
+- Focused regression command (ranking, assessment results, regional reports, communication, Student Records): **27 passed, 3 failed, 337 assertions**.
+- Full backend feature suite: **86 passed, 3 failed, 727 assertions** (89 tests).
+- The same three failing tests appeared in both runs. Therefore, the latest full suite is **not passing**. The older 80/676 result is historical and superseded by this newer pre-fix result.
+
+### Confirmed failure causes and test corrections
+
+1. Regional CSV test expected the old header. The endpoint now outputs the represented-student and represented-school columns. Updated the test expectation to the actual six-column export contract; identifier exclusion checks are preserved.
+2. Archived-report test supplied 80 marks against a maximum of 20 and expected 80%. The endpoint correctly returned 400%; the fixture was invalid. Changed its mark to 16/20 to test the intended 80% archival immutability behavior.
+3. Teacher announcement test called `User::givePermissionTo()`, which does not exist in this application's custom Role/Permission model. Changed the test to assign the permission using the teacher role's `permissions()` relationship and assert `hasPermissionTo()` before verifying that role gating still denies publishing.
+
+No application behavior was weakened. The three changes are in tests only; no schema, migration, database, environment, key, container, or volume was changed.
+
+### Verification after these test fixes
+
+- PHP syntax checks for the two changed test files: **PASS**.
+- Pint formatting for both changed test files: **PASS**.
+- Backend tests after corrections: **NOT RERUN**. Do not claim the fixes or full suite pass until the focused command and full feature suite succeed against `ems_test_database`.
+- Frontend source was not changed in this correction pass. The preceding Angular build succeeded with output directed to `C:\Users\dawit\Documents\Codex\ems-build-verify`; the default project-output build had failed only during Windows cleanup with `EPERM` on the existing `dist/ems/3rdpartylicenses.txt`.
+
+### Files changed and handover pointer
+
+- `Backend/tests/Feature/RegionalReportingTest.php`: current CSV header expectation and valid archived-report marks.
+- `Backend/tests/Feature/Communication/CommunicationWorkflowTest.php`: permission assignment changed to this app's role/permission relationship.
+- `EMS_REQUIREMENTS_AUDIT.md`: added the current detailed done/partial/not-started matrix, exact user-run verification, failure causes, current owner decisions, remaining policy gaps, and next commands. The older audit matrix/history is retained and explicitly marked historical where superseded.
+- Run commands and accepted rules remain documented in `EMS_REQUIREMENTS_DECISIONS.md`; the master status and audit do not authorize a production database operation.
+
+Next step: from Windows PowerShell at `D:\EMS`, confirm the identity is still exactly `ems_test_database`, rerun the focused command and full suite shown in `EMS_REQUIREMENTS_AUDIT.md`, then update this file with those actual results. The project remains incomplete until that rerun passes and the listed policy/production-readiness gaps are resolved or explicitly accepted.
+## Requirements decision register
+
+Created [EMS_REQUIREMENTS_DECISIONS.md](D:/EMS/EMS_REQUIREMENTS_DECISIONS.md) to collect unresolved policy choices, proposed defaults (not approved), settled design decisions, and operational acceptance checks. No business rule or application behavior was changed by creating the register.
+

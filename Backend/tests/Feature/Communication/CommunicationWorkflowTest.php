@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Communication;
 
+use App\Models\Permission;
+use App\Models\Role;
 use App\Models\Student;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
@@ -66,5 +68,26 @@ class CommunicationWorkflowTest extends TestCase
         Student::factory()->create(['user_id' => $unrelatedStudent->id]);
         $this->actingAs($unrelatedStudent, 'sanctum')->getJson('/api/communication/announcements')
             ->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_teacher_cannot_publish_school_announcements_even_if_permission_is_granted(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $this->actingAs($scenario['teacher_user'], 'sanctum')->postJson('/api/communication/announcements', [
+            'school_id' => $scenario['school']->id,
+            'title' => 'Teacher announcement',
+            'body' => 'Not authorized for teacher publishing.',
+            'audience_roles' => ['student'],
+        ])->assertForbidden();
+
+        $permission = Permission::query()->where('name', 'announcements.manage')->firstOrFail();
+        Role::query()->where('name', 'teacher')->firstOrFail()->permissions()->syncWithoutDetaching([$permission->id]);
+        $this->assertTrue($scenario['teacher_user']->hasPermissionTo('announcements.manage'));
+        $this->actingAs($scenario['teacher_user']->fresh(), 'sanctum')->postJson('/api/communication/announcements', [
+            'school_id' => $scenario['school']->id,
+            'title' => 'Teacher announcement',
+            'body' => 'The role allowlist still blocks publication.',
+            'audience_roles' => ['student'],
+        ])->assertForbidden();
     }
 }

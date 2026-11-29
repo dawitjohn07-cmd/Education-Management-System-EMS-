@@ -94,6 +94,24 @@ class StudentPolicy
             : Response::denyAsNotFound();
     }
 
+    public function exportRoster(User $user, int $schoolId): Response
+    {
+        if (
+            (! $user->hasRole('record_officer') && ! $user->hasRole('director'))
+            || ! $user->hasPermissionTo('students.view')
+            || ! $user->hasPermissionTo('reports.view_school')
+        ) {
+            return Response::deny();
+        }
+
+        return $user->schools()
+            ->where('schools.id', $schoolId)
+            ->wherePivot('status', 'active')
+            ->exists()
+            ? Response::allow()
+            : Response::denyAsNotFound();
+    }
+
     public function update(User $user, Student $student): bool
     {
         return $user->hasRole('record_officer')
@@ -152,6 +170,30 @@ class StudentPolicy
     public function manageIdCard(User $user, Student $student): Response
     {
         return $this->schoolRoleCanAccess($user, $student, 'record_officer', 'students.id_cards.manage');
+    }
+
+    public function viewSchoolIdCards(User $user, int $schoolId): Response
+    {
+        return $this->schoolIdCardAccessResponse($user, $schoolId);
+    }
+
+    public function manageSchoolIdCards(User $user, int $schoolId): Response
+    {
+        return $this->schoolIdCardAccessResponse($user, $schoolId);
+    }
+
+    private function schoolIdCardAccessResponse(User $user, int $schoolId): Response
+    {
+        if (! $user->hasRole('record_officer') || ! $user->hasPermissionTo('students.id_cards.manage')) {
+            return Response::deny();
+        }
+
+        return $user->schools()
+            ->where('schools.id', $schoolId)
+            ->wherePivot('status', 'active')
+            ->exists()
+            ? Response::allow()
+            : Response::denyAsNotFound();
     }
 
     public function delete(User $user, Student $student): bool

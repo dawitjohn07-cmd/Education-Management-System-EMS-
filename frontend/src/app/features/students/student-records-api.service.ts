@@ -91,4 +91,22 @@ export class StudentRecordsApiService {
       expires_on: expiresOn,
     });
   }
+
+  bulkIdCards(schoolId: number, page = 1): Observable<StudentRecordPage<StudentIdCardView>> {
+    const params = new HttpParams().set('per_page', 100).set('page', page);
+    return this.http.get<StudentRecordPage<StudentIdCardView>>(`${this.api}/schools/${schoolId}/id-cards/bulk`, { params });
+  }
+
+  issueBulkIdCards(
+    schoolId: number,
+    studentIds: number[],
+    issuedOn: string,
+    expiresOn: string | null,
+  ): Observable<StudentRecordEnvelope<StudentIdCardView[]>> {
+    return this.http.post<StudentRecordEnvelope<StudentIdCardView[]>>(`${this.api}/schools/${schoolId}/id-cards/bulk`, {
+      student_ids: studentIds,
+      issued_on: issuedOn,
+      expires_on: expiresOn,
+    });
+  }
 }

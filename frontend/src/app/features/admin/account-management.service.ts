@@ -17,6 +17,7 @@ export interface ManagedAccount {
   id: number;
   name: string;
   email: string;
+  is_active: boolean;
   roles: StaffRole[];
   schools: Array<{ id: number; name: string }>;
   must_change_password: boolean;
@@ -28,6 +29,7 @@ export interface AccountOptions {
   roles: Array<{ name: StaffRole; label: string }>;
   schools: Array<{ id: number; name: string; region_id: number }>;
   regions: Array<{ id: number; name: string }>;
+  allow_peer_system_admin_creation?: boolean;
 }
 
 export interface AccountDraft {
@@ -81,5 +83,9 @@ export class AccountManagementService {
 
   updateAccess(id: number, draft: AccountDraft): Observable<Envelope<ManagedAccount> & { message: string }> {
     return this.http.put<Envelope<ManagedAccount> & { message: string }>(`${this.url}/${id}/access`, draft);
+  }
+
+  updateStatus(id: number, isActive: boolean): Observable<Envelope<ManagedAccount> & { message: string }> {
+    return this.http.put<Envelope<ManagedAccount> & { message: string }>(`${this.url}/${id}/status`, { is_active: isActive });
   }
 }

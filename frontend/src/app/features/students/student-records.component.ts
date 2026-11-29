@@ -19,21 +19,21 @@ import {
   imports: [FormsModule, DatePipe],
   template: `
     <main class="page">
-      <header><div><p class="eyebrow">Student administration</p><h1>Documents and ID cards</h1></div><button type="button" class="secondary" (click)="refresh()" [disabled]="busy()">Refresh</button></header>
+      <header><div><p class="eyebrow">Student administration</p><h1>Documents and ID cards</h1></div><button type="button" class="secondary" (click)="refresh()" [disabled]="busy() || bulkIssueLoading()">Refresh</button></header>
       @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
       @if (notice()) { <div class="notice success" role="status">{{ notice() }}</div> }
       @if (busy()) { <p role="status">Loading student records…</p> }
 
       @if (isSchoolStaff()) {
         <section class="panel filters">
-          <label>School<select name="school" [(ngModel)]="selectedSchoolId" (ngModelChange)="schoolChanged()" required>
+          <label>School<select name="school" [(ngModel)]="selectedSchoolId" (ngModelChange)="schoolChanged()" [disabled]="busy() || bulkIssueLoading()" required>
             <option [ngValue]="null">Choose a school</option>
             @for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }
           </select></label>
           @if (selectedSchoolId) {
             <form class="form-grid" (ngSubmit)="loadStudents()">
-              <label>Find a learner<input name="studentSearch" [(ngModel)]="studentSearch" maxlength="120" placeholder="Name or registration number"></label>
-              <div class="filter-action"><button type="submit" class="secondary" [disabled]="busy()">Find students</button></div>
+              <label>Find a learner<input name="studentSearch" [(ngModel)]="studentSearch" [disabled]="bulkIssueLoading()" maxlength="120" placeholder="Name or registration number"></label>
+              <div class="filter-action"><button type="submit" class="secondary" [disabled]="busy() || bulkIssueLoading()">Find students</button></div>
             </form>
             @if (!students().length && !busy()) { <p class="empty">No students match this school and search.</p> }
             @if (students().length) {
@@ -47,6 +47,40 @@ import {
             <p class="empty">No active school membership is available for this account.</p>
           }
         </section>
+        @if (isRecordOfficer() && selectedSchoolId !== null) {
+          <section class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">Record Officer · {{ selectedBulkStudentIds().length }} selected</p><h2>Issue ID cards in bulk</h2></div></div>
+            <p class="help">Choose up to 100 students from the current school search results. Existing active cards for selected students will be revoked and replaced.</p>
+            @if (students().length) {
+              <form class="form-grid" (ngSubmit)="issueBulkIdCards()">
+                <fieldset class="wide bulk-student-selection">
+                  <legend>Students in the current search results</legend>
+                  @for (student of students(); track student.id) {
+                    <label class="bulk-student-option"><input type="checkbox" [checked]="selectedBulkStudentIds().includes(student.id)" [disabled]="bulkIssueLoading()" (change)="toggleBulkStudent(student.id, $event)"><span>{{ student.registration_number }} · {{ student.first_name }} {{ student.last_name }}</span></label>
+                  }
+                  @if (studentTotal() > students().length) { <p class="help">Search to narrow the list; bulk issuance can select only the displayed first 100 matches.</p> }
+                </fieldset>
+                <label>Issue date<input name="bulkIssuedOn" type="date" [(ngModel)]="issuedOn" required></label>
+                <label>Expiry date (optional)<input name="bulkExpiresOn" type="date" [(ngModel)]="expiresOn"></label>
+                <div class="wide"><button type="submit" [disabled]="busy() || bulkIssueLoading() || !selectedBulkStudentIds().length || !issuedOn">{{ bulkIssueLoading() ? 'Issuing cards…' : 'Issue selected cards' }}</button></div>
+              </form>
+            } @else if (!busy()) {
+              <p class="empty">Search for students before issuing cards.</p>
+            }
+          </section>
+          <section class="panel bulk-id-card-print">
+            <div class="panel-heading"><div><p class="eyebrow">Current issued cards</p><h2>Bulk ID card printing</h2></div><button type="button" class="secondary" (click)="printBulkCards()" [disabled]="bulkCardLoading() || !bulkCards().length">Print this page</button></div>
+            @if (bulkCardLoading()) { <p role="status">Loading active ID cards…</p> }
+            @if (!bulkCards().length && !bulkCardLoading()) { <p class="empty">No active, unexpired ID cards are available for this school.</p> }
+            @if (bulkCards().length) {
+              <div class="bulk-id-card-grid">@for (card of bulkCards(); track card.id) {
+                <article class="id-card"><p class="eyebrow">{{ card.student.school || 'Education Management System' }}</p><h3>{{ card.student.first_name }} {{ card.student.middle_name || '' }} {{ card.student.last_name }}</h3><p>{{ card.student.registration_number }}</p><p>Card number: <strong>{{ card.card_number }}</strong></p><p>Issued {{ card.issued_on | date:'mediumDate' }}</p>@if (card.expires_on) { <p>Expires {{ card.expires_on | date:'mediumDate' }}</p> }</article>
+              }</div>
+              <p class="help">Page {{ bulkCardPage() }} of {{ bulkCardLastPage() }} · {{ bulkCardTotal() }} active cards. Only issued cards are printed; this action does not issue or replace cards.</p>
+              @if (bulkCardLastPage() > 1) { <div class="wide"><button type="button" class="secondary" (click)="loadBulkCards(bulkCardPage() - 1)" [disabled]="bulkCardPage() <= 1 || bulkCardLoading()">Previous</button><button type="button" class="secondary" (click)="loadBulkCards(bulkCardPage() + 1)" [disabled]="bulkCardPage() >= bulkCardLastPage() || bulkCardLoading()">Next</button></div> }
+            }
+          </section>
+        }
       } @else if (isParent()) {
         <section class="panel">
           <label>Linked child<select name="linkedChild" [(ngModel)]="selectedStudentId" (ngModelChange)="loadRecords()">
@@ -100,7 +134,7 @@ import {
               <p class="help wide">Issuing a replacement automatically revokes the existing active card.</p>
               <label>Issue date<input name="issuedOn" type="date" [(ngModel)]="issuedOn" required></label>
               <label>Expiry date (optional)<input name="expiresOn" type="date" [(ngModel)]="expiresOn"></label>
-              <div class="wide"><button type="submit" [disabled]="busy()">{{ idCard() ? 'Issue replacement card' : 'Issue ID card' }}</button></div>
+              <div class="wide"><button type="submit" [disabled]="busy() || bulkIssueLoading()">{{ idCard() ? 'Issue replacement card' : 'Issue ID card' }}</button></div>
             </form>
           }
         </section>
@@ -129,6 +163,13 @@ export class StudentRecordsComponent {
   readonly studentTotal = signal(0);
   readonly documents = signal<StudentDocumentView[]>([]);
   readonly idCard = signal<StudentIdCardView | null>(null);
+  readonly bulkCards = signal<StudentIdCardView[]>([]);
+  readonly bulkCardPage = signal(1);
+  readonly bulkCardLastPage = signal(1);
+  readonly bulkCardTotal = signal(0);
+  readonly bulkCardLoading = signal(false);
+  readonly selectedBulkStudentIds = signal<number[]>([]);
+  readonly bulkIssueLoading = signal(false);
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
@@ -145,6 +186,7 @@ export class StudentRecordsComponent {
     if (this.isSchoolStaff()) {
       this.selectedSchoolId = this.schools()[0]?.id ?? null;
       this.loadStudents();
+      if (this.isRecordOfficer() && this.selectedSchoolId !== null) this.loadBulkCards(1);
     } else if (this.isParent()) {
       this.busy.set(true);
       this.assessmentApi.children().subscribe({
@@ -177,7 +219,11 @@ export class StudentRecordsComponent {
     this.studentTotal.set(0);
     this.selectedStudentId = null;
     this.clearRecords();
+    this.selectedBulkStudentIds.set([]);
     this.loadStudents();
+    this.bulkCards.set([]);
+    this.bulkCardTotal.set(0);
+    if (this.isRecordOfficer() && this.selectedSchoolId !== null) this.loadBulkCards(1);
   }
 
   loadStudents(): void {
@@ -189,6 +235,8 @@ export class StudentRecordsComponent {
       next: (response) => {
         this.students.set(response.data);
         this.studentTotal.set(response.meta.total);
+        const visibleStudentIds = new Set(response.data.map((student) => student.id));
+        this.selectedBulkStudentIds.update((selectedIds) => selectedIds.filter((id) => visibleStudentIds.has(id)));
         this.busy.set(false);
       },
       error: (error: unknown) => this.fail(error),
@@ -217,6 +265,7 @@ export class StudentRecordsComponent {
   refresh(): void {
     if (this.isSchoolStaff()) {
       this.loadStudents();
+      if (this.isRecordOfficer() && this.selectedSchoolId !== null) this.loadBulkCards(this.bulkCardPage());
       return;
     }
     if (this.selectedStudentId) this.loadRecords();
@@ -317,6 +366,73 @@ export class StudentRecordsComponent {
       },
       error: (error: unknown) => this.fail(error),
     });
+  }
+
+  toggleBulkStudent(studentId: number, event: Event): void {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+
+    this.selectedBulkStudentIds.update((selectedIds) => {
+      if (!target.checked) return selectedIds.filter((id) => id !== studentId);
+      return selectedIds.includes(studentId) ? selectedIds : [...selectedIds, studentId];
+    });
+  }
+
+  issueBulkIdCards(): void {
+    const schoolId = this.selectedSchoolId;
+    const studentIds = this.selectedBulkStudentIds();
+    if (!schoolId || studentIds.length === 0 || !this.issuedOn) {
+      this.error.set('Choose one or more students and an issue date.');
+      return;
+    }
+    if (this.expiresOn && this.expiresOn <= this.issuedOn) {
+      this.error.set('The expiry date must be after the issue date.');
+      return;
+    }
+    if (!window.confirm(`Issue ${studentIds.length} card(s)? Any active cards for these students will be revoked and replaced.`)) return;
+
+    this.bulkIssueLoading.set(true);
+    this.error.set(null);
+    this.notice.set(null);
+    this.recordsApi.issueBulkIdCards(schoolId, studentIds, this.issuedOn, this.expiresOn || null).subscribe({
+      next: (response) => {
+        this.bulkIssueLoading.set(false);
+        this.selectedBulkStudentIds.set([]);
+        this.notice.set(`${response.data.length} ID card(s) issued successfully.`);
+        this.loadBulkCards(1);
+        if (this.selectedStudentId !== null && studentIds.includes(this.selectedStudentId)) this.loadRecords();
+      },
+      error: (error: unknown) => {
+        this.bulkIssueLoading.set(false);
+        this.error.set(this.errorMessage(error));
+      },
+    });
+  }
+
+  loadBulkCards(page: number): void {
+    const schoolId = this.selectedSchoolId;
+    if (!schoolId || !this.isRecordOfficer()) return;
+    this.bulkCardLoading.set(true);
+    this.recordsApi.bulkIdCards(schoolId, page).subscribe({
+      next: (response) => {
+        this.bulkCards.set(response.data);
+        this.bulkCardPage.set(response.meta.current_page);
+        this.bulkCardLastPage.set(response.meta.last_page);
+        this.bulkCardTotal.set(response.meta.total);
+        this.bulkCardLoading.set(false);
+      },
+      error: (error: unknown) => {
+        this.bulkCardLoading.set(false);
+        this.error.set(this.errorMessage(error));
+      },
+    });
+  }
+
+  printBulkCards(): void {
+    if (this.bulkCards().length === 0) return;
+    window.document.body.classList.add('ems-id-card-printing');
+    window.addEventListener('afterprint', () => window.document.body.classList.remove('ems-id-card-printing'), { once: true });
+    window.print();
   }
 
   private clearRecords(): void {

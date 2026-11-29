@@ -9,9 +9,11 @@ use App\Http\Controllers\Api\Assessments\AssessmentOptionsController;
 use App\Http\Controllers\Api\Assessments\AssessmentReportsController;
 use App\Http\Controllers\Api\Assessments\AssessmentReviewController;
 use App\Http\Controllers\Api\Assessments\GradingScalesController;
+use App\Http\Controllers\Api\Assessments\StudentRankingController;
 use App\Http\Controllers\Api\Assessments\StudentResultsController;
 use App\Http\Controllers\Api\Assignments\AssignmentController;
 use App\Http\Controllers\Api\Attendance\AttendanceSessionController;
+use App\Http\Controllers\Api\Attendance\SchoolAttendanceReportController;
 use App\Http\Controllers\Api\Attendance\StudentAttendanceController;
 use App\Http\Controllers\Api\Attendance\TeacherAttendanceController;
 use App\Http\Controllers\Api\AuthController;
@@ -23,6 +25,7 @@ use App\Http\Controllers\Api\RegionalSubjectController;
 use App\Http\Controllers\Api\Students\StudentController;
 use App\Http\Controllers\Api\Students\StudentMobilityController;
 use App\Http\Controllers\Api\Students\StudentRecordsController;
+use App\Http\Controllers\Api\Timetables\ExamScheduleController;
 use App\Http\Controllers\Api\Timetables\TimetableController;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
@@ -68,6 +71,7 @@ Route::prefix('admin/accounts')->middleware(['auth:sanctum', 'password.setup', '
     Route::get('/', [AccountManagementController::class, 'index'])->name('index');
     Route::post('/', [AccountManagementController::class, 'store'])->name('store');
     Route::put('/{user}/access', [AccountManagementController::class, 'updateAccess'])->name('access.update');
+    Route::put('/{user}/status', [AccountManagementController::class, 'updateStatus'])->name('status.update');
 });
 
 Route::prefix('regional-reporting')->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('regional-reporting.')->group(function (): void {
@@ -82,6 +86,7 @@ Route::prefix('regional-reporting')->middleware(['auth:sanctum', 'password.setup
     Route::put('/periods/{period}', [RegionalReportingController::class, 'updatePeriod'])->name('periods.update');
     Route::get('/periods/{period}/unmapped-terms', [RegionalReportingController::class, 'unmappedTerms'])->name('periods.unmapped-terms');
     Route::get('/periods/{period}/summary', [RegionalReportingController::class, 'summary'])->name('periods.summary');
+    Route::get('/periods/{period}/attendance-summary', [RegionalReportingController::class, 'attendanceSummary'])->name('periods.attendance-summary');
     Route::get('/periods/{period}/export', [RegionalReportingController::class, 'export'])->name('periods.export');
     Route::get('/periods/{period}/schools/{school}', [RegionalReportingController::class, 'schoolSummary'])->name('periods.schools.show');
     Route::get('/schools/{school}/term-mappings', [RegionalReportingController::class, 'mappingOptions'])->name('schools.term-mappings.options');
@@ -89,6 +94,10 @@ Route::prefix('regional-reporting')->middleware(['auth:sanctum', 'password.setup
     Route::put('/schools/{school}/terms/{term}', [RegionalReportingController::class, 'mapTerm'])->name('schools.terms.map');
     Route::delete('/schools/{school}/terms/{term}', [RegionalReportingController::class, 'removeTermMapping'])->name('schools.terms.unmap');
 });
+
+Route::get('/schools/{school}/students/roster/export', [StudentController::class, 'exportRoster'])
+    ->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])
+    ->name('student-rosters.export');
 
 Route::prefix('students')->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('students.')->group(function (): void {
     Route::get('/', [StudentController::class, 'index'])->name('index');
@@ -107,6 +116,8 @@ Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->pre
 });
 
 Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('student-records.')->group(function (): void {
+    Route::get('/schools/{school}/id-cards/bulk', [StudentRecordsController::class, 'bulkIdCards'])->name('id-cards.bulk');
+    Route::post('/schools/{school}/id-cards/bulk', [StudentRecordsController::class, 'issueBulkIdCards'])->name('id-cards.bulk.issue');
     Route::get('/students/{student}/documents', [StudentRecordsController::class, 'documents'])->name('documents.index');
     Route::post('/students/{student}/documents', [StudentRecordsController::class, 'uploadDocument'])->name('documents.store');
     Route::get('/student-documents/{studentDocument}/download', [StudentRecordsController::class, 'downloadDocument'])->name('documents.download');
@@ -122,6 +133,20 @@ Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->pre
     Route::post('/{timetable}/submit', [TimetableController::class, 'submit'])->name('submit');
     Route::post('/{timetable}/review', [TimetableController::class, 'review'])->name('review');
 });
+
+Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->prefix('exam-schedules')->name('exam-schedules.')->group(function (): void {
+    Route::get('/', [ExamScheduleController::class, 'index'])->name('index');
+    Route::post('/', [ExamScheduleController::class, 'store'])->name('store');
+    Route::get('/{examSchedule}', [ExamScheduleController::class, 'show'])->name('show');
+    Route::put('/{examSchedule}', [ExamScheduleController::class, 'update'])->name('update');
+    Route::delete('/{examSchedule}', [ExamScheduleController::class, 'destroy'])->name('destroy');
+    Route::post('/{examSchedule}/submit', [ExamScheduleController::class, 'submit'])->name('submit');
+    Route::post('/{examSchedule}/review', [ExamScheduleController::class, 'review'])->name('review');
+});
+
+Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])
+    ->get('/rankings', [StudentRankingController::class, 'index'])
+    ->name('rankings.index');
 
 Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->prefix('assignments')->name('assignments.')->group(function (): void {
     Route::get('/', [AssignmentController::class, 'index'])->name('index');
@@ -167,6 +192,14 @@ Route::prefix('attendance/sessions')
 Route::get('/attendance/students/{student}/records', [StudentAttendanceController::class, 'index'])
     ->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])
     ->name('attendance.students.records.index');
+
+Route::prefix('attendance/reports')
+    ->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])
+    ->name('attendance.reports.')
+    ->group(function (): void {
+        Route::get('/school-summary', [SchoolAttendanceReportController::class, 'summary'])->name('school-summary');
+        Route::get('/school-summary/export', [SchoolAttendanceReportController::class, 'export'])->name('school-summary.export');
+    });
 
 Route::prefix('attendance/teachers')
     ->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])

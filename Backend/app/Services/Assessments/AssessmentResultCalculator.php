@@ -40,6 +40,7 @@ class AssessmentResultCalculator
             ->filter(fn (AssessmentMark $mark): bool => (float) $mark->assessment->maximum_marks > 0)
             ->values();
         $resultSchoolIds = $resultMarks
+            ->toBase()
             ->map(fn (AssessmentMark $mark): int => (int) $mark->assessment->school_id)
             ->unique()
             ->values();

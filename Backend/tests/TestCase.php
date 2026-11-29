@@ -12,6 +12,10 @@ abstract class TestCase extends BaseTestCase
 
     protected function setUp(): void
     {
+        putenv('APP_ENV=testing');
+        $_ENV['APP_ENV'] = 'testing';
+        $_SERVER['APP_ENV'] = 'testing';
+
         parent::setUp();
 
         putenv('APP_KEY='.self::TEST_APP_KEY);

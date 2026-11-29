@@ -60,8 +60,8 @@ import { AccountAuditEvent, AccountDraft, AccountOptions, AccountScope, AccountM
 
       <section class="panel"><h2>Staff accounts <small>{{ accounts().length }}</small></h2>
         @if (!accounts().length && !loading()) { <p class="empty">No staff accounts are available.</p> }
-        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>First sign-in</th><th>Action</th></tr></thead><tbody>
-          @for (account of accounts(); track account.id) { <tr><td>{{ account.name }}</td><td>{{ account.email }}</td><td>{{ account.roles.join(', ') }}</td><td>{{ scopeLabel(account.scope, account.roles[0]) }}</td><td>{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</td><td>@if (account.id !== currentUserId()) { <button type="button" class="secondary" (click)="edit(account)">Change access</button> } @else { <span>You</span> }</td></tr> }
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>Status</th><th>First sign-in</th><th>Action</th></tr></thead><tbody>
+          @for (account of accounts(); track account.id) { <tr><td>{{ account.name }}</td><td>{{ account.email }}</td><td>{{ account.roles.join(', ') }}</td><td>{{ scopeLabel(account.scope, account.roles[0]) }}</td><td>{{ account.is_active ? 'Active' : 'Inactive' }}</td><td>{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</td><td>@if (account.id !== currentUserId()) { <button type="button" class="secondary" (click)="edit(account)">Change access</button> <button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button> } @else { <span>You</span> }</td></tr> }
         </tbody></table></div>
       </section>
 
@@ -154,6 +154,19 @@ export class AccountManagementComponent {
       next: () => {
         this.notice.set('Account access updated and recorded.');
         this.selected.set(null);
+        this.refresh();
+      },
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  toggleStatus(account: ManagedAccount): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.notice.set(null);
+    this.api.updateStatus(account.id, !account.is_active).subscribe({
+      next: (response) => {
+        this.notice.set(response.message);
         this.refresh();
       },
       error: (error: unknown) => this.fail(error),

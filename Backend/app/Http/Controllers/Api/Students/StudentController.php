@@ -7,6 +7,7 @@ use App\Http\Resources\Students\StudentResource;
 use App\Models\AcademicYear;
 use App\Models\AccountAuditEvent;
 use App\Models\Role;
+use App\Models\School;
 use App\Models\SchoolClass;
 use App\Models\Section;
 use App\Models\Student;
@@ -22,6 +23,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StudentController extends Controller
 {
@@ -69,6 +71,82 @@ class StudentController extends Controller
             ->paginate($filters['per_page'] ?? 25);
 
         return StudentResource::collection($students);
+    }
+
+    public function exportRoster(Request $request, School $school): StreamedResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        Gate::authorize('exportRoster', [Student::class, (int) $school->id]);
+
+        $filters = $request->validate([
+            'academic_year_id' => [
+                'required', 'integer',
+                Rule::exists('academic_years', 'id')->where(fn ($query) => $query
+                    ->where('school_id', $school->id)
+                    ->where('is_current', true)
+                    ->where('status', 'active')),
+            ],
+            'section_id' => ['nullable', 'integer', 'exists:sections,id'],
+        ]);
+
+        if (isset($filters['section_id'])) {
+            $sectionIsInSchoolYear = DB::table('sections')
+                ->join('school_classes', 'school_classes.id', '=', 'sections.school_class_id')
+                ->join('grade_levels', 'grade_levels.id', '=', 'school_classes.grade_level_id')
+                ->where('sections.id', $filters['section_id'])
+                ->where('school_classes.academic_year_id', $filters['academic_year_id'])
+                ->where('grade_levels.school_id', $school->id)
+                ->exists();
+            abort_unless($sectionIsInSchoolYear, 404);
+        }
+
+        $rows = DB::table('student_enrollments as enrollments')
+            ->join('students', 'students.id', '=', 'enrollments.student_id')
+            ->join('academic_years', 'academic_years.id', '=', 'enrollments.academic_year_id')
+            ->join('school_classes', 'school_classes.id', '=', 'enrollments.school_class_id')
+            ->join('sections', 'sections.id', '=', 'enrollments.section_id')
+            ->join('grade_levels', 'grade_levels.id', '=', 'school_classes.grade_level_id')
+            ->where('enrollments.academic_year_id', $filters['academic_year_id'])
+            ->where('enrollments.status', 'active')
+            ->where('students.status', 'active')
+            ->where('students.school_id', $school->id)
+            ->where('academic_years.school_id', $school->id)
+            ->where('academic_years.is_current', true)
+            ->where('academic_years.status', 'active')
+            ->whereColumn('school_classes.academic_year_id', 'academic_years.id')
+            ->whereColumn('sections.school_class_id', 'school_classes.id')
+            ->whereColumn('grade_levels.school_id', 'academic_years.school_id')
+            ->when(isset($filters['section_id']), fn ($query) => $query->where('sections.id', $filters['section_id']))
+            ->select([
+                'students.registration_number', 'students.first_name', 'students.middle_name', 'students.last_name',
+                'grade_levels.name as grade_name', 'school_classes.name as class_name', 'sections.name as section_name',
+                'academic_years.name as academic_year_name',
+            ])
+            ->orderBy('grade_levels.sequence')
+            ->orderBy('school_classes.name')
+            ->orderBy('sections.name')
+            ->orderBy('students.last_name')
+            ->orderBy('students.first_name')
+            ->get();
+
+        return response()->streamDownload(function () use ($rows): void {
+            $output = fopen('php://output', 'w');
+            fputcsv($output, ['Registration number', 'First name', 'Middle name', 'Last name', 'Grade', 'Class', 'Section', 'Academic year']);
+            foreach ($rows as $row) {
+                fputcsv($output, array_map($this->safeCsvCell(...), [
+                    $row->registration_number,
+                    $row->first_name,
+                    $row->middle_name ?? '',
+                    $row->last_name,
+                    $row->grade_name,
+                    $row->class_name,
+                    $row->section_name,
+                    $row->academic_year_name,
+                ]));
+            }
+            fclose($output);
+        }, 'ems-school-student-roster.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     public function store(Request $request): JsonResponse
@@ -289,6 +367,11 @@ class StudentController extends Controller
         });
 
         return response()->json(['data' => $enrollment], 201);
+    }
+
+    private function safeCsvCell(string $value): string
+    {
+        return preg_match('/^[=+\-@\t\r]/', $value) === 1 ? "'".$value : $value;
     }
 
     private function assertEnrollmentMatchesSchool(int $schoolId, int $yearId, int $classId, int $sectionId): void

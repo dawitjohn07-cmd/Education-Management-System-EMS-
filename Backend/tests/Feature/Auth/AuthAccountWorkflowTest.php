@@ -331,6 +331,56 @@ class AuthAccountWorkflowTest extends TestCase
         $this->getJson('/api/students')->assertForbidden();
     }
 
+    public function test_system_admin_can_deactivate_and_reactivate_staff_accounts_with_audit_and_safety_guards(): void
+    {
+        $this->seed(EmsAccessControlSeeder::class);
+        $admin = $this->createSystemAdmin();
+        $school = School::factory()->create();
+
+        $staff = User::factory()->create(['is_active' => true]);
+        $this->assignRole($staff, 'record_officer', 'Record Officer');
+        $staff->schools()->attach($school, ['position' => 'Record Officer', 'status' => 'active']);
+
+        $this->actingAs($admin, 'sanctum')->putJson('/api/admin/accounts/'.$admin->id.'/status', [
+            'is_active' => false,
+        ])->assertForbidden();
+
+        $this->actingAs($admin, 'sanctum')->putJson('/api/admin/accounts/'.$staff->id.'/status', [
+            'is_active' => false,
+        ])->assertOk()->assertJsonPath('data.is_active', false);
+
+        $this->assertFalse($staff->fresh()->is_active);
+        $this->assertDatabaseHas('account_audit_events', [
+            'actor_user_id' => $admin->id,
+            'subject_user_id' => $staff->id,
+            'action' => 'account.deactivated',
+        ]);
+
+        $this->actingAs($staff->fresh(), 'sanctum')->getJson('/api/students')->assertForbidden()
+            ->assertJsonPath('code', 'account_inactive');
+
+        $this->actingAs($admin, 'sanctum')->putJson('/api/admin/accounts/'.$staff->id.'/status', [
+            'is_active' => true,
+        ])->assertOk()->assertJsonPath('data.is_active', true);
+        $this->assertDatabaseHas('account_audit_events', [
+            'actor_user_id' => $admin->id,
+            'subject_user_id' => $staff->id,
+            'action' => 'account.activated',
+        ]);
+
+        $this->actingAs($admin, 'sanctum')->postJson('/api/admin/accounts', [
+            'name' => 'Unauthorized Peer Admin',
+            'email' => 'peer.admin@example.test',
+            'role' => 'system_admin',
+        ])->assertUnprocessable()->assertJsonValidationErrors('role');
+    }
+
+    private function assignRole(User $user, string $roleName, string $label): void
+    {
+        $role = Role::query()->firstOrCreate(['name' => $roleName], ['label' => $label]);
+        $user->roles()->syncWithoutDetaching([$role->id]);
+    }
+
     private function createSystemAdmin(): User
     {
         $user = User::factory()->create();

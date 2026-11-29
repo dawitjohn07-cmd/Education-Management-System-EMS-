@@ -4,6 +4,7 @@ return [
 
     'ems' => [
         'frontend_url' => env('EMS_FRONTEND_URL', 'http://localhost:4200'),
+        'allow_peer_system_admin_creation' => (bool) env('EMS_ALLOW_PEER_SYSTEM_ADMIN_CREATION', false),
     ],
 
     /*

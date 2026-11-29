@@ -4,7 +4,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
-import { RegionalCatalogSubject, RegionalPeriod, RegionalReport, RegionalReportingService, SchoolSubjectMappingOptions, TermMappingOptions, TermMappingStatus } from './regional-reporting.service';
+import { RegionalAttendanceReport, RegionalCatalogSubject, RegionalPeriod, RegionalReport, RegionalReportingService, SchoolSubjectMappingOptions, TermMappingOptions, TermMappingStatus } from './regional-reporting.service';
 
 @Component({
   standalone: true,
@@ -20,7 +20,8 @@ import { RegionalCatalogSubject, RegionalPeriod, RegionalReport, RegionalReporti
         <section class="panel"><p class="eyebrow">Education Officer</p><h2>Reporting periods</h2>
           @if (!periods().length && !loading()) { <p class="empty">No reporting periods exist in your authorized region scope.</p> }
           @if (periods().length) { <label>Selected period<select name="period" [(ngModel)]="selectedPeriodId" (ngModelChange)="selectPeriod($event)"><option [ngValue]="null">Choose a period</option>@for (period of periods(); track period.id) { <option [ngValue]="period.id">{{ period.label }} · {{ period.region?.name }} · {{ period.starts_on }} to {{ period.ends_on }} · {{ period.status }}</option> }</select></label> }
-          @if (canManagePeriods()) { <form class="form-grid" (ngSubmit)="savePeriod()">
+          @if (canManagePeriods() && editingPeriod() && periodDraft.status === 'archived') { <p class="notice" role="note">Archived reporting periods are read-only so previously reported results remain stable.</p> }
+          @else if (canManagePeriods()) { <form class="form-grid" (ngSubmit)="savePeriod()">
             <h3>{{ editingPeriod() ? 'Edit period' : 'Create period' }}</h3>
             <label>Region<select name="regionId" [(ngModel)]="periodDraft.region_id" required><option [ngValue]="null">Choose an authorized region</option>@for (region of regions(); track region.id) { <option [ngValue]="region.id">{{ region.name }}</option> }</select></label>
             <label>Label<input name="label" [(ngModel)]="periodDraft.label" maxlength="120" required></label>
@@ -49,12 +50,15 @@ import { RegionalCatalogSubject, RegionalPeriod, RegionalReport, RegionalReporti
 
         @if (report(); as data) {
           <section class="panel"><div class="panel-heading"><div><p class="eyebrow">{{ data.period.label }}</p><h2>Regional performance</h2><p>{{ data.period.starts_on | date:'mediumDate' }} – {{ data.period.ends_on | date:'mediumDate' }}</p></div><button type="button" (click)="download()" [disabled]="loading()">Download aggregate CSV</button></div>
+            <p class="notice" role="note">{{ data.coverage.interpretation }}</p>
+            <p>Reporting coverage: {{ data.coverage.schools_with_published_results }} schools represented with published mapped results out of {{ data.coverage.mapped_term_school_count }} schools with a term mapped to this period.</p>
             <h3>Regional subject averages</h3>
             @if (!data.regional_subjects.length) { <p class="empty">No published results are eligible for terms mapped to this period and subjects mapped to an active regional subject.</p> }
-            <div class="table-wrap"><table><thead><tr><th>Regional subject</th><th>Code</th><th>Students with published marks</th><th>Average</th></tr></thead><tbody>@for (subject of data.regional_subjects; track subject.regional_subject_id) { <tr><td>{{ subject.subject_name }}</td><td>{{ subject.subject_code }}</td><td>{{ subject.student_count }}</td><td>{{ subject.average_percent }}%</td></tr> }</tbody></table></div>
+            <div class="table-wrap"><table><thead><tr><th>Regional subject</th><th>Code</th><th>Represented students with published marks</th><th>Represented schools</th><th>Student-weighted average</th></tr></thead><tbody>@for (subject of data.regional_subjects; track subject.regional_subject_id) { <tr><td>{{ subject.subject_name }}</td><td>{{ subject.subject_code }}</td><td>{{ subject.student_count }}</td><td>{{ subject.represented_school_count }}</td><td>{{ subject.average_percent }}%</td></tr> }</tbody></table></div>
             <h3>School drill-down</h3>
             @for (school of data.schools; track school.school_id) { <article class="report-school"><h4>{{ school.school_name }}</h4>@if (!school.subjects.length) { <p>No published mapped-subject marks.</p> }@for (subject of school.subjects; track subject.regional_subject_id) { <p>{{ subject.subject_name }} ({{ subject.subject_code }}): {{ subject.average_percent }}% ({{ subject.student_count }} students)</p> }</article> }
-            <h3>Enrollment at period end</h3><p>{{ data.enrollment.total }} distinct students</p>
+            <h3>Enrollment at period end</h3><p>{{ data.enrollment.snapshot_note }}</p><p>{{ data.enrollment.total }} distinct students included in the period-end snapshot.</p>
+            @if (data.enrollment.unresolved_transfer_student_count > 0) { <p class="notice" role="alert">{{ data.enrollment.unresolved_transfer_student_count }} student(s) with an unresolved or period-end transfer were excluded from school attribution.</p> }
             @for (school of data.enrollment.schools; track school.school_id) { <p>{{ school.school_name }}: {{ school.student_count }}</p> }
             <h3>Unmapped terms excluded</h3>
             @if (!data.unmapped_terms.length) { <p class="empty">All accessible school terms are mapped.</p> }
@@ -64,6 +68,19 @@ import { RegionalCatalogSubject, RegionalPeriod, RegionalReport, RegionalReporti
             @for (subject of data.unmapped_subjects; track subject.subject_id) { <p>{{ subject.school_name }} · {{ subject.subject_name }} ({{ subject.subject_code }}) — <strong>{{ subject.exclusion_reason }}</strong></p> }
           </section>
         }
+
+        @if (attendanceLoading()) { <p role="status">Loading regional attendance totals…</p> }
+        @if (attendanceError()) { <p class="notice error" role="alert">{{ attendanceError() }}</p> }
+        @if (attendanceReport(); as attendance) {
+          <section class="panel"><div class="panel-heading"><div><p class="eyebrow">Approved sessions only</p><h2>Regional attendance summary</h2><p>{{ attendance.period.starts_on | date:'mediumDate' }} – {{ attendance.period.ends_on | date:'mediumDate' }}</p></div><button type="button" class="secondary" (click)="downloadAttendance()" [disabled]="attendanceLoading()">Download aggregate CSV</button></div>
+            <p>{{ attendance.aggregation }}</p>
+            <p><strong>{{ attendance.totals.approved_session_count }}</strong> approved sessions · <strong>{{ attendance.totals.attendance_record_count }}</strong> attendance records</p>
+            <div class="table-wrap"><table><thead><tr><th>School</th><th>Approved sessions</th><th>Records</th><th>Present</th><th>Absent</th><th>Late</th><th>Excused</th><th>Other</th></tr></thead><tbody>
+              @for (school of attendance.schools; track school.school_id) { <tr><td>{{ school.school_name }}</td><td>{{ school.approved_session_count }}</td><td>{{ school.attendance_record_count }}</td><td>{{ school.records_by_status.present }}</td><td>{{ school.records_by_status.absent }}</td><td>{{ school.records_by_status.late }}</td><td>{{ school.records_by_status.excused }}</td><td>{{ school.records_by_status.other }}</td></tr> }
+            </tbody></table></div>
+            @if (!attendance.schools.length) { <p class="empty">No schools are available within this reporting period's authorized region.</p> }
+          </section>
+        } @else if (!attendanceLoading() && !attendanceError() && selectedPeriodId !== null) { <section class="panel"><p class="empty">No regional attendance summary is available for this period.</p></section> }
       }
 
       @if (isDirector()) {
@@ -75,8 +92,9 @@ import { RegionalCatalogSubject, RegionalPeriod, RegionalReport, RegionalReporti
             <div class="table-wrap"><table><thead><tr><th>Academic year</th><th>Term</th><th>Mapped regional period</th><th>Change mapping</th></tr></thead><tbody>
               @for (year of options.academic_years; track year.id) { @for (term of year.terms; track term.id) {
                 <tr><td>{{ year.name }}</td><td>{{ term.name }}</td><td>{{ term.reporting_period_mapping?.regional_period?.label ?? 'Unmapped' }}</td><td>
-                  <select [name]="'period-'+term.id" [ngModel]="termPeriod(term.id)" (ngModelChange)="mapTerm(term.id, $event)"><option [ngValue]="null">Choose regional period</option>@for (period of options.regional_periods; track period.id) { <option [ngValue]="period.id">{{ period.label }} · {{ period.starts_on }} to {{ period.ends_on }}</option> }</select>
-                  @if (term.reporting_period_mapping) { <button type="button" class="secondary" (click)="unmapTerm(term.id)">Remove mapping</button> }
+                  <select [name]="'period-'+term.id" [ngModel]="termPeriod(term.id)" (ngModelChange)="mapTerm(term.id, $event)" [disabled]="term.reporting_period_mapping?.regional_period?.status === 'archived'"><option [ngValue]="null">Choose regional period</option>@for (period of options.regional_periods; track period.id) { <option [ngValue]="period.id">{{ period.label }} · {{ period.starts_on }} to {{ period.ends_on }}</option> }</select>
+                  @if (term.reporting_period_mapping?.regional_period?.status === 'archived') { <p>Archived period mapping is read-only.</p> }
+                  @else if (term.reporting_period_mapping) { <button type="button" class="secondary" (click)="unmapTerm(term.id)">Remove mapping</button> }
                 </td></tr>
               } }
             </tbody></table></div>
@@ -108,6 +126,9 @@ export class RegionalReportingComponent {
   readonly regions = signal<Array<{ id: number; name: string }>>([]);
   readonly canManagePeriods = signal(false);
   readonly report = signal<RegionalReport | null>(null);
+  readonly attendanceReport = signal<RegionalAttendanceReport | null>(null);
+  readonly attendanceLoading = signal(false);
+  readonly attendanceError = signal<string | null>(null);
   readonly mappingOptions = signal<TermMappingOptions | null>(null);
   readonly status = signal<TermMappingStatus[]>([]);
   readonly catalog = signal<RegionalCatalogSubject[]>([]);
@@ -154,10 +175,13 @@ export class RegionalReportingComponent {
   selectPeriod(id: number | null): void {
     this.selectedPeriodId = id;
     this.report.set(null);
+    this.attendanceReport.set(null);
+    this.attendanceError.set(null);
     const period = this.periods().find((item) => item.id === id);
     if (!period) { this.newPeriod(); return; }
     this.periodDraft = { region_id: period.region_id, label: period.label, starts_on: period.starts_on, ends_on: period.ends_on, status: period.status };
     this.loadReport(period.id);
+    this.loadAttendanceReport(period.id);
   }
 
   newPeriod(): void { this.selectedPeriodId = null; this.periodDraft = this.emptyPeriodDraft(); }
@@ -288,9 +312,54 @@ export class RegionalReportingComponent {
     }, error: (error: unknown) => this.fail(error) });
   }
 
+  downloadAttendance(): void {
+    const report = this.attendanceReport();
+    if (report === null) return;
+
+    const columns = ['School', 'Approved sessions', 'Attendance records', 'Present', 'Absent', 'Late', 'Excused', 'Other'];
+    const rows = report.schools.map((school) => [
+      school.school_name,
+      school.approved_session_count,
+      school.attendance_record_count,
+      school.records_by_status.present,
+      school.records_by_status.absent,
+      school.records_by_status.late,
+      school.records_by_status.excused,
+      school.records_by_status.other,
+    ]);
+    const csv = [columns, ...rows].map((row) => row.map((value) => this.csvCell(value)).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `ems-regional-attendance-${report.period.id}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    this.notice.set('Aggregate regional attendance CSV downloaded.');
+  }
+
   private loadReport(periodId: number): void {
     this.loading.set(true);
     this.api.summary(periodId).subscribe({ next: ({ data }) => { if (this.selectedPeriodId === periodId) this.report.set(data); this.loading.set(false); }, error: (error: unknown) => this.fail(error) });
+  }
+
+  private loadAttendanceReport(periodId: number): void {
+    this.attendanceLoading.set(true);
+    this.attendanceError.set(null);
+    this.api.attendanceSummary(periodId).subscribe({
+      next: ({ data }) => {
+        if (this.selectedPeriodId === periodId) this.attendanceReport.set(data);
+        this.attendanceLoading.set(false);
+      },
+      error: (error: unknown) => {
+        this.attendanceLoading.set(false);
+        if (error instanceof HttpErrorResponse) this.attendanceError.set(error.error?.message ?? 'Regional attendance totals could not be loaded.');
+        else this.attendanceError.set('Regional attendance totals could not be loaded.');
+      },
+    });
+  }
+
+  private csvCell(value: string | number): string {
+    return `"${String(value).replace(/"/g, '""')}"`;
   }
 
   private emptyPeriodDraft(): RegionalReportingComponent['periodDraft'] {

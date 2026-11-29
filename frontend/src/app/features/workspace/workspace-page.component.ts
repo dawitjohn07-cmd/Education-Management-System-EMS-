@@ -76,6 +76,12 @@ interface AttendanceSummaryPage {
             <button type="button" (click)="openTimetable()">Open timetable</button>
             <button type="button" (click)="openCommunication()">Announcements and messages</button>
           }
+          @if (!user.roles.includes('system_admin') && (user.roles.includes('teacher') || user.roles.includes('record_officer') || user.roles.includes('director') || user.roles.includes('student') || user.roles.includes('parent'))) {
+            <button type="button" (click)="openExamSchedules()">Exam schedules</button>
+          }
+          @if (!user.roles.includes('system_admin') && (user.roles.includes('record_officer') || user.roles.includes('director'))) {
+            <button type="button" (click)="openRankings()">Published-result rankings</button>
+          }
           @if (!user.roles.includes('system_admin') && (user.roles.includes('teacher') || user.roles.includes('student') || user.roles.includes('parent') || user.roles.includes('record_officer') || user.roles.includes('director'))) {
             <button type="button" (click)="openAssignments()">Open assignments</button>
           }
@@ -268,6 +274,14 @@ export class WorkspacePageComponent {
 
   openTimetable(): void {
     void this.router.navigateByUrl('/timetable');
+  }
+
+  openExamSchedules(): void {
+    void this.router.navigateByUrl('/exam-schedules');
+  }
+
+  openRankings(): void {
+    void this.router.navigateByUrl('/rankings');
   }
 
   openAssignments(): void {

@@ -93,6 +93,12 @@ export class StudentApiService {
     return this.http.get<PageEnvelope<StudentView>>(`${this.api}/students`, { params });
   }
 
+  exportRoster(schoolId: number, academicYearId: number, sectionId?: number | null): Observable<Blob> {
+    let params = new HttpParams().set('academic_year_id', academicYearId);
+    if (sectionId) params = params.set('section_id', sectionId);
+    return this.http.get(`${this.api}/schools/${schoolId}/students/roster/export`, { params, responseType: 'blob' });
+  }
+
   academicOptions(schoolId: number): Observable<ApiEnvelope<AcademicOptions>> {
     return this.http.get<ApiEnvelope<AcademicOptions>>(`${this.api}/schools/${schoolId}/academic-options`);
   }

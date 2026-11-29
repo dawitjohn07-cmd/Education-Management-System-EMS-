@@ -16,6 +16,23 @@ interface AttendanceHistoryRecord {
   id: number; attendance_date: string; session_type: string; period_number: number; status: string;
 }
 
+interface SchoolAttendanceReport {
+  school_id: number;
+  from_date: string;
+  to_date: string;
+  aggregation: string;
+  current_enrollment: {
+    student_count: number;
+    basis: string;
+    sections: Array<{ grade: string; class: string; section: string; student_count: number }>;
+  };
+  totals: { approved_session_count: number; attendance_record_count: number; present: number; absent: number; late: number; excused: number; other: number };
+  sections: Array<{
+    grade: string; class: string; section: string; session_type: string; approved_session_count: number; attendance_record_count: number;
+    records_by_status: { present: number; absent: number; late: number; excused: number; other: number };
+  }>;
+}
+
 @Component({
   selector: 'app-attendance-workspace',
   standalone: true,
@@ -26,6 +43,29 @@ interface AttendanceHistoryRecord {
       @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
       @if (busy()) { <p role="status">Loading attendance…</p> }
+      @if (canSchoolReport()) {
+        <section class="panel">
+          <h2>School attendance report</h2>
+          <form class="form-grid" (ngSubmit)="loadSchoolReport()">
+            <label>School<select name="reportSchool" [(ngModel)]="reportSchoolId" required><option [ngValue]="null">Choose a school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+            <label>From date<input type="date" name="reportFrom" [(ngModel)]="reportFromDate" required></label>
+            <label>To date<input type="date" name="reportTo" [(ngModel)]="reportToDate" required></label>
+            <div><button type="submit" [disabled]="reportLoading() || !reportSchoolId">Load report</button></div>
+          </form>
+          @if (reportLoading()) { <p role="status">Loading approved attendance totals…</p> }
+          @if (reportError()) { <p class="notice error" role="alert">{{ reportError() }}</p> }
+          @if (schoolReport(); as report) {
+            <div class="panel-heading"><p>{{ report.aggregation }}</p><button type="button" class="secondary" (click)="downloadSchoolReport()" [disabled]="reportLoading()">Download aggregate CSV</button></div>
+            <p><strong>{{ report.totals.approved_session_count }}</strong> approved sessions · <strong>{{ report.totals.attendance_record_count }}</strong> attendance records</p>
+            <h3>Current enrollment snapshot</h3><p><strong>{{ report.current_enrollment.student_count }}</strong> distinct students · {{ report.current_enrollment.basis }}</p>
+            @if (report.current_enrollment.sections.length) { <div class="table-wrap"><table><thead><tr><th>Grade / class / section</th><th>Active students</th></tr></thead><tbody>@for (row of report.current_enrollment.sections; track row.grade + ':' + row.class + ':' + row.section) { <tr><td>{{ row.grade }} · {{ row.class }} / {{ row.section }}</td><td>{{ row.student_count }}</td></tr> }</tbody></table></div> }
+            <div class="table-wrap"><table><thead><tr><th>Grade / class / section</th><th>Session</th><th>Sessions</th><th>Records</th><th>Present</th><th>Absent</th><th>Late</th><th>Excused</th><th>Other</th></tr></thead><tbody>
+              @for (row of report.sections; track row.grade + ':' + row.class + ':' + row.section + ':' + row.session_type) { <tr><td>{{ row.grade }} · {{ row.class }} / {{ row.section }}</td><td>{{ row.session_type }}</td><td>{{ row.approved_session_count }}</td><td>{{ row.attendance_record_count }}</td><td>{{ row.records_by_status.present }}</td><td>{{ row.records_by_status.absent }}</td><td>{{ row.records_by_status.late }}</td><td>{{ row.records_by_status.excused }}</td><td>{{ row.records_by_status.other }}</td></tr> }
+            </tbody></table></div>
+            @if (!report.sections.length) { <p class="empty">No approved attendance sessions were recorded for this period.</p> }
+          }
+        </section>
+      }
       @if (historyOnly()) {
         <section class="panel"><h2>Attendance history</h2>
           @if (isParent()) { <label>Child<select name="child" [ngModel]="historyStudentId()" (ngModelChange)="loadHistory($event)"><option [ngValue]="null">Choose a child</option>@for (child of children(); track child.id) { <option [ngValue]="child.id">{{ child.first_name }} {{ child.last_name }} · {{ child.registration_number }}</option> }</select></label> }
@@ -84,6 +124,7 @@ export class AttendanceWorkspaceComponent {
   readonly isTeacher = computed(() => this.hasRole('teacher'));
   readonly isStudent = computed(() => this.hasRole('student'));
   readonly isParent = computed(() => this.hasRole('parent'));
+  readonly canSchoolReport = computed(() => this.hasRole('record_officer') || this.isDirector());
   readonly historyOnly = computed(() => this.isStudent() || this.isParent());
   readonly schools = computed(() => this.user()?.schools ?? []);
   readonly students = signal<StudentView[]>([]);
@@ -94,9 +135,15 @@ export class AttendanceWorkspaceComponent {
   readonly history = signal<AttendanceHistoryRecord[]>([]);
   readonly historyStudentId = signal<number | null>(null);
   readonly busy = signal(false);
+  readonly reportLoading = signal(false);
+  readonly schoolReport = signal<SchoolAttendanceReport | null>(null);
+  readonly reportError = signal<string | null>(null);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   schoolId: number | null = this.user()?.schools?.[0]?.id ?? null;
+  reportSchoolId: number | null = this.user()?.schools?.[0]?.id ?? null;
+  reportFromDate = this.dateOffset(-30);
+  reportToDate = new Date().toISOString().slice(0, 10);
   sectionId: number | null = null;
   attendanceDate = new Date().toISOString().slice(0, 10);
   sessionType: 'daily' | 'periodic' | 'homeroom' = 'daily';
@@ -141,6 +188,53 @@ export class AttendanceWorkspaceComponent {
     this.http.get<{ data: AttendanceSessionView[] }>(this.api, { params: new HttpParams().set('per_page', 50) }).subscribe({
       next: (response) => { this.sessions.set(response.data); this.busy.set(false); },
       error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  loadSchoolReport(): void {
+    if (!this.reportSchoolId || !this.reportFromDate || !this.reportToDate || this.reportFromDate > this.reportToDate) {
+      this.reportError.set('Choose a school and a valid date range.');
+      return;
+    }
+    this.reportLoading.set(true);
+    this.reportError.set(null);
+    this.schoolReport.set(null);
+    const params = new HttpParams()
+      .set('school_id', this.reportSchoolId)
+      .set('from_date', this.reportFromDate)
+      .set('to_date', this.reportToDate);
+    this.http.get<{ data: SchoolAttendanceReport }>(`${environment.apiUrl}/attendance/reports/school-summary`, { params }).subscribe({
+      next: ({ data }) => { this.schoolReport.set(data); this.reportLoading.set(false); },
+      error: (error: unknown) => {
+        this.reportLoading.set(false);
+        this.reportError.set(error instanceof Error ? error.message : 'The school attendance report could not be loaded.');
+      },
+    });
+  }
+
+  downloadSchoolReport(): void {
+    if (!this.reportSchoolId || !this.schoolReport()) return;
+    const params = new HttpParams()
+      .set('school_id', this.reportSchoolId)
+      .set('from_date', this.reportFromDate)
+      .set('to_date', this.reportToDate);
+    this.reportLoading.set(true);
+    this.reportError.set(null);
+    this.http.get(`${environment.apiUrl}/attendance/reports/school-summary/export`, { params, responseType: 'blob' }).subscribe({
+      next: (blob) => {
+        const link = document.createElement('a');
+        const url = URL.createObjectURL(blob);
+        link.href = url;
+        link.download = 'ems-school-attendance-summary.csv';
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        this.reportLoading.set(false);
+        this.notice.set('Aggregate school attendance CSV downloaded.');
+      },
+      error: (error: unknown) => {
+        this.reportLoading.set(false);
+        this.reportError.set(error instanceof Error ? error.message : 'The school attendance export could not be downloaded.');
+      },
     });
   }
 
@@ -215,6 +309,7 @@ export class AttendanceWorkspaceComponent {
   }
 
   private hasRole(role: string): boolean { return this.user()?.roles.includes(role) ?? false; }
+  private dateOffset(days: number): string { const date = new Date(); date.setDate(date.getDate() + days); return date.toISOString().slice(0, 10); }
   private fail(error: unknown): void {
     this.busy.set(false);
     this.error.set(error instanceof Error ? error.message : 'Attendance request failed. Check your access and try again.');

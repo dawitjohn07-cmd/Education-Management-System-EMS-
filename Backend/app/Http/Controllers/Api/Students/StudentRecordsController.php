@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Students;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Students\StudentDocumentResource;
 use App\Http\Resources\Students\StudentIdCardResource;
+use App\Models\School;
 use App\Models\Student;
 use App\Models\StudentDocument;
 use App\Models\StudentIdCard;
@@ -22,6 +23,71 @@ use Throwable;
 
 class StudentRecordsController extends Controller
 {
+    public function bulkIdCards(Request $request, School $school): AnonymousResourceCollection
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        Gate::authorize('viewSchoolIdCards', [Student::class, (int) $school->id]);
+
+        $filters = $request->validate([
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $cards = StudentIdCard::query()
+            ->where('school_id', $school->id)
+            ->where('status', 'active')
+            ->where(fn (Builder $query) => $query->whereNull('expires_on')->orWhereDate('expires_on', '>=', today()))
+            ->whereHas('student', fn (Builder $query) => $query->where('school_id', $school->id))
+            ->with(['student', 'school', 'issuer:id,name'])
+            ->orderBy('student_id')
+            ->paginate($filters['per_page'] ?? 50);
+
+        return StudentIdCardResource::collection($cards);
+    }
+
+    public function issueBulkIdCards(Request $request, School $school): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        Gate::authorize('manageSchoolIdCards', [Student::class, (int) $school->id]);
+
+        $validated = $request->validate([
+            'student_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'student_ids.*' => ['required', 'integer', 'distinct', 'exists:students,id'],
+            'issued_on' => ['required', 'date', 'before_or_equal:today'],
+            'expires_on' => ['nullable', 'date', 'after:issued_on'],
+        ]);
+        $studentIds = array_map('intval', $validated['student_ids']);
+        $cardAttributes = [
+            'issued_on' => $validated['issued_on'],
+            'expires_on' => $validated['expires_on'] ?? null,
+        ];
+
+        $cards = DB::transaction(function () use ($school, $studentIds, $user, $cardAttributes) {
+            $students = Student::query()
+                ->whereKey($studentIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            abort_unless(
+                $students->count() === count($studentIds)
+                && $students->every(fn (Student $student): bool => (int) $student->school_id === (int) $school->id),
+                404,
+            );
+
+            return $students->map(function (Student $student) use ($user, $cardAttributes): StudentIdCard {
+                Gate::authorize('manageIdCard', $student);
+
+                return $this->createIssuedIdCard($student, $user, $cardAttributes);
+            });
+        });
+
+        return StudentIdCardResource::collection($cards->load(['student', 'school', 'issuer:id,name']))
+            ->response()
+            ->setStatusCode(201);
+    }
+
     public function documents(Request $request, Student $student): AnonymousResourceCollection
     {
         $user = $request->user();
@@ -138,28 +204,37 @@ class StudentRecordsController extends Controller
 
         $card = DB::transaction(function () use ($student, $user, $validated): StudentIdCard {
             $lockedStudent = Student::query()->whereKey($student->id)->lockForUpdate()->firstOrFail();
-            $schoolId = (int) $lockedStudent->school_id;
-            $lockedStudent->idCards()
-                ->where('school_id', $schoolId)
-                ->where('status', 'active')
-                ->update(['status' => 'revoked', 'updated_at' => now()]);
 
-            do {
-                $cardNumber = 'EMS-'.Str::upper(Str::random(16));
-            } while (StudentIdCard::query()->where('card_number', $cardNumber)->exists());
-
-            return $lockedStudent->idCards()->create([
-                'school_id' => $schoolId,
-                'issued_by' => $user->id,
-                'card_number' => $cardNumber,
-                'issued_on' => $validated['issued_on'],
-                'expires_on' => $validated['expires_on'] ?? null,
-                'status' => 'active',
-            ]);
+            return $this->createIssuedIdCard($lockedStudent, $user, $validated);
         });
 
         return (new StudentIdCardResource($card->load(['student', 'school', 'issuer:id,name'])))
             ->response()->setStatusCode(201);
+    }
+
+    /**
+     * @param  array{issued_on: string, expires_on: string|null}  $validated
+     */
+    private function createIssuedIdCard(Student $student, User $user, array $validated): StudentIdCard
+    {
+        $schoolId = (int) $student->school_id;
+        $student->idCards()
+            ->where('school_id', $schoolId)
+            ->where('status', 'active')
+            ->update(['status' => 'revoked', 'updated_at' => now()]);
+
+        do {
+            $cardNumber = 'EMS-'.Str::upper(Str::random(16));
+        } while (StudentIdCard::query()->where('card_number', $cardNumber)->exists());
+
+        return $student->idCards()->create([
+            'school_id' => $schoolId,
+            'issued_by' => $user->id,
+            'card_number' => $cardNumber,
+            'issued_on' => $validated['issued_on'],
+            'expires_on' => $validated['expires_on'] ?? null,
+            'status' => 'active',
+        ]);
     }
 
     private function isLinkedFamilyMember(User $user, Student $student): bool

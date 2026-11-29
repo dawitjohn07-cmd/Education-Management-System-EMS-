@@ -80,6 +80,18 @@ export const routes: Routes = [
     loadComponent: () => import('./features/timetables/timetable-workspace.component').then((module) => module.TimetableWorkspaceComponent),
   },
   {
+    path: 'exam-schedules',
+    canActivate: [authenticatedGuard, roleGuard],
+    data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent'] },
+    loadComponent: () => import('./features/timetables/exam-schedule-workspace.component').then((module) => module.ExamScheduleWorkspaceComponent),
+  },
+  {
+    path: 'rankings',
+    canActivate: [authenticatedGuard, roleGuard],
+    data: { roles: ['record_officer', 'director'] },
+    loadComponent: () => import('./features/assessments/ranking-workspace.component').then((module) => module.RankingWorkspaceComponent),
+  },
+  {
     path: 'assignments',
     canActivate: [authenticatedGuard, roleGuard],
     data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent'] },

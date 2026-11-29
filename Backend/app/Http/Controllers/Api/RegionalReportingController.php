@@ -14,6 +14,7 @@ use App\Models\StudentMobilityRequest;
 use App\Models\Subject;
 use App\Models\Term;
 use App\Models\User;
+use App\Services\Attendance\RegionalAttendanceReportService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -89,9 +90,11 @@ class RegionalReportingController extends Controller
         ]);
 
         DB::transaction(function () use ($user, $period, $validated): void {
-            $old = $this->periodSnapshot($period);
-            $period->update($validated);
-            $this->audit($user, (int) $period->region_id, $validated['status'] === 'archived' && $old['status'] !== 'archived' ? 'period.archived' : 'period.updated', $old, $this->periodSnapshot($period), $period);
+            $lockedPeriod = RegionalReportingPeriod::query()->whereKey($period->id)->lockForUpdate()->firstOrFail();
+            abort_if($lockedPeriod->status === 'archived', 409, 'Archived reporting periods are immutable.');
+            $old = $this->periodSnapshot($lockedPeriod);
+            $lockedPeriod->update($validated);
+            $this->audit($user, (int) $lockedPeriod->region_id, $validated['status'] === 'archived' ? 'period.archived' : 'period.updated', $old, $this->periodSnapshot($lockedPeriod), $lockedPeriod);
         });
 
         return response()->json(['data' => $this->periodPayload($period->fresh()->load('region:id,name'))]);
@@ -125,6 +128,9 @@ class RegionalReportingController extends Controller
         $mapping = DB::transaction(function () use ($user, $school, $term, $year, $period): SchoolTermReportingPeriod {
             Term::query()->whereKey($term->id)->lockForUpdate()->firstOrFail();
             $mapping = SchoolTermReportingPeriod::query()->where('term_id', $term->id)->lockForUpdate()->first();
+            if ($mapping !== null) {
+                abort_if($mapping->regionalPeriod()->where('status', 'archived')->exists(), 409, 'School terms mapped to archived reporting periods cannot be changed.');
+            }
             $old = $mapping === null ? null : $this->mappingSnapshot($mapping);
             $mapping ??= new SchoolTermReportingPeriod;
             $mapping->fill([
@@ -149,6 +155,7 @@ class RegionalReportingController extends Controller
         Gate::authorize('mapSchoolTerms', [RegionalReportingPeriod::class, $school]);
         AcademicYear::query()->whereKey($term->academic_year_id)->where('school_id', $school->id)->firstOrFail();
         $mapping = SchoolTermReportingPeriod::query()->where('term_id', $term->id)->where('school_id', $school->id)->firstOrFail();
+        abort_if($mapping->regionalPeriod()->where('status', 'archived')->exists(), 409, 'Mappings for archived reporting periods cannot be removed.');
 
         DB::transaction(function () use ($user, $school, $term, $mapping): void {
             $old = $this->mappingSnapshot($mapping);
@@ -208,6 +215,28 @@ class RegionalReportingController extends Controller
         return response()->json(['data' => $this->reportData($period, $user->educationOfficerProfile, $schoolId)]);
     }
 
+    public function attendanceSummary(
+        Request $request,
+        RegionalReportingPeriod $period,
+        RegionalAttendanceReportService $attendanceReportService,
+    ): JsonResponse {
+        $user = $this->authorizeOfficer($request->user(), manage: false);
+        Gate::authorize('viewRegionalReport', $period);
+        $filters = $request->validate([
+            'school_id' => ['sometimes', 'integer', 'exists:schools,id'],
+        ]);
+        $schoolId = isset($filters['school_id']) ? (int) $filters['school_id'] : null;
+        $scopedSchools = $this->accessibleSchools($user->educationOfficerProfile)->where('region_id', $period->region_id);
+
+        if ($schoolId !== null) {
+            abort_unless((clone $scopedSchools)->whereKey($schoolId)->exists(), 404);
+        }
+
+        return response()->json([
+            'data' => $attendanceReportService->summarize($period, $scopedSchools, $schoolId),
+        ]);
+    }
+
     public function schoolSummary(Request $request, RegionalReportingPeriod $period, School $school): JsonResponse
     {
         $user = $this->authorizeOfficer($request->user(), manage: false);
@@ -236,17 +265,17 @@ class RegionalReportingController extends Controller
 
         return response()->streamDownload(function () use ($report): void {
             $output = fopen('php://output', 'w');
-            fputcsv($output, ['Scope', 'School', 'Subject', 'Student count', 'Average percentage']);
+            fputcsv($output, ['Scope', 'School', 'Subject', 'Represented students with published marks', 'Represented schools', 'Average percentage']);
             foreach ($report['regional_subjects'] as $subject) {
-                fputcsv($output, ['Region', '', $subject['subject_name'], $subject['student_count'], $subject['average_percent']]);
+                fputcsv($output, ['Region', '', $subject['subject_name'], $subject['student_count'], $subject['represented_school_count'], $subject['average_percent']]);
             }
-            fputcsv($output, ['Region', '', 'Enrollment at period end', $report['enrollment']['total'], '']);
+            fputcsv($output, ['Region', '', 'Enrollment snapshot at period end', $report['enrollment']['total'], '', '']);
             foreach ($report['enrollment']['schools'] as $school) {
-                fputcsv($output, ['School', $school['school_name'], 'Enrollment at period end', $school['student_count'], '']);
+                fputcsv($output, ['School', $school['school_name'], 'Enrollment snapshot at period end', $school['student_count'], '', '']);
             }
             foreach ($report['schools'] as $school) {
                 foreach ($school['subjects'] as $subject) {
-                    fputcsv($output, ['School', $school['school_name'], $subject['subject_name'], $subject['student_count'], $subject['average_percent']]);
+                    fputcsv($output, ['School', $school['school_name'], $subject['subject_name'], $subject['student_count'], 1, $subject['average_percent']]);
                 }
             }
             fclose($output);
@@ -309,12 +338,14 @@ class RegionalReportingController extends Controller
             $byStudentSubject[$studentKey]['maximum'] += $maximum;
         }
         $schools = [];
+        $representedSchoolsBySubject = [];
         foreach ($mappings->unique('school_id') as $mapping) {
             $subjects = [];
             foreach ($bySchool as $item) {
                 if ($item['school_id'] !== (int) $mapping->school_id) {
                     continue;
                 }
+                $representedSchoolsBySubject[$item['regional_subject_id']][$item['school_id']] = true;
                 $subjects[] = ['regional_subject_id' => $item['regional_subject_id'], 'subject_name' => $item['subject_name'],
                     'subject_code' => $item['subject_code'], 'student_count' => count($item['students']),
                     'average_percent' => round(array_sum($item['students']) / count($item['students']), 2)];
@@ -332,6 +363,7 @@ class RegionalReportingController extends Controller
         foreach ($regionalSubjects as $subject) {
             $regional[] = ['regional_subject_id' => $subject['regional_subject_id'], 'subject_name' => $subject['subject_name'],
                 'subject_code' => $subject['subject_code'], 'student_count' => count($subject['percentages']),
+                'represented_school_count' => count($representedSchoolsBySubject[$subject['regional_subject_id']] ?? []),
                 'average_percent' => round(array_sum($subject['percentages']) / count($subject['percentages']), 2)];
         }
 
@@ -350,13 +382,22 @@ class RegionalReportingController extends Controller
                     : 'not included: regional subject inactive',
             ])->all();
 
+        $enrollmentSnapshot = $this->enrollmentCounts($period, $officer, $schoolId);
+
         return ['period' => ['id' => $period->id, 'label' => $period->label, 'starts_on' => $period->starts_on->toDateString(), 'ends_on' => $period->ends_on->toDateString()],
-            'regional_subjects' => $regional, 'schools' => $schools, 'enrollment' => $this->enrollmentCounts($period, $officer, $schoolId),
+            'regional_subjects' => $regional, 'schools' => $schools,
+            'coverage' => [
+                'interpretation' => 'Subject averages represent distinct students with published marks for explicitly mapped subjects and terms. Missing, unpublished, absent, or unmapped results are excluded, not treated as zero. Enrollment is a separate period-end snapshot and is not the subject-average denominator.',
+                'mapped_term_school_count' => $mappings->pluck('school_id')->unique()->count(),
+                'schools_with_published_results' => collect($bySchool)->pluck('school_id')->unique()->count(),
+                'unresolved_transfer_student_count' => $enrollmentSnapshot['unresolved_transfer_student_count'],
+            ],
+            'enrollment' => $enrollmentSnapshot,
             'unmapped_terms' => $this->unmappedTermsData($officer, $schoolId, (int) $period->region_id),
             'unmapped_subjects' => $unmappedSubjects];
     }
 
-    /** @return array{total: int, schools: list<array{school_id: int, school_name: string, student_count: int}>} */
+    /** @return array{total: int, unresolved_transfer_student_count: int, snapshot_note: string, schools: list<array{school_id: int, school_name: string, student_count: int}>} */
     private function enrollmentCounts(RegionalReportingPeriod $period, EducationOfficer $officer, ?int $schoolId): array
     {
         $rows = StudentEnrollment::query()->join('academic_years', 'academic_years.id', '=', 'student_enrollments.academic_year_id')
@@ -369,17 +410,53 @@ class RegionalReportingController extends Controller
             ->whereDate('academic_years.starts_on', '<=', $period->ends_on->toDateString())
             ->whereDate('academic_years.ends_on', '>=', $period->ends_on->toDateString())
             ->whereIn('student_enrollments.status', ['active', 'transferred', 'completed'])
-            ->get(['student_enrollments.id', 'student_enrollments.student_id', 'student_enrollments.enrolled_on', 'schools.id as school_id', 'schools.name as school_name']);
-        $exitDates = StudentMobilityRequest::query()->where('status', 'approved')->whereNotNull('effective_on')
-            ->whereIn('from_enrollment_id', $rows->pluck('id'))->pluck('effective_on', 'from_enrollment_id');
-        $atEnd = $rows->filter(fn ($row): bool => ! isset($exitDates[$row->id]) || (string) $exitDates[$row->id] > $period->ends_on->toDateString())
+            ->get(['student_enrollments.id', 'student_enrollments.student_id', 'student_enrollments.enrolled_on', 'student_enrollments.status', 'schools.id as school_id', 'schools.name as school_name']);
+        $enrollmentIds = $rows->pluck('id');
+        $approvedTransfers = StudentMobilityRequest::query()->where('type', 'transfer')->where('status', 'approved')
+            ->where(function (Builder $query) use ($enrollmentIds): void {
+                $query->whereIn('from_enrollment_id', $enrollmentIds)->orWhereIn('to_enrollment_id', $enrollmentIds);
+            })->get(['student_id', 'from_enrollment_id', 'to_enrollment_id', 'effective_on']);
+        $regionalSchoolIds = $this->accessibleSchools($officer)->where('region_id', $period->region_id)
+            ->when($schoolId !== null, fn (Builder $query) => $query->whereKey($schoolId))->select('id');
+        $periodEndTransfers = StudentMobilityRequest::query()->where('type', 'transfer')->where('status', 'approved')
+            ->whereDate('effective_on', $period->ends_on->toDateString())
+            ->where(function (Builder $query) use ($regionalSchoolIds): void {
+                $query->whereIn('from_school_id', $regionalSchoolIds)->orWhereIn('to_school_id', $regionalSchoolIds);
+            })->get(['student_id', 'from_enrollment_id', 'to_enrollment_id', 'effective_on']);
+        $approvedTransfers = $approvedTransfers->concat($periodEndTransfers)->unique(fn (StudentMobilityRequest $transfer): string => implode(':', [
+            $transfer->student_id, $transfer->from_enrollment_id, $transfer->to_enrollment_id, $transfer->effective_on?->toDateString() ?? 'unknown',
+        ]));
+        $transferByEnrollment = [];
+        $unresolvedStudentIds = [];
+        foreach ($approvedTransfers as $transfer) {
+            if ($transfer->from_enrollment_id !== null) {
+                $transferByEnrollment[(int) $transfer->from_enrollment_id] = $transfer;
+            }
+            if ($transfer->effective_on === null || $transfer->effective_on->toDateString() === $period->ends_on->toDateString()) {
+                $unresolvedStudentIds[(int) $transfer->student_id] = true;
+            }
+        }
+        foreach ($rows->where('status', 'transferred') as $row) {
+            if (! isset($transferByEnrollment[(int) $row->id])) {
+                $unresolvedStudentIds[(int) $row->student_id] = true;
+            }
+        }
+        $exitDates = collect($transferByEnrollment)->filter(fn (StudentMobilityRequest $transfer): bool => $transfer->effective_on !== null)
+            ->mapWithKeys(fn (StudentMobilityRequest $transfer, int $enrollmentId): array => [$enrollmentId => $transfer->effective_on->toDateString()]);
+        $atEnd = $rows->reject(fn ($row): bool => isset($unresolvedStudentIds[(int) $row->student_id]))
+            ->filter(fn ($row): bool => ! isset($exitDates[$row->id]) || $exitDates[$row->id] > $period->ends_on->toDateString())
             ->sortByDesc(fn ($row): string => $row->enrolled_on.'-'.str_pad((string) $row->id, 20, '0', STR_PAD_LEFT))
             ->unique('student_id');
         $schools = $atEnd->groupBy('school_id')->map(fn (Collection $students, int|string $id): array => [
             'school_id' => (int) $id, 'school_name' => $students->first()->school_name, 'student_count' => $students->count(),
         ])->values()->all();
 
-        return ['total' => $atEnd->count(), 'schools' => $schools];
+        return [
+            'total' => $atEnd->count(),
+            'unresolved_transfer_student_count' => count($unresolvedStudentIds),
+            'snapshot_note' => 'Inclusive local calendar date at period end. Students with transfers effective on that date or unresolved transfer dates are excluded from the snapshot and reported separately; no school ownership is inferred.',
+            'schools' => $schools,
+        ];
     }
 
     /** @return array<string, mixed> */

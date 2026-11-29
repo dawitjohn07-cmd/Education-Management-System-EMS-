@@ -9,6 +9,7 @@ use App\Models\GradingScaleItem;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\Student;
+use App\Models\StudentParent;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -73,11 +74,11 @@ class AssessmentResultsWorkflowTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.document_type', 'unofficial_student_transcript')
             ->assertJsonCount(0, 'data.assessment_results');
-        $this->actingAs($studentUser, 'sanctum')->getJson('/api/results/me')->assertOk()
+        $this->actingAs($studentUser->fresh(), 'sanctum')->getJson('/api/results/me')->assertOk()
             ->assertJsonCount(0, 'data.assessment_results');
         $this->actingAs($director, 'sanctum')->postJson("/api/assessments/{$assessmentId}/publish")
             ->assertOk()->assertJsonPath('data.result_batch.status', 'published');
-        $this->actingAs($studentUser, 'sanctum')->getJson('/api/results/me')->assertOk()
+        $this->actingAs($studentUser->fresh(), 'sanctum')->getJson('/api/results/me')->assertOk()
             ->assertJsonPath('data.assessment_results.0.marks_obtained', '17.50')
             ->assertJsonPath('data.assessment_results.0.feedback', 'Good work')
             ->assertJsonPath('data.term_summaries.0.academic_year_id', $scenario['academic_year']->id)
@@ -132,7 +133,7 @@ class AssessmentResultsWorkflowTest extends TestCase
             'maximum_percent' => 100,
         ]);
 
-        $this->actingAs($studentUser, 'sanctum')->getJson('/api/results/me')
+        $this->actingAs($studentUser->fresh(), 'sanctum')->getJson('/api/results/me')
             ->assertOk()
             ->assertJsonPath('data.student.school_id', $destination['school']->id)
             ->assertJsonPath('data.grading_scale', null)
@@ -160,6 +161,81 @@ class AssessmentResultsWorkflowTest extends TestCase
         $this->assignRole($unrelatedStudentUser, 'student', 'Student');
         Student::factory()->for($scenario['school'])->create(['user_id' => $unrelatedStudentUser->id]);
         $this->actingAs($unrelatedStudentUser, 'sanctum')
+            ->getJson('/api/results/students/'.$scenario['student']->id.'/transcript')
+            ->assertNotFound();
+    }
+
+    public function test_parent_can_view_only_linked_child_published_results(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $parentUser = User::factory()->create();
+        $this->assignRole($parentUser, 'parent', 'Parent');
+        $parent = StudentParent::query()->create([
+            'user_id' => $parentUser->id,
+            'first_name' => 'Linked',
+            'last_name' => 'Parent',
+        ]);
+        $parent->students()->attach($scenario['student'], ['relationship' => 'parent', 'is_primary_contact' => true]);
+
+        $assessment = Assessment::query()->create([
+            'school_id' => $scenario['school']->id,
+            'academic_year_id' => $scenario['academic_year']->id,
+            'term_id' => null,
+            'school_class_id' => $scenario['section']->school_class_id,
+            'section_id' => $scenario['section']->id,
+            'subject_id' => $scenario['section']->classSubjects()->firstOrFail()->subject_id,
+            'teacher_id' => $scenario['teacher']->id,
+            'created_by' => $scenario['teacher_user']->id,
+            'title' => 'Published family result',
+            'type' => 'Test',
+            'maximum_marks' => 100,
+            'status' => 'closed',
+        ]);
+        $assessment->resultBatch()->create(['status' => 'published', 'revision' => 1]);
+        AssessmentMark::query()->create([
+            'assessment_id' => $assessment->id,
+            'student_enrollment_id' => $scenario['enrollment']->id,
+            'entered_by' => $scenario['teacher_user']->id,
+            'marks_obtained' => 84,
+        ]);
+        $unpublished = Assessment::query()->create([
+            'school_id' => $scenario['school']->id,
+            'academic_year_id' => $scenario['academic_year']->id,
+            'term_id' => null,
+            'school_class_id' => $scenario['section']->school_class_id,
+            'section_id' => $scenario['section']->id,
+            'subject_id' => $scenario['section']->classSubjects()->firstOrFail()->subject_id,
+            'teacher_id' => $scenario['teacher']->id,
+            'created_by' => $scenario['teacher_user']->id,
+            'title' => 'Not published to families',
+            'type' => 'Test',
+            'maximum_marks' => 100,
+            'status' => 'closed',
+        ]);
+        $unpublished->resultBatch()->create(['status' => 'approved', 'revision' => 1]);
+        AssessmentMark::query()->create([
+            'assessment_id' => $unpublished->id,
+            'student_enrollment_id' => $scenario['enrollment']->id,
+            'entered_by' => $scenario['teacher_user']->id,
+            'marks_obtained' => 99,
+        ]);
+
+        $this->actingAs($parentUser, 'sanctum')->getJson('/api/results/children')
+            ->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson('/api/results/students/'.$scenario['student']->id.'/transcript')
+            ->assertOk()
+            ->assertJsonPath('data.document_type', 'unofficial_student_transcript')
+            ->assertJsonCount(1, 'data.assessment_results')
+            ->assertJsonPath('data.assessment_results.0.marks_obtained', '84.00');
+
+        $unrelatedParent = User::factory()->create();
+        $this->assignRole($unrelatedParent, 'parent', 'Parent');
+        StudentParent::query()->create([
+            'user_id' => $unrelatedParent->id,
+            'first_name' => 'Unrelated',
+            'last_name' => 'Parent',
+        ]);
+        $this->actingAs($unrelatedParent, 'sanctum')
             ->getJson('/api/results/students/'.$scenario['student']->id.'/transcript')
             ->assertNotFound();
     }

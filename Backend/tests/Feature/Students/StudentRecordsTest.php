@@ -122,4 +122,115 @@ class StudentRecordsTest extends TestCase
         $this->actingAs($studentUser, 'sanctum')->getJson('/api/students/'.$scenario['student']->id.'/id-card')
             ->assertOk()->assertJsonPath('data.id', $secondCard);
     }
+
+    public function test_record_officer_bulk_id_card_list_contains_only_current_school_active_cards(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+        $currentCard = StudentIdCard::factory()->for($scenario['student'])->for($scenario['school'])->create();
+        $expiredCard = StudentIdCard::factory()->for($scenario['student'])->for($scenario['school'])->create([
+            'card_number' => 'EMS-EXPIRED000001',
+            'expires_on' => today()->subDay()->toDateString(),
+        ]);
+        $foreignCard = StudentIdCard::factory()->for($otherSchool['student'])->for($otherSchool['school'])->create();
+
+        $response = $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/schools/'.$scenario['school']->id.'/id-cards/bulk')
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+
+        $cardIds = collect($response->json('data'))->pluck('id')->all();
+        $this->assertSame([$currentCard->id], $cardIds);
+        $this->assertSame($scenario['student']->registration_number, $response->json('data.0.student.registration_number'));
+        $this->assertNotContains($expiredCard->id, $cardIds);
+        $this->assertNotContains($foreignCard->id, $cardIds);
+        $this->actingAs($officer, 'sanctum')->getJson('/api/schools/'.$otherSchool['school']->id.'/id-cards/bulk')->assertNotFound();
+    }
+
+    public function test_record_officer_bulk_issues_selected_school_cards_and_revokes_replacements(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $secondStudent = Student::factory()->for($scenario['school'])->create();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+        $previousCard = StudentIdCard::factory()->for($scenario['student'])->for($scenario['school'])->create();
+
+        $response = $this->actingAs($officer, 'sanctum')
+            ->postJson('/api/schools/'.$scenario['school']->id.'/id-cards/bulk', [
+                'student_ids' => [$scenario['student']->id, $secondStudent->id],
+                'issued_on' => today()->toDateString(),
+                'expires_on' => today()->addYear()->toDateString(),
+            ])
+            ->assertCreated()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.issued_by.id', $officer->id);
+
+        $this->assertDatabaseHas('student_id_cards', ['id' => $previousCard->id, 'status' => 'revoked']);
+        $issuedCards = StudentIdCard::query()
+            ->whereIn('student_id', [$scenario['student']->id, $secondStudent->id])
+            ->where('status', 'active')
+            ->get();
+        $this->assertCount(2, $issuedCards);
+        $this->assertCount(2, collect($response->json('data'))->pluck('card_number')->unique());
+        $this->assertSame(2, $issuedCards->where('issued_by', $officer->id)->count());
+    }
+
+    public function test_bulk_id_card_issuance_rejects_a_cross_school_selection_without_partial_changes(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+        $cardCount = StudentIdCard::query()->count();
+
+        $this->actingAs($officer, 'sanctum')
+            ->postJson('/api/schools/'.$scenario['school']->id.'/id-cards/bulk', [
+                'student_ids' => [$scenario['student']->id, $otherSchool['student']->id],
+                'issued_on' => today()->toDateString(),
+            ])
+            ->assertNotFound();
+
+        $this->assertSame($cardCount, StudentIdCard::query()->count());
+        $this->assertDatabaseMissing('student_id_cards', ['student_id' => $scenario['student']->id]);
+    }
+
+    public function test_director_cannot_use_record_officer_bulk_id_card_issuance(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $director = User::factory()->create();
+        $this->assignRole($director, 'director', 'Director');
+        $director->schools()->attach($scenario['school'], ['position' => 'Director', 'status' => 'active']);
+
+        $this->actingAs($director, 'sanctum')
+            ->postJson('/api/schools/'.$scenario['school']->id.'/id-cards/bulk', [
+                'student_ids' => [$scenario['student']->id],
+                'issued_on' => today()->toDateString(),
+            ])
+            ->assertForbidden();
+    }
+
+    public function test_bulk_id_card_issuance_rejects_expiry_on_or_before_issue_date(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+        $cardCount = StudentIdCard::query()->count();
+
+        $this->actingAs($officer, 'sanctum')
+            ->postJson('/api/schools/'.$scenario['school']->id.'/id-cards/bulk', [
+                'student_ids' => [$scenario['student']->id],
+                'issued_on' => today()->toDateString(),
+                'expires_on' => today()->toDateString(),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('expires_on');
+
+        $this->assertSame($cardCount, StudentIdCard::query()->count());
+    }
 }

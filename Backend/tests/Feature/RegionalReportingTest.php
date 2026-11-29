@@ -216,8 +216,9 @@ class RegionalReportingTest extends TestCase
         }
         $systemAdmin = User::factory()->create();
         $this->assignRole($systemAdmin, 'system_admin', 'System Admin');
+        $periodId = $this->createPeriod($officer, (int) $scenario['school']->region_id)->id;
         $this->actingAs($systemAdmin, 'sanctum')->getJson('/api/regional-reporting/subjects')->assertForbidden();
-        $this->actingAs($systemAdmin, 'sanctum')->getJson('/api/regional-reporting/periods/'.$this->createPeriod($officer, (int) $scenario['school']->region_id)->id.'/summary')->assertForbidden();
+        $this->actingAs($systemAdmin, 'sanctum')->getJson('/api/regional-reporting/periods/'.$periodId.'/summary')->assertForbidden();
     }
 
     public function test_regional_subject_mapping_combines_only_explicit_matches_and_reports_unmapped_subjects(): void
@@ -322,13 +323,6 @@ class RegionalReportingTest extends TestCase
         $this->assertSame($director->id, $unmappedEvent->actor_user_id);
         $this->assertSame($period->id, $unmappedEvent->old_values['regional_reporting_period_id']);
         $this->assertNull($unmappedEvent->new_values);
-        $this->actingAs($director, 'sanctum')->deleteJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/terms/'.$term->id)
-            ->assertOk();
-        $this->assertDatabaseMissing('school_term_reporting_periods', ['term_id' => $term->id]);
-        $unmappedEvent = RegionalReportingAuditEvent::query()->where('action', 'school_term.unmapped')->firstOrFail();
-        $this->assertSame($director->id, $unmappedEvent->actor_user_id);
-        $this->assertSame($period->id, $unmappedEvent->old_values['regional_reporting_period_id']);
-        $this->assertNull($unmappedEvent->new_values);
     }
 
     public function test_regional_average_weights_unique_students_and_csv_excludes_identifiers(): void
@@ -386,7 +380,14 @@ class RegionalReportingTest extends TestCase
             $this->assertStringNotContainsString($student->registration_number, $csv);
             $this->assertStringNotContainsString($student->first_name, $csv);
         }
-        $this->assertSame(['Scope', 'School', 'Subject', 'Student count', 'Average percentage'], str_getcsv(strtok($csv, "\n")));
+        $this->assertSame([
+            'Scope',
+            'School',
+            'Subject',
+            'Represented students with published marks',
+            'Represented schools',
+            'Average percentage',
+        ], str_getcsv(strtok($csv, "\n")));
         $this->assertNotNull($firstAssessment->resultBatch);
     }
 
@@ -443,12 +444,14 @@ class RegionalReportingTest extends TestCase
 
         $subject = $response->json('data.regional_subjects.0');
         $this->assertSame(4, $subject['student_count']);
+        $this->assertSame(1, $subject['represented_school_count']);
         $this->assertEquals(65.0, $subject['average_percent']);
         $this->assertSame(6, $response->json('data.enrollment.total'));
+        $this->assertSame(1, $response->json('data.coverage.schools_with_published_results'));
         $this->assertCount(4, $studentsWithPublishedMarks);
     }
 
-    public function test_period_end_enrollment_counts_transfers_once_and_uses_inclusive_destination_date(): void
+    public function test_period_end_enrollment_counts_known_transfers_and_flags_end_date_transfer(): void
     {
         $schoolA = $this->createAttendanceScenario();
         $schoolB = $this->createAttendanceScenario();
@@ -481,15 +484,100 @@ class RegionalReportingTest extends TestCase
         $this->recordApprovedTransfer($movedIn, $outside, $schoolA, $regionalIncoming, '2026-12-01', $outsideSource);
 
         $report = $this->actingAs($officer, 'sanctum')->getJson('/api/regional-reporting/periods/'.$period->id.'/summary')->assertOk();
-        $this->assertSame(2, $report->json('data.enrollment.total'));
+        $this->assertSame(1, $report->json('data.enrollment.total'));
+        $this->assertSame(1, $report->json('data.enrollment.unresolved_transfer_student_count'));
         $schoolCounts = collect($report->json('data.enrollment.schools'))->keyBy('school_id');
         $this->assertSame(1, $schoolCounts[$schoolA['school']->id]['student_count']);
-        $this->assertSame(1, $schoolCounts[$schoolB['school']->id]['student_count']);
+        $this->assertArrayNotHasKey($schoolB['school']->id, $schoolCounts->all());
         $this->assertArrayNotHasKey($outside['school']->id, $schoolCounts->all());
 
         $historical = $this->actingAs($officer, 'sanctum')->getJson('/api/regional-reporting/periods/'.$period->id.'/schools/'.$schoolA['school']->id)->assertOk();
         $this->assertEquals(80.0, $historical->json('data.regional_subjects.0.average_percent'));
         $this->assertSame((int) $schoolA['school']->id, $historical->json('data.schools.0.school_id'));
+    }
+
+    public function test_period_end_snapshot_excludes_transfers_without_effective_dates(): void
+    {
+        $source = $this->createAttendanceScenario();
+        $destination = $this->createAttendanceScenario();
+        $destination['school']->forceFill(['region_id' => $source['school']->region_id])->save();
+        $officer = $this->createOfficer($source['school']->region);
+        $period = $this->createPeriod($officer, (int) $source['school']->region_id);
+        $student = $source['student'];
+        $targetEnrollment = $this->makeEnrollment($student, $destination, '2026-12-01');
+        $source['enrollment']->forceFill(['status' => 'transferred'])->save();
+        $student->forceFill(['school_id' => $destination['school']->id])->save();
+        StudentMobilityRequest::query()->create([
+            'student_id' => $student->id,
+            'from_enrollment_id' => $source['enrollment']->id,
+            'to_enrollment_id' => $targetEnrollment->id,
+            'from_school_id' => $source['school']->id,
+            'to_school_id' => $destination['school']->id,
+            'to_academic_year_id' => $destination['academic_year']->id,
+            'to_school_class_id' => $destination['section']->school_class_id,
+            'to_section_id' => $destination['section']->id,
+            'requested_by' => $source['teacher_user']->id,
+            'reviewed_by' => $destination['teacher_user']->id,
+            'type' => 'transfer',
+            'status' => 'approved',
+            'effective_on' => null,
+            'reviewed_at' => now(),
+        ]);
+
+        $report = $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$period->id.'/summary')
+            ->assertOk();
+
+        $this->assertSame(1, $report->json('data.enrollment.total'));
+        $this->assertSame(1, $report->json('data.enrollment.unresolved_transfer_student_count'));
+    }
+
+    public function test_archived_regional_report_mappings_and_labels_are_immutable(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $officer = $this->createOfficer($scenario['school']->region);
+        $director = $this->directorFor($scenario['school']);
+        $period = $this->createPeriod($officer, (int) $scenario['school']->region_id);
+        $replacementPeriod = $this->createPeriod($officer, (int) $scenario['school']->region_id);
+        $term = $this->termFor($scenario);
+        $assessment = $this->publishedAssessment($scenario, $term, 16);
+        $localSubject = Subject::query()->findOrFail($assessment->subject_id);
+        $regionalSubject = $this->createRegionalSubject($officer, $scenario['school']->region, 'Archived '.$localSubject->name, 'AR-'.$localSubject->code);
+        $replacementSubject = $this->createRegionalSubject($officer, $scenario['school']->region, 'Replacement '.$localSubject->name, 'RP-'.$localSubject->code);
+        $this->mapSchoolSubject($director, $scenario['school'], $localSubject, $regionalSubject);
+        $this->map($director, (int) $scenario['school']->id, (int) $term->id, (int) $period->id);
+
+        $this->actingAs($officer, 'sanctum')->putJson('/api/regional-reporting/periods/'.$period->id, [
+            'label' => $period->label,
+            'starts_on' => $period->starts_on->toDateString(),
+            'ends_on' => $period->ends_on->toDateString(),
+            'status' => 'archived',
+        ])->assertOk();
+
+        $this->actingAs($director, 'sanctum')->putJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/terms/'.$term->id, [
+            'regional_reporting_period_id' => $replacementPeriod->id,
+        ])->assertConflict();
+        $this->deleteJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/terms/'.$term->id)->assertConflict();
+        $this->putJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/subjects/'.$localSubject->id, [
+            'regional_subject_id' => $replacementSubject->id,
+        ])->assertConflict();
+        $this->deleteJson('/api/regional-reporting/schools/'.$scenario['school']->id.'/subjects/'.$localSubject->id)->assertConflict();
+        $this->actingAs($officer, 'sanctum')->putJson('/api/regional-reporting/subjects/'.$regionalSubject->id, [
+            'name' => 'Renamed archived subject',
+            'code' => 'RENAMED',
+            'status' => 'inactive',
+        ])->assertConflict();
+        $this->putJson('/api/regional-reporting/periods/'.$period->id, [
+            'label' => 'Changed archived period',
+            'starts_on' => $period->starts_on->toDateString(),
+            'ends_on' => $period->ends_on->toDateString(),
+            'status' => 'active',
+        ])->assertConflict();
+
+        $this->getJson('/api/regional-reporting/periods/'.$period->id.'/summary')
+            ->assertOk()
+            ->assertJsonPath('data.regional_subjects.0.subject_name', $regionalSubject->name)
+            ->assertJsonPath('data.regional_subjects.0.average_percent', 80);
     }
 
     public function test_global_officer_report_is_limited_to_selected_period_region(): void

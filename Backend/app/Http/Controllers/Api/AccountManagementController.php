@@ -24,9 +24,10 @@ class AccountManagementController extends Controller
         $this->authorizeAdmin($request->user());
 
         return response()->json(['data' => [
-            'roles' => Role::query()->whereIn('name', $this->manageableRoles())->orderBy('name')->get(['name', 'label']),
+            'roles' => Role::query()->whereIn('name', $this->assignableRoles())->orderBy('name')->get(['name', 'label']),
             'schools' => School::query()->orderBy('name')->get(['id', 'name', 'region_id']),
             'regions' => DB::table('regions')->orderBy('name')->get(['id', 'name']),
+            'allow_peer_system_admin_creation' => (bool) config('services.ems.allow_peer_system_admin_creation', false),
         ]]);
     }
 
@@ -43,6 +44,7 @@ class AccountManagementController extends Controller
                 'id' => (int) $user->id,
                 'name' => $user->name,
                 'email' => $user->email,
+                'is_active' => (bool) $user->is_active,
                 'roles' => $user->roles->pluck('name')->values(),
                 'schools' => $user->schools->map(fn (School $school): array => [
                     'id' => (int) $school->id,
@@ -132,6 +134,52 @@ class AccountManagementController extends Controller
         return response()->json(['data' => $this->accountPayload($user->fresh()), 'message' => 'Account access updated.']);
     }
 
+    public function updateStatus(Request $request, User $user): JsonResponse
+    {
+        $actor = $this->authorizeAdmin($request->user());
+        abort_if($actor->is($user), 403, 'You cannot change your own account status.');
+        abort_unless($user->roles()->whereIn('name', $this->manageableRoles())->exists(), 404);
+
+        $validated = $request->validate([
+            'is_active' => ['required', 'boolean'],
+        ]);
+        $isActive = (bool) $validated['is_active'];
+        $previous = (bool) $user->is_active;
+
+        if (! $isActive && $user->hasRole('system_admin')) {
+            $activeAdminCount = Role::query()
+                ->where('name', 'system_admin')
+                ->firstOrFail()
+                ->users()
+                ->where('users.is_active', true)
+                ->count();
+            if ($activeAdminCount <= 1) {
+                throw ValidationException::withMessages(['is_active' => ['The last active System Admin cannot be deactivated.']]);
+            }
+        }
+
+        if ($previous !== $isActive) {
+            DB::transaction(function () use ($actor, $user, $previous, $isActive): void {
+                $user->forceFill([
+                    'is_active' => $isActive,
+                    'remember_token' => $isActive ? $user->remember_token : Str::random(60),
+                ])->save();
+                $this->recordAudit(
+                    $actor,
+                    $user,
+                    $isActive ? 'account.activated' : 'account.deactivated',
+                    ['is_active' => $previous],
+                    ['is_active' => $isActive],
+                );
+            });
+        }
+
+        return response()->json([
+            'data' => $this->accountPayload($user->fresh()),
+            'message' => $isActive ? 'Account activated.' : 'Account deactivated.',
+        ]);
+    }
+
     /** @return array<string, mixed> */
     private function validateAccountAccess(Request $request, bool $creating): array
     {
@@ -160,7 +208,7 @@ class AccountManagementController extends Controller
         return $request->validate([
             'name' => [$creating ? 'required' : 'sometimes', 'string', 'max:255'],
             'email' => [$creating ? 'required' : 'sometimes', 'email', 'max:255', Rule::unique('users', 'email')->ignore($request->route('user')?->id)],
-            'role' => ['required', Rule::in($this->manageableRoles())],
+            'role' => ['required', Rule::in($this->allowedRolesForTarget($target instanceof User ? $target : null))],
             'first_name' => [Rule::requiredIf($role === 'teacher'), 'nullable', 'string', 'max:120'],
             'last_name' => [Rule::requiredIf($role === 'teacher'), 'nullable', 'string', 'max:120'],
             'school_id' => [Rule::requiredIf($requiresSchool || ($role === 'education_officer' && $request->input('access_level') === 'school')), 'nullable', 'integer', 'exists:schools,id'],
@@ -248,6 +296,7 @@ class AccountManagementController extends Controller
             'id' => (int) $user->id,
             'name' => $user->name,
             'email' => $user->email,
+            'is_active' => (bool) $user->is_active,
             'roles' => $user->roles()->orderBy('name')->pluck('name')->all(),
             'scope' => $this->scopeSnapshot($user),
             'profile' => $this->profilePayload($user),
@@ -297,5 +346,27 @@ class AccountManagementController extends Controller
     private function manageableRoles(): array
     {
         return ['system_admin', 'teacher', 'record_officer', 'director', 'education_officer'];
+    }
+
+    /** @return list<string> */
+    private function assignableRoles(): array
+    {
+        $roles = ['teacher', 'record_officer', 'director', 'education_officer'];
+        if ((bool) config('services.ems.allow_peer_system_admin_creation', false)) {
+            array_unshift($roles, 'system_admin');
+        }
+
+        return $roles;
+    }
+
+    /** @return list<string> */
+    private function allowedRolesForTarget(?User $target): array
+    {
+        $roles = $this->assignableRoles();
+        if ($target !== null && $target->hasRole('system_admin') && ! in_array('system_admin', $roles, true)) {
+            array_unshift($roles, 'system_admin');
+        }
+
+        return $roles;
     }
 }

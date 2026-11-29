@@ -18,7 +18,7 @@ class CreateAssessmentRequest extends FormRequest
     {
         $user = $this->user();
 
-        if (! $user instanceof User) {
+        if (! $user instanceof User || ! $user->hasRole('teacher') || ! $user->hasPermissionTo('assessments.manage')) {
             return false;
         }
 

@@ -15,11 +15,30 @@ export interface RegionalPeriod {
 
 export interface RegionalReport {
   period: { id: number; label: string; starts_on: string; ends_on: string };
-  regional_subjects: Array<{ regional_subject_id: number; subject_name: string; subject_code: string; student_count: number; average_percent: number }>;
+  regional_subjects: Array<{ regional_subject_id: number; subject_name: string; subject_code: string; student_count: number; represented_school_count: number; average_percent: number }>;
   schools: Array<{ school_id: number; school_name: string; subjects: Array<{ regional_subject_id: number; subject_name: string; subject_code: string; student_count: number; average_percent: number }> }>;
-  enrollment: { total: number; schools: Array<{ school_id: number; school_name: string; student_count: number }> };
+  coverage: { interpretation: string; mapped_term_school_count: number; schools_with_published_results: number; unresolved_transfer_student_count: number };
+  enrollment: { total: number; unresolved_transfer_student_count: number; snapshot_note: string; schools: Array<{ school_id: number; school_name: string; student_count: number }> };
   unmapped_terms: Array<{ term_id: number; term: string; academic_year: string; school: string; exclusion_reason: string }>;
   unmapped_subjects: Array<{ subject_id: number; subject_name: string; subject_code: string; school_id: number; school_name: string; exclusion_reason: string }>;
+}
+
+export interface RegionalAttendanceReport {
+  period: { id: number; label: string; starts_on: string; ends_on: string };
+  scope: 'region' | 'school';
+  aggregation: string;
+  totals: {
+    approved_session_count: number;
+    attendance_record_count: number;
+    records_by_status: Record<'present' | 'absent' | 'late' | 'excused' | 'other', number>;
+  };
+  schools: Array<{
+    school_id: number;
+    school_name: string;
+    approved_session_count: number;
+    attendance_record_count: number;
+    records_by_status: Record<'present' | 'absent' | 'late' | 'excused' | 'other', number>;
+  }>;
 }
 
 export interface RegionalCatalogSubject {
@@ -80,6 +99,10 @@ export class RegionalReportingService {
 
   summary(periodId: number): Observable<{ data: RegionalReport }> {
     return this.http.get<{ data: RegionalReport }>(`${this.api}/periods/${periodId}/summary`);
+  }
+
+  attendanceSummary(periodId: number): Observable<{ data: RegionalAttendanceReport }> {
+    return this.http.get<{ data: RegionalAttendanceReport }>(`${this.api}/periods/${periodId}/attendance-summary`);
   }
 
   export(periodId: number): Observable<Blob> {

@@ -96,6 +96,39 @@ class StudentOperationsTest extends TestCase
         $this->assertSame(0, Student::query()->where('registration_number', 'REG-OUT-001')->count());
     }
 
+    public function test_record_officer_exports_only_their_active_school_roster(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $response = $this->actingAs($officer, 'sanctum')->get('/api/schools/'.$scenario['school']->id.'/students/roster/export?academic_year_id='
+            .$scenario['academic_year']->id);
+
+        $response->assertOk();
+        $csv = $response->streamedContent();
+        $this->assertStringContainsString($scenario['student']->registration_number, $csv);
+        $this->assertStringContainsString($scenario['student']->first_name, $csv);
+        $this->assertStringNotContainsString($otherSchool['student']->registration_number, $csv);
+        $this->assertStringNotContainsString('date_of_birth', $csv);
+    }
+
+    public function test_record_officer_cannot_export_another_school_roster(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/schools/'.$otherSchool['school']->id.'/students/roster/export?academic_year_id='
+                .$otherSchool['academic_year']->id)
+            ->assertNotFound();
+    }
+
     public function test_record_officer_enrolls_existing_student_once_per_academic_year(): void
     {
         $scenario = $this->createAttendanceScenario();
