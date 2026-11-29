@@ -4,6 +4,10 @@ import { roleGuard } from './core/auth/role.guard';
 
 export const routes: Routes = [
   {
+    path: 'home',
+    loadComponent: () => import('./features/home/landing-page.component').then((module) => module.LandingPageComponent),
+  },
+  {
     path: 'login',
     loadComponent: () => import('./features/auth/login-page.component').then((module) => module.LoginPageComponent),
   },
@@ -103,6 +107,6 @@ export const routes: Routes = [
     data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] },
     loadComponent: () => import('./features/communication/communication-workspace.component').then((module) => module.CommunicationWorkspaceComponent),
   },
-  { path: '', pathMatch: 'full', redirectTo: 'workspace' },
+  { path: '', pathMatch: 'full', redirectTo: 'home' },
   { path: '**', redirectTo: 'workspace' },
 ];

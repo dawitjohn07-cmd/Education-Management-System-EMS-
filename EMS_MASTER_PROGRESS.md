@@ -1801,7 +1801,61 @@ No application behavior was weakened. The three changes are in tests only; no sc
 - Run commands and accepted rules remain documented in `EMS_REQUIREMENTS_DECISIONS.md`; the master status and audit do not authorize a production database operation.
 
 Next step: from Windows PowerShell at `D:\EMS`, confirm the identity is still exactly `ems_test_database`, rerun the focused command and full suite shown in `EMS_REQUIREMENTS_AUDIT.md`, then update this file with those actual results. The project remains incomplete until that rerun passes and the listed policy/production-readiness gaps are resolved or explicitly accepted.
+
+## Frontend landing page and role navigation refresh (2026-11-29)
+
+### Completed
+
+- Added a public EMS landing page at `/home` with a clear hero, system capabilities, user groups, responsive layouts, and prominent sign-in calls to `/login`. The root URL now opens the landing page; the authenticated `/workspace` route remains intact. Sign-in links back to the public home page.
+- Reworked the authenticated workspace into a branded dashboard with a role-filtered menu, account controls, live role dashboard metrics, recent authorized announcements, and a separate System Admin account-management notice.
+- Moved the role-filtered menu into the root app shell so it remains visible while navigating between authorized workspaces; the selected route receives a persistent active highlight. On small screens the menu remains sticky and horizontally scrollable instead of disappearing after navigation.
+- Menu routes match the existing role route guards for Teacher, Record Officer, Director, Student, Parent, Education Officer, and System Admin. System Admin is shown account/access administration and profile only; no academic navigation was added.
+- Refreshed shared operational page cards, form controls, buttons, tables, focus states, background, and sign-in styling without changing API calls or feature behavior.
+- Raised Angular's per-component style budget from 4/8 KB to 12/16 KB to accommodate the responsive landing/workspace styles. This changes only build-size thresholds; TypeScript strictness and route authorization are unchanged.
+
+### Files changed in this increment
+
+- `frontend/src/app/app.routes.ts`
+- `frontend/src/app/features/home/landing-page.component.ts`
+- `frontend/src/app/features/home/landing-page.component.scss`
+- `frontend/src/app/features/workspace/workspace-page.component.ts`
+- `frontend/src/app/features/workspace/workspace-page.component.scss`
+- `frontend/src/app/features/auth/login-page.component.ts`
+- `frontend/src/app/features/auth/login-page.component.scss`
+- `frontend/src/app/features/students/student-operations.component.scss`
+- `frontend/src/styles.scss`
+- `frontend/angular.json`
+
+No backend code, migration, database, credentials, or environment files were changed.
+
+### Verification
+
+- `npm run build -- --output-path .angular/ui-redesign-build` in `D:\EMS\frontend`: **PASS**, application bundle generation completed on the first rerun after correcting the `DecimalPipe` import and adjusting the component-style budget.
+- Persistent navigation follow-up: role menu is now owned by `app-root`, so it remains in view across module navigation; active links are highlighted. It is hidden during public auth screens and required first-login password change. The final build against this exact source, `npm run build -- --output-path 'C:\Users\dawit\Documents\Codex\ems-ui-redesign-final-v2-20261129'` from `D:\EMS\frontend`, completed with exit code 0 on 2026-11-29. Earlier attempts to write outputs beneath `frontend\.angular` compiled but then hit Windows `EPERM` during final filesystem operations; the successful build wrote to the existing Codex output area and left `frontend\dist` untouched.
+- A prior build attempt exposed the incorrect `NumberPipe` import and then the original 8 KB component-style error budget. Both were corrected; the successful rerun produced no build errors or style-budget warnings.
+- Backend tests were not run because this was a frontend-only UI change. No browser-based manual walkthrough was performed.
+
+### Remaining UI verification
+
+- Manually inspect responsive layout and every role's filtered menu in a browser using authorized test accounts. Confirm actual links remain usable and server-side guards deny direct URL access for unauthorized roles.
+- Current backend test rerun after the previously recorded three test-only corrections remains outstanding; see the verification limitations above. This UI change does not resolve or assert those backend failures.
 ## Requirements decision register
 
 Created [EMS_REQUIREMENTS_DECISIONS.md](D:/EMS/EMS_REQUIREMENTS_DECISIONS.md) to collect unresolved policy choices, proposed defaults (not approved), settled design decisions, and operational acceptance checks. No business rule or application behavior was changed by creating the register.
+
+## Account audit display correction (2026-11-29)
+
+- Replaced the account audit's raw JSON disclosure with human-readable, read-only change summaries for account creation, role changes, school/region scope changes, and activation status changes.
+- Audit entries now identify the affected person by display name when available, retain the email as a fallback, show the acting administrator, and resolve school/region names from account options where available.
+- Renamed the disclosure to “View recorded changes” and added explicit copy that audit history is read-only and cannot be edited. The admin UI exposes no audit mutation action. Source route inspection confirmed `/admin/accounts/audit` is GET-only; the available POST/PUT endpoints create accounts or update access/status, not audit entries.
+- Changed: `frontend/src/app/features/admin/account-management.component.ts`, `frontend/src/app/features/students/student-operations.component.scss`.
+- Verification: `npm run build -- --output-path 'C:\Users\dawit\Documents\Codex\ems-admin-audit-final-v2-20261129'` from `D:\EMS\frontend` **PASS**, exit code 0. No backend tests were run because no backend behavior changed. No database, migration, or environment file was changed.
+- No explicit second issue followed the user's phrase “another thing”; it remains unspecified.
+
+## Staff-facing role guide (2026-11-29)
+
+- Created `EMS_ROLE_GUIDE.md` in plain English. It explains who each of the seven roles is, why the role exists, common EMS tasks, key access limits, how work passes between roles, and everyday terms such as promotion, transfer, published result, scope, audit event, and regional mapping.
+- The guide reflects current role permissions, route access, and approved decisions; it explicitly warns that navigation is not an authorization boundary and that not every workflow is production-verified.
+- Source documents checked: `Backend/database/seeders/EmsAccessControlSeeder.php`, `frontend/src/app/app.routes.ts`, `EMS_REQUIREMENTS_DECISIONS.md`, `EMS_REQUIREMENTS_AUDIT.md`, and this progress file.
+- Documentation-only change; no application code, database, migration, or configuration changed. No build or tests were needed or run for the new Markdown file.
 

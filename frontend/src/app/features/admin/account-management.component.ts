@@ -1,4 +1,4 @@
-import { DatePipe, JsonPipe } from '@angular/common';
+import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -8,15 +8,13 @@ import { AccountAuditEvent, AccountDraft, AccountOptions, AccountScope, AccountM
 
 @Component({
   standalone: true,
-  imports: [FormsModule, DatePipe, JsonPipe, RouterLink],
+  imports: [FormsModule, DatePipe, RouterLink],
   template: `
     <main class="page">
       <header><div><a routerLink="/workspace">← Workspace</a><p class="eyebrow">System administration</p><h1>Staff accounts and access</h1></div><button type="button" class="secondary" (click)="refresh()" [disabled]="loading()">Refresh</button></header>
       @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
       @if (loading()) { <p role="status">Loading account access…</p> }
-
-      @if (temporaryCredential()) { <section class="panel credential-panel"><h2>One-time temporary password</h2><p>Copy it now and give it to the staff member through a private channel. It is shown only once and must be changed at first sign-in.</p><p><strong>{{ temporaryCredential()?.email }}</strong></p><code>{{ temporaryCredential()?.password }}</code><button type="button" class="secondary" (click)="dismissCredential()">I have copied it</button></section> }
 
       @if (options(); as setup) {
         <section class="panel"><h2>Create staff account</h2><form class="form-grid" (ngSubmit)="createAccount()">
@@ -60,14 +58,22 @@ import { AccountAuditEvent, AccountDraft, AccountOptions, AccountScope, AccountM
 
       <section class="panel"><h2>Staff accounts <small>{{ accounts().length }}</small></h2>
         @if (!accounts().length && !loading()) { <p class="empty">No staff accounts are available.</p> }
-        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>Status</th><th>First sign-in</th><th>Action</th></tr></thead><tbody>
-          @for (account of accounts(); track account.id) { <tr><td>{{ account.name }}</td><td>{{ account.email }}</td><td>{{ account.roles.join(', ') }}</td><td>{{ scopeLabel(account.scope, account.roles[0]) }}</td><td>{{ account.is_active ? 'Active' : 'Inactive' }}</td><td>{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</td><td>@if (account.id !== currentUserId()) { <button type="button" class="secondary" (click)="edit(account)">Change access</button> <button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button> } @else { <span>You</span> }</td></tr> }
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>Status</th><th>First sign-in</th><th class="temporary-password-column">Temporary password</th><th>Action</th></tr></thead><tbody>
+          @for (account of accounts(); track account.id) { <tr><td>{{ account.name }}</td><td>{{ account.email }}</td><td>{{ account.roles.join(', ') }}</td><td>{{ scopeLabel(account.scope, account.roles[0]) }}</td><td>{{ account.is_active ? 'Active' : 'Inactive' }}</td><td>{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</td><td class="temporary-password-column">@if (account.must_change_password && account.temporary_password) { <div class="temporary-password-cell"><span class="temporary-password-mask" aria-hidden="true">••••••••</span><button type="button" class="secondary copy-password-button" (click)="copyTemporaryPassword(account)" [attr.aria-label]="'Copy temporary password for ' + account.email" title="Copy temporary password">Copy</button></div> } @else { <span>—</span> }</td><td>@if (account.id !== currentUserId()) { <button type="button" class="secondary" (click)="edit(account)">Change access</button> <button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button> } @else { <span>You</span> }</td></tr> }
         </tbody></table></div>
       </section>
 
-      <section class="panel"><h2>Recent account audit</h2>
+      <section class="panel"><div class="audit-heading"><div><h2>Recent account activity</h2><p class="help">Read-only history of account and access changes. Audit records cannot be edited.</p></div></div>
         @if (!auditEvents().length && !loading()) { <p class="empty">No account changes have been recorded yet.</p> }
-        @for (event of auditEvents(); track event.id) { <article class="audit-event"><p><strong>{{ event.action }}</strong> · {{ event.subject_email }} · {{ event.created_at | date:'medium' }}</p><p>Actor: {{ event.actor?.name || event.actor_label }}</p>@if (event.old_values || event.new_values) { <details><summary>Change details</summary><pre>{{ { old: event.old_values, new: event.new_values } | json }}</pre></details> }</article> }
+        @for (event of auditEvents(); track event.id) {
+          <article class="audit-event">
+            <div class="audit-event-heading"><div><span class="audit-action">{{ auditActionLabel(event.action) }}</span><span class="audit-separator">·</span><strong class="audit-subject">{{ event.subject?.name || event.subject_email }}</strong><small>{{ event.created_at | date:'medium' }}</small></div><span class="audit-badge">Recorded</span></div>
+            <p class="audit-actor">Performed by <strong>{{ event.actor?.name || event.actor_label }}</strong></p>
+            @if (auditChangeLines(event).length) {
+              <details class="audit-details"><summary>View recorded changes</summary><ul>@for (line of auditChangeLines(event); track line) { <li>{{ line }}</li> }</ul></details>
+            }
+          </article>
+        }
       </section>
     </main>
   `,
@@ -84,7 +90,6 @@ export class AccountManagementComponent {
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
-  readonly temporaryCredential = signal<{ email: string; password: string } | null>(null);
   draft = this.emptyDraft();
   editDraft = this.emptyDraft();
 
@@ -120,7 +125,6 @@ export class AccountManagementComponent {
     this.notice.set(null);
     this.api.create(this.draft).subscribe({
       next: (response) => {
-        this.temporaryCredential.set({ email: response.data.email, password: response.temporary_password });
         this.notice.set(response.message);
         this.draft = this.emptyDraft();
         this.refresh();
@@ -173,7 +177,22 @@ export class AccountManagementComponent {
     });
   }
 
-  dismissCredential(): void { this.temporaryCredential.set(null); }
+  copyTemporaryPassword(account: ManagedAccount): void {
+    this.error.set(null);
+    this.notice.set(null);
+    if (!account.temporary_password) {
+      this.error.set('There is no pending temporary password for this account.');
+      return;
+    }
+    if (!navigator.clipboard?.writeText) {
+      this.error.set('Clipboard access is unavailable in this browser.');
+      return;
+    }
+
+    navigator.clipboard.writeText(account.temporary_password)
+      .then(() => this.notice.set(`Temporary password copied for ${account.email}.`))
+      .catch(() => this.error.set('Could not copy the temporary password. Check clipboard permissions and try again.'));
+  }
 
   scopeLabel(scope: AccountScope, role: StaffRole | undefined): string {
     if (role === 'education_officer') {
@@ -182,6 +201,121 @@ export class AccountManagementComponent {
         : scope.education_access_level === 'school' ? `School ${scope.school_id ?? 'not set'}` : 'Global';
     }
     return scope.school_ids.length ? `School ${scope.school_ids.join(', ')}` : 'No school scope';
+  }
+
+  auditActionLabel(action: string): string {
+    const labels: Record<string, string> = {
+      'account.created': 'Account created',
+      'account.role_changed': 'Role changed',
+      'account.scope_changed': 'Access scope changed',
+      'account.activated': 'Account activated',
+      'account.deactivated': 'Account deactivated',
+    };
+
+    return labels[action] ?? 'Account activity';
+  }
+
+  auditChangeLines(event: AccountAuditEvent): string[] {
+    const oldValues = this.asRecord(event.old_values);
+    const newValues = this.asRecord(event.new_values);
+
+    if (event.action === 'account.created') {
+      const role = newValues['role'];
+      const scope = this.asRecord(newValues['scope']);
+      const lines: string[] = [];
+      if (typeof role === 'string') lines.push(`Role: ${this.roleLabel(role)}`);
+      if (Object.keys(scope).length) lines.push(`Access: ${this.scopeSummary(scope)}`);
+      return lines;
+    }
+
+    if (event.action === 'account.role_changed') {
+      const oldRoles = this.roleNames(oldValues['roles']);
+      const newRoles = this.roleNames(newValues['roles']);
+      if (oldRoles.length || newRoles.length) return [`Role: ${oldRoles.join(', ') || 'None'} → ${newRoles.join(', ') || 'None'}`];
+    }
+
+    if (event.action === 'account.scope_changed') {
+      const lines: string[] = [];
+      this.addAuditDifference(lines, oldValues, newValues, 'school_ids', 'School access');
+      if (!('school_ids' in oldValues) && !('school_ids' in newValues)) {
+        this.addAuditDifference(lines, oldValues, newValues, 'school_id', 'Assigned school');
+      }
+      this.addAuditDifference(lines, oldValues, newValues, 'region_id', 'Region');
+      this.addAuditDifference(lines, oldValues, newValues, 'education_access_level', 'Access level');
+      return lines;
+    }
+
+    if (event.action === 'account.activated' || event.action === 'account.deactivated') {
+      const oldStatus = oldValues['is_active'];
+      const newStatus = newValues['is_active'];
+      if (typeof oldStatus === 'boolean' && typeof newStatus === 'boolean') {
+        return [`Status: ${oldStatus ? 'Active' : 'Inactive'} → ${newStatus ? 'Active' : 'Inactive'}`];
+      }
+    }
+
+    return [];
+  }
+
+  private addAuditDifference(lines: string[], oldValues: Record<string, unknown>, newValues: Record<string, unknown>, key: string, label: string): void {
+    const oldValue = oldValues[key];
+    const newValue = newValues[key];
+    if (JSON.stringify(oldValue) === JSON.stringify(newValue)) return;
+    lines.push(`${label}: ${this.auditValueLabel(key, oldValue)} → ${this.auditValueLabel(key, newValue)}`);
+  }
+
+  private auditValueLabel(key: string, value: unknown): string {
+    if (value === null || value === undefined) return 'None';
+    if (key === 'school_ids' && Array.isArray(value)) {
+      return value.length ? value.map((id) => this.schoolName(id)).join(', ') : 'None';
+    }
+    if (key === 'school_id') return this.schoolName(value);
+    if (key === 'region_id') return this.regionName(value);
+    if (key === 'education_access_level' && typeof value === 'string') {
+      const accessLabels: Record<string, string> = { global: 'Global', regional: 'Regional', school: 'School' };
+      return accessLabels[value] ?? this.roleLabel(value);
+    }
+    if (key === 'roles') return this.roleNames(value).join(', ') || 'None';
+    return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : 'Recorded';
+  }
+
+  private scopeSummary(scope: Record<string, unknown>): string {
+    const accessLevel = scope['education_access_level'];
+    if (accessLevel === 'global') return 'Global education access';
+    if (accessLevel === 'regional') return `Regional access — ${this.regionName(scope['region_id'])}`;
+    if (accessLevel === 'school') return `School access — ${this.schoolName(scope['school_id'])}`;
+
+    const schools = scope['school_ids'];
+    if (Array.isArray(schools) && schools.length) return schools.map((id) => this.schoolName(id)).join(', ');
+    const schoolId = scope['school_id'];
+    if (schoolId !== null && schoolId !== undefined) return this.schoolName(schoolId);
+    return 'No school or regional data access';
+  }
+
+  private schoolName(id: unknown): string {
+    if (id === null || id === undefined) return 'None';
+    const numericId = Number(id);
+    return this.options()?.schools.find((school) => school.id === numericId)?.name ?? `School ${String(id)}`;
+  }
+
+  private regionName(id: unknown): string {
+    if (id === null || id === undefined) return 'None';
+    const numericId = Number(id);
+    return this.options()?.regions.find((region) => region.id === numericId)?.name ?? `Region ${String(id)}`;
+  }
+
+  private roleNames(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return value.filter((role): role is string => typeof role === 'string').map((role) => this.roleLabel(role));
+  }
+
+  private roleLabel(role: string): string {
+    return role.split('_').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+  }
+
+  private asRecord(value: unknown): Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : {};
   }
 
   private emptyDraft(): AccountDraft {

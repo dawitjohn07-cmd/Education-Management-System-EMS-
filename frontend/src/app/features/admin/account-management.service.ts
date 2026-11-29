@@ -21,6 +21,7 @@ export interface ManagedAccount {
   roles: StaffRole[];
   schools: Array<{ id: number; name: string }>;
   must_change_password: boolean;
+  temporary_password: string | null;
   scope: AccountScope;
   profile: { first_name: string | null; last_name: string | null; employee_number: string | null };
 }
@@ -77,8 +78,8 @@ export class AccountManagementService {
     return this.http.get<Envelope<AccountAuditEvent[]>>(`${this.url}/audit`);
   }
 
-  create(draft: AccountDraft): Observable<{ data: ManagedAccount; temporary_password: string; message: string }> {
-    return this.http.post<{ data: ManagedAccount; temporary_password: string; message: string }>(this.url, draft);
+  create(draft: AccountDraft): Observable<{ data: ManagedAccount; message: string }> {
+    return this.http.post<{ data: ManagedAccount; message: string }>(this.url, draft);
   }
 
   updateAccess(id: number, draft: AccountDraft): Observable<Envelope<ManagedAccount> & { message: string }> {

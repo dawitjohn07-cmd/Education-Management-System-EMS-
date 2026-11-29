@@ -10,7 +10,8 @@ import { AuthService } from '../../core/auth/auth.service';
   template: `
     <main class="login-layout">
       <section class="login-card" aria-labelledby="login-title">
-        <div class="brand-mark" aria-hidden="true">E</div>
+        <a class="back-home" routerLink="/home"><span aria-hidden="true">←</span> EMS home</a>
+        <a class="brand-mark" routerLink="/home" aria-label="Back to EMS home">E</a>
         <p class="eyebrow">Education Management System</p>
         <h1 id="login-title">Welcome back</h1>
         <p class="intro">Sign in with the account provided by your school.</p>

@@ -10,6 +10,7 @@ use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
@@ -149,7 +150,11 @@ class AuthAccountWorkflowTest extends TestCase
     public function test_password_reset_link_response_does_not_reveal_whether_email_exists_and_valid_token_resets_password(): void
     {
         Notification::fake();
-        $user = User::factory()->create(['email' => 'recovery@example.test']);
+        $user = User::factory()->create([
+            'email' => 'recovery@example.test',
+            'must_change_password' => true,
+            'temporary_password' => 'Temporary recovery password 2026',
+        ]);
 
         $knownEmailResponse = $this->postJson('/api/auth/password/forgot', ['email' => $user->email])
             ->assertAccepted();
@@ -175,6 +180,8 @@ class AuthAccountWorkflowTest extends TestCase
         ])->assertOk()->assertJsonPath('message', 'Password reset successfully.');
 
         $this->assertTrue(Hash::check('Recovered password 2026', $user->fresh()->password));
+        $this->assertFalse($user->fresh()->must_change_password);
+        $this->assertNull($user->fresh()->temporary_password);
         $this->assertDatabaseMissing('password_reset_tokens', ['email' => $user->email]);
     }
 
@@ -212,7 +219,10 @@ class AuthAccountWorkflowTest extends TestCase
             ->assertJsonPath('data.roles.0', 'teacher');
 
         $staff = User::query()->where('email', 'taylor.teacher@example.test')->firstOrFail();
-        $this->assertTrue(Hash::check($created->json('temporary_password'), $staff->password));
+        $staffAccount = collect(
+            $this->actingAs($admin, 'sanctum')->getJson('/api/admin/accounts')->assertOk()->json('data'),
+        )->firstWhere('id', $staff->id);
+        $this->assertTrue(Hash::check($staffAccount['temporary_password'], $staff->password));
         $this->assertTrue($staff->must_change_password);
         $this->assertTrue($admin->hasPermissionTo('accounts.manage'));
         $this->assertFalse($admin->hasPermissionTo('results.view'));
@@ -329,6 +339,52 @@ class AuthAccountWorkflowTest extends TestCase
 
         $this->assertFalse($user->fresh()->must_change_password);
         $this->getJson('/api/students')->assertForbidden();
+    }
+
+    public function test_admin_can_retrieve_encrypted_temporary_password_until_staff_changes_it(): void
+    {
+        $this->seed(EmsAccessControlSeeder::class);
+        $admin = $this->createSystemAdmin();
+        $school = School::factory()->create();
+
+        $created = $this->actingAs($admin, 'sanctum')->postJson('/api/admin/accounts', [
+            'name' => 'Pending Teacher',
+            'email' => 'pending.teacher@example.test',
+            'role' => 'teacher',
+            'first_name' => 'Pending',
+            'last_name' => 'Teacher',
+            'employee_number' => 'EMP-PENDING-001',
+            'school_id' => $school->id,
+        ])->assertCreated();
+
+        $this->assertArrayNotHasKey('temporary_password', $created->json());
+        $staff = User::query()->where('email', 'pending.teacher@example.test')->firstOrFail();
+        $storedPassword = DB::table('users')->where('id', $staff->id)->value('temporary_password');
+
+        $listed = $this->actingAs($admin, 'sanctum')->getJson('/api/admin/accounts')->assertOk();
+        $listedStaff = collect($listed->json('data'))->firstWhere('id', $staff->id);
+        $temporaryPassword = $listedStaff['temporary_password'];
+
+        $this->assertNotEmpty($temporaryPassword);
+        $this->assertNotSame($temporaryPassword, $storedPassword);
+        $this->assertSame($temporaryPassword, $staff->temporary_password);
+        $this->assertArrayNotHasKey('temporary_password', $staff->toArray());
+        $this->assertSame($temporaryPassword, $listedStaff['temporary_password']);
+
+        $this->actingAs($staff, 'sanctum')->putJson('/api/auth/password', [
+            'current_password' => $temporaryPassword,
+            'password' => 'Teacher selected password 2026',
+            'password_confirmation' => 'Teacher selected password 2026',
+        ])->assertOk();
+
+        $staff->refresh();
+        $this->assertFalse($staff->must_change_password);
+        $this->assertNull($staff->temporary_password);
+        $this->assertNull(DB::table('users')->where('id', $staff->id)->value('temporary_password'));
+
+        $listed = $this->actingAs($admin, 'sanctum')->getJson('/api/admin/accounts')->assertOk();
+        $listedStaff = collect($listed->json('data'))->firstWhere('id', $staff->id);
+        $this->assertNull($listedStaff['temporary_password']);
     }
 
     public function test_system_admin_can_deactivate_and_reactivate_staff_accounts_with_audit_and_safety_guards(): void

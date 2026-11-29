@@ -51,6 +51,7 @@ class AccountManagementController extends Controller
                     'name' => $school->name,
                 ])->values(),
                 'must_change_password' => (bool) $user->must_change_password,
+                'temporary_password' => $user->must_change_password ? $user->temporary_password : null,
                 'scope' => $this->scopeSnapshot($user),
                 'profile' => $this->profilePayload($user),
             ]);
@@ -81,6 +82,7 @@ class AccountManagementController extends Controller
                 'name' => $validated['name'],
                 'email' => mb_strtolower($validated['email']),
                 'password' => $temporaryPassword,
+                'temporary_password' => $temporaryPassword,
                 'is_active' => true,
                 'must_change_password' => true,
             ]);
@@ -96,8 +98,7 @@ class AccountManagementController extends Controller
 
         return response()->json([
             'data' => $this->accountPayload($user),
-            'temporary_password' => $temporaryPassword,
-            'message' => 'Account created. Share this one-time password with the user through a private channel; it must be changed at first login.',
+            'message' => 'Account created. Its temporary password is available in Staff accounts until the user changes it.',
         ], 201);
     }
 

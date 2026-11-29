@@ -495,3 +495,47 @@ The owner supplied decisions for D1–D11. This section supplements rather than 
 - Database-backed tests: **NOT RUN**. The configured PostgreSQL host `postgres` cannot resolve outside the Docker network; the read-only local connection check could not return a database identity. No test was run without verifying `ems_test_database`; Docker was not retried. The user-reported historical full suite (80 / 676) predates this source work.
 - Next required verification: obtain an execution path where the database identity command returns exactly `ems_test_database`; run targeted student ranking, assessment workflow/parent result, regional reporting, communication, and Student Records tests, then the full feature suite. Do not run migrations or tests against `ems_database`.
 
+## Frontend presentation update — 2026-11-29
+
+### Completed in this pass
+
+- Added a responsive public landing page at `/home` describing EMS workflows and user roles, with prominent sign-in links. Root `/` now redirects to `/home`; the authenticated `/workspace` route and login flow remain in place. The login screen includes a return link to the landing page.
+- Replaced the workspace's long list of action buttons with grouped, role-filtered navigation. Menu visibility follows the existing route roles for Teacher, Record Officer, Director, Student, Parent, Education Officer, and System Admin. System Admin sees account/access administration and profile only.
+- Moved that navigation into the root app shell, where it stays present across workspace route changes. The active route receives a visible tinted highlight and edge marker. On narrow viewports, the menu stays sticky in a horizontally scrollable navigation strip rather than disappearing.
+- Restyled the overview dashboard, cards, global background/focus styles, shared operational forms/tables/buttons, and sign-in screen. Existing API calls, feature forms, and backend authorization were not changed.
+- Adjusted Angular `anyComponentStyle` thresholds to 12 KB warning / 16 KB error to accommodate the responsive landing and workspace styles. No TypeScript or Angular strictness option was relaxed.
+
+### Changed files
+
+`frontend/src/app/app.routes.ts`; new `frontend/src/app/features/home/landing-page.component.ts` and `.scss`; `frontend/src/app/features/workspace/workspace-page.component.ts` and `.scss`; `frontend/src/app/features/auth/login-page.component.ts` and `.scss`; `frontend/src/app/features/students/student-operations.component.scss`; `frontend/src/styles.scss`; `frontend/angular.json`.
+
+No backend, migration, database, credential, or environment changes were made.
+
+### Actual verification
+
+- Local Angular production build from `D:\EMS\frontend`: `npm run build -- --output-path .angular/ui-redesign-build` — **PASS**, application bundle generation complete, exit code 0. The first attempt exposed an incorrect `NumberPipe` import; it was corrected to `DecimalPipe`. The original per-component style budget was also below the responsive page style size; after adjusting the budget, the final build completed without errors or budget warnings.
+- Follow-up to keep navigation persistent: menu now lives in the root app shell, highlights the active route, stays sticky on narrow screens, and is hidden on public auth pages and required first-login password setup. Final build against this exact source: `npm run build -- --output-path 'C:\Users\dawit\Documents\Codex\ems-ui-redesign-final-v2-20261129'` from `D:\EMS\frontend` — **PASS**, exit code 0. Two outputs under `frontend\.angular` compiled but encountered Windows `EPERM` during final directory operations; the successful alternate output avoided touching `frontend\dist`.
+- Backend tests were not run for this UI-only change.
+- No browser walkthrough or screen-reader test was run. Manual visual checks across viewport sizes and all seven account roles remain outstanding. Existing backend route guards remain the authorization boundary; this frontend navigation update is not a security control.
+
+### Remaining work
+
+- Rerun the previously failing focused and full backend suites after the documented test-only fixes; post-fix results remain unknown.
+- Manually verify the landing/sign-in flow, navigation on narrow and desktop widths, and role-specific links with authorized test accounts. Test direct unauthorized URLs against backend guards as well.
+- Business-policy, production database, delivery-provider, and role walkthrough items already recorded above remain outstanding. This visual refresh does not close them or declare EMS complete.
+
+## Account audit display correction — 2026-11-29
+
+- Replaced raw JSON on the System Admin account page with readable summaries for account creation, role changes, scope changes, and activation/deactivation. The affected user's name is shown where available, alongside the actor and timestamp; role labels and school/region names are resolved from account options.
+- Changed “Change details” to “View recorded changes,” added a read-only notice, and styled audit events as review history rather than editable records.
+- Confirmed from `Backend/routes/api.php` that the audit endpoint is `GET /admin/accounts/audit`. Account administration routes include account create and access/status updates, but no audit update/delete endpoint. No backend or database changes were needed for the visible behavior.
+- Changed files: `frontend/src/app/features/admin/account-management.component.ts`; `frontend/src/app/features/students/student-operations.component.scss`.
+- Production build after the final change: `npm run build -- --output-path 'C:\Users\dawit\Documents\Codex\ems-admin-audit-final-v2-20261129'` from `D:\EMS` — **PASS**, exit code 0. Backend tests were not run because the change is presentation-only.
+- The user's message ended with “another thing” but did not include the second issue; it remains unspecified.
+
+## Staff-facing role guide — 2026-11-29
+
+- Added `EMS_ROLE_GUIDE.md` with simple explanations of all seven EMS roles: who each person is, why the role exists, tasks available in EMS, access boundaries, a role-to-role workflow example, and a plain-English glossary.
+- The guide is based on the current access-control seeder, frontend route role lists, approved business decisions, and the current audit/progress notes. It distinguishes intended access from production verification and documents provisional/unofficial areas without presenting them as completed official workflows.
+- Documentation-only update; no code, database, migration, or environment change. No build or tests were run for the Markdown guide.
+

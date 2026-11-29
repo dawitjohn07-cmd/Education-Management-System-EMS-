@@ -1,7 +1,7 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { forkJoin } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { environment } from '../../../environments/environment';
@@ -24,80 +24,39 @@ interface AttendanceSummaryPage {
 @Component({
   selector: 'app-workspace-page',
   standalone: true,
-  imports: [DatePipe],
+  imports: [DatePipe, DecimalPipe, RouterLink],
   template: `
-    <main class="workspace">
-      <header>
-        <div>
-          <p class="eyebrow">Education Management System</p>
-          <h1>Your workspace</h1>
-        </div>
-        <button type="button" (click)="signOut()">Sign out</button>
-      </header>
+    @if (authService.currentUser(); as user) {
+      <main class="workspace-shell">
+        <section class="workspace-main">
+          <header class="topbar"><div><span class="breadcrumb">Workspace</span><span class="breadcrumb-separator">/</span><strong>Overview</strong></div><div class="topbar-actions"><span class="today-label">{{ today | date:'EEEE, d MMMM' }}</span><a routerLink="/account/profile" class="profile-shortcut"><span class="user-avatar small-avatar">{{ initials(user.name) }}</span><span>My profile</span></a></div></header>
+          <div class="dashboard-content">
+            <section class="welcome-banner">
+              <div class="welcome-copy"><p class="eyebrow">{{ primaryRole(user.roles) }} workspace</p><h1>Good to see you, {{ firstName(user.name) }}.</h1><p>Your school tools and updates, organized in one place.</p><div class="role-list" aria-label="Assigned roles">@for (role of user.roles; track role) { <span>{{ roleLabel(role) }}</span> }</div></div>
+              <div class="welcome-art" aria-hidden="true"><span class="welcome-orbit orbit-outer"></span><span class="welcome-orbit orbit-inner"></span><span class="welcome-book">✦</span><span class="welcome-spark spark-one">✳</span><span class="welcome-spark spark-two">✦</span></div>
+            </section>
 
-      @if (authService.currentUser(); as user) {
-        <section class="welcome-card">
-          <p class="eyebrow">Signed in as</p>
-          <h2>{{ user.name }}</h2>
-          <p>{{ user.email }}</p>
-          <div class="role-list" aria-label="Assigned roles">
-            @for (role of user.roles; track role) {
-              <span>{{ role.replace('_', ' ') }}</span>
+            @if (user.roles.includes('system_admin')) {
+              <section class="admin-notice"><span class="admin-lock" aria-hidden="true">◇</span><div><strong>Access administration</strong><p>Manage staff accounts, roles, and authorized scope. Academic records, attendance, results, and approvals are not part of this account.</p></div><a routerLink="/admin/accounts">Open account management <span>→</span></a></section>
+            } @else {
+              <section class="dashboard-section" aria-labelledby="overview-title">
+                <div class="section-heading"><div><p class="eyebrow">At a glance</p><h2 id="overview-title">Your current overview</h2><p>Live totals from the records available to your role.</p></div><button type="button" class="refresh-button" (click)="loadDashboard()" [disabled]="dashboardLoading()"><span aria-hidden="true">↻</span> Refresh</button></div>
+                @if (dashboardLoading()) { <p class="loading-state" role="status"><span class="loader"></span>Loading your authorized system data…</p> }
+                @if (dashboardError()) { <p class="dashboard-error" role="alert">{{ dashboardError() }}</p> }
+                @if (dashboardMetrics().length) { <div class="metric-grid">@for (metric of dashboardMetrics(); track metric.label) { <article class="metric-card"><span class="metric-decoration" aria-hidden="true"></span><small>{{ metric.label }}</small><strong>{{ metric.value | number }}</strong><span>{{ metric.detail }}</span></article> }</div> }
+              </section>
+
+              <section class="updates-card" aria-labelledby="announcements-title"><div class="updates-heading"><div><p class="eyebrow">From your community</p><h2 id="announcements-title">Recent announcements</h2></div><a routerLink="/communication">Open communication <span>→</span></a></div>
+                @if (announcementLoading()) { <p class="loading-state" role="status">Loading announcements…</p> }
+                @if (announcementError()) { <p class="dashboard-error" role="alert">{{ announcementError() }}</p> }
+                @if (announcements().length) { <div class="announcement-list">@for (announcement of announcements(); track announcement.id) { <article class="announcement-item"><span class="announcement-icon" aria-hidden="true">N</span><div><strong>{{ announcement.title }}</strong><small>{{ announcement.school.name }} · {{ announcement.published_at | date:'mediumDate' }}</small></div><span class="announcement-chevron" aria-hidden="true">›</span></article> }</div> } @else if (!announcementLoading() && !announcementError()) { <div class="empty-announcements"><span aria-hidden="true">✦</span><p>There are no announcements for your roles and permitted schools yet.</p></div> }
+              </section>
             }
+            <footer class="dashboard-footer"><span>Education Management System</span><span>Your access follows your assigned role and scope.</span></footer>
           </div>
-          @if (!user.roles.includes('system_admin')) { <section class="dashboard-summary" aria-labelledby="dashboard-heading">
-            <div class="dashboard-heading"><div><p class="eyebrow">Role dashboard</p><h2 id="dashboard-heading">Your current overview</h2></div><button type="button" (click)="loadDashboard()" [disabled]="dashboardLoading()">Refresh overview</button></div>
-            @if (dashboardLoading()) { <p role="status">Loading your authorized system data…</p> }
-            @if (dashboardError()) { <p class="dashboard-error" role="alert">{{ dashboardError() }}</p> }
-            @if (dashboardMetrics().length) {
-              <div class="metric-grid">
-                @for (metric of dashboardMetrics(); track metric.label) {
-                  <article class="metric-card"><strong>{{ metric.value }}</strong><span>{{ metric.label }}</span><small>{{ metric.detail }}</small></article>
-                }
-              </div>
-            }
-            @if (announcementLoading()) { <p role="status">Loading announcements…</p> }
-            @if (announcementError()) { <p class="dashboard-error" role="alert">{{ announcementError() }}</p> }
-            @if (announcements().length) {
-              <div class="announcement-list"><h3>Recent announcements in your permitted scope</h3>
-                @for (announcement of announcements(); track announcement.id) {
-                  <article><div><strong>{{ announcement.title }}</strong><small>{{ announcement.school.name }} · {{ announcement.published_at | date:'mediumDate' }}</small></div></article>
-                }
-              </div>
-            } @else if (!announcementLoading() && !announcementError()) {
-              <p class="dashboard-empty">There are no announcements for your roles and permitted schools yet.</p>
-            }
-          </section> }
-          @if (user.roles.includes('system_admin')) { <button type="button" (click)="openAccountManagement()">Manage staff accounts and access</button> }
-          @if (!user.roles.includes('system_admin') && (user.roles.includes('education_officer') || user.roles.includes('director'))) { <button type="button" (click)="openRegionalReporting()">Regional reporting periods and mappings</button> }
-          @if (!user.roles.includes('system_admin') && (user.roles.includes('teacher') || user.roles.includes('record_officer') || user.roles.includes('director') || user.roles.includes('education_officer') || user.roles.includes('student') || user.roles.includes('parent'))) {
-            <button type="button" (click)="openAssessments()">Open assessments and results</button>
-            <button type="button" (click)="openAttendance()">Open attendance</button>
-            <button type="button" (click)="openTimetable()">Open timetable</button>
-            <button type="button" (click)="openCommunication()">Announcements and messages</button>
-          }
-          @if (!user.roles.includes('system_admin') && (user.roles.includes('teacher') || user.roles.includes('record_officer') || user.roles.includes('director') || user.roles.includes('student') || user.roles.includes('parent'))) {
-            <button type="button" (click)="openExamSchedules()">Exam schedules</button>
-          }
-          @if (!user.roles.includes('system_admin') && (user.roles.includes('record_officer') || user.roles.includes('director'))) {
-            <button type="button" (click)="openRankings()">Published-result rankings</button>
-          }
-          @if (!user.roles.includes('system_admin') && (user.roles.includes('teacher') || user.roles.includes('student') || user.roles.includes('parent') || user.roles.includes('record_officer') || user.roles.includes('director'))) {
-            <button type="button" (click)="openAssignments()">Open assignments</button>
-          }
-          <button type="button" (click)="openProfile()">Profile and password</button>
-          @if (!user.roles.includes('system_admin') && (user.roles.includes('record_officer') || user.roles.includes('director') || user.roles.includes('teacher'))) {
-            <button type="button" (click)="openStudents()">Open students and classes</button>
-          }
-          @if (!user.roles.includes('system_admin') && (user.roles.includes('record_officer') || user.roles.includes('director'))) {
-            <button type="button" (click)="openStudentMobility()">Open promotions and transfers</button>
-          }
-          @if (!user.roles.includes('system_admin') && (user.roles.includes('record_officer') || user.roles.includes('director') || user.roles.includes('student') || user.roles.includes('parent'))) {
-            <button type="button" (click)="openStudentRecords()">Student documents and ID cards</button>
-          }
         </section>
-      }
-    </main>
+      </main>
+    }
   `,
   styleUrl: './workspace-page.component.scss',
 })
@@ -109,8 +68,8 @@ export class WorkspacePageComponent {
   private readonly communicationApi = inject(CommunicationApiService);
   private readonly studentsApi = inject(StudentApiService);
   private readonly timetableApi = inject(TimetableApiService);
-  private readonly router = inject(Router);
   private readonly user = computed(() => this.authService.currentUser());
+  readonly today = new Date();
   readonly dashboardMetrics = signal<DashboardMetric[]>([]);
   readonly dashboardLoading = signal(false);
   readonly dashboardError = signal<string | null>(null);
@@ -120,6 +79,22 @@ export class WorkspacePageComponent {
 
   constructor() {
     this.loadDashboard();
+  }
+
+  roleLabel(role: string): string {
+    return role.split('_').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+  }
+
+  primaryRole(roles: string[]): string {
+    return this.roleLabel(roles[0] ?? 'EMS member');
+  }
+
+  initials(name: string): string {
+    return name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase();
+  }
+
+  firstName(name: string): string {
+    return name.trim().split(/\s+/)[0] ?? name;
   }
 
   loadDashboard(): void {
@@ -253,62 +228,4 @@ export class WorkspacePageComponent {
     this.dashboardError.set('Some dashboard data could not be loaded. Refresh to try again.');
   }
 
-  signOut(): void {
-    this.authService.logout().subscribe({
-      next: () => void this.router.navigateByUrl('/login'),
-      error: () => void this.router.navigateByUrl('/login'),
-    });
-  }
-
-  openAssessments(): void {
-    void this.router.navigateByUrl('/assessments');
-  }
-
-  openStudents(): void {
-    void this.router.navigateByUrl('/students');
-  }
-
-  openAttendance(): void {
-    void this.router.navigateByUrl('/attendance');
-  }
-
-  openTimetable(): void {
-    void this.router.navigateByUrl('/timetable');
-  }
-
-  openExamSchedules(): void {
-    void this.router.navigateByUrl('/exam-schedules');
-  }
-
-  openRankings(): void {
-    void this.router.navigateByUrl('/rankings');
-  }
-
-  openAssignments(): void {
-    void this.router.navigateByUrl('/assignments');
-  }
-
-  openStudentMobility(): void {
-    void this.router.navigateByUrl('/student-mobility');
-  }
-
-  openStudentRecords(): void {
-    void this.router.navigateByUrl('/student-records');
-  }
-
-  openCommunication(): void {
-    void this.router.navigateByUrl('/communication');
-  }
-
-  openProfile(): void {
-    void this.router.navigateByUrl('/account/profile');
-  }
-
-  openAccountManagement(): void {
-    void this.router.navigateByUrl('/admin/accounts');
-  }
-
-  openRegionalReporting(): void {
-    void this.router.navigateByUrl('/regional-reporting');
-  }
 }

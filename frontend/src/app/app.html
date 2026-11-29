@@ -1,1 +1,33 @@
-<router-outlet />
+@if (showNavigation() && currentUser(); as user) {
+  <div class="app-layout">
+    <aside class="app-drawer" aria-label="EMS main menu">
+      <a class="drawer-brand" routerLink="/workspace" aria-label="Go to EMS overview">
+        <span class="drawer-brand-mark" aria-hidden="true">E</span>
+        <span><strong>EMS</strong><small>Education Management System</small></span>
+      </a>
+      <div class="drawer-caption"><span></span> YOUR WORKSPACE</div>
+      <nav class="drawer-navigation" aria-label="Main navigation">
+        @for (group of menuGroups(); track group.label) {
+          <section class="drawer-group">
+            <h2>{{ group.label }}</h2>
+            @for (item of group.items; track item.path) {
+              <a class="drawer-link" [routerLink]="item.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" [attr.aria-label]="item.title + ': ' + item.hint">
+                <span class="drawer-link-mark" aria-hidden="true">{{ item.mark }}</span>
+                <span class="drawer-link-copy"><strong>{{ item.title }}</strong><small>{{ item.hint }}</small></span>
+                <span class="drawer-chevron" aria-hidden="true">›</span>
+              </a>
+            }
+          </section>
+        }
+      </nav>
+      <div class="drawer-account">
+        <span class="account-avatar" aria-hidden="true">{{ initials(user.name) }}</span>
+        <span class="account-details"><strong>{{ user.name }}</strong><small>{{ roleLabel(user.roles[0] ?? 'EMS member') }}</small></span>
+        <button class="signout" type="button" aria-label="Sign out" title="Sign out" (click)="signOut()">↗</button>
+      </div>
+    </aside>
+    <main class="app-content"><router-outlet /></main>
+  </div>
+} @else {
+  <router-outlet />
+}

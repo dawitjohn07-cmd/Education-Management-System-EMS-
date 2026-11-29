@@ -9,17 +9,31 @@
   min-height: 100dvh;
   place-items: center;
   padding: 1.5rem;
-  background: #f3f6fb;
+  background: radial-gradient(ellipse at 15% 20%, #e6edff 0, transparent 35%), radial-gradient(ellipse at 85% 85%, #e7f7f2 0, transparent 32%), #f5f7fb;
 }
 
 .login-card {
   width: min(100%, 27rem);
-  padding: 2.5rem;
-  border: 1px solid #e1e7f0;
-  border-radius: 1rem;
+  padding: 2.25rem;
+  border: 1px solid #e6ebf3;
+  border-radius: 1.2rem;
   background: #fff;
-  box-shadow: 0 1.25rem 3.5rem #19365b12;
+  box-shadow: 0 1.5rem 4rem #19365b16;
 }
+
+.back-home {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  margin-bottom: 1.3rem;
+  color: #687790;
+  font-size: .76rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.back-home:hover { color: #315fe9; }
+.back-home span { font-size: 1rem; }
 
 .brand-mark {
   display: grid;
@@ -27,10 +41,12 @@
   height: 2.75rem;
   place-items: center;
   border-radius: 0.8rem;
-  background: #155eef;
+  background: linear-gradient(145deg, #4776ff, #284ed4);
   color: #fff;
   font-size: 1.25rem;
   font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 8px 18px #315fe933;
 }
 
 .eyebrow {

@@ -96,6 +96,7 @@ class AuthController extends Controller
 
         $user->forceFill([
             'password' => $validated['password'],
+            'temporary_password' => null,
             'remember_token' => Str::random(60),
             'must_change_password' => false,
         ])->save();
