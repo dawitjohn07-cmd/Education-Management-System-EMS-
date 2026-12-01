@@ -21,6 +21,27 @@ use Illuminate\Validation\Rule;
 
 class AcademicStructureController extends Controller
 {
+    public function transferOptions(School $school, Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        abort_unless($user->hasRole('record_officer') && $user->hasPermissionTo('students.transfer'), 403);
+        $assignedSchoolIds = $user->schools()->wherePivot('status', 'active')->pluck('schools.id');
+        abort_unless($assignedSchoolIds->count() === 1 && (int) $assignedSchoolIds->first() !== (int) $school->id, 404);
+
+        return response()->json(['data' => [
+            'school' => ['id' => $school->id, 'name' => $school->name],
+            'academic_years' => AcademicYear::query()->where('school_id', $school->id)->where('status', 'active')
+                ->orderByDesc('starts_on')->get(['id', 'name', 'is_current', 'status']),
+            'grade_levels' => GradeLevel::query()->where('school_id', $school->id)->orderBy('sequence')->get(['id', 'name', 'sequence']),
+            'classes' => SchoolClass::query()
+                ->whereHas('gradeLevel', fn (Builder $query) => $query->where('school_id', $school->id))
+                ->whereHas('academicYear', fn (Builder $query) => $query->where('school_id', $school->id)->where('status', 'active'))
+                ->with(['gradeLevel:id,name,sequence,school_id', 'academicYear:id,name,school_id', 'sections:id,school_class_id,name,capacity'])
+                ->orderBy('name')->get(),
+        ]]);
+    }
+
     public function options(School $school, Request $request): JsonResponse
     {
         $user = $request->user();

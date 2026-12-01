@@ -21,7 +21,7 @@ import { CommunicationApiService, CommunicationRecipient, EmsAnnouncement, EmsMe
 
       @if (canPublish()) {
         <section class="panel"><h2>Publish school announcement</h2><form class="form-grid" (ngSubmit)="publish()">
-          <label>School<select name="school" [(ngModel)]="announcement.school_id" required><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+          @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ schools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label>School<select name="school" [(ngModel)]="announcement.school_id" required><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
           <label>Title<input name="title" maxlength="180" [(ngModel)]="announcement.title" required></label>
           <label class="wide">Message<textarea name="announcement_body" rows="3" maxlength="10000" [(ngModel)]="announcement.body" required></textarea></label>
           <fieldset class="wide"><legend>Audience</legend>@for (role of audienceOptions; track role) { <label class="check"><input type="checkbox" [checked]="announcement.audience_roles.includes(role)" (change)="toggleAudience(role, $event)">{{ role.replace('_', ' ') }}</label> }</fieldset>
@@ -72,6 +72,7 @@ export class CommunicationWorkspaceComponent {
   readonly userId = computed(() => this.user()?.id ?? null);
   readonly schools = computed(() => this.user()?.schools ?? []);
   readonly isTeacher = computed(() => this.hasRole('teacher'));
+  readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
   readonly isStudent = computed(() => this.hasRole('student'));
   readonly isParent = computed(() => this.hasRole('parent'));
   readonly canPublish = computed(() => this.hasRole('director') || this.hasRole('record_officer'));
@@ -124,7 +125,7 @@ export class CommunicationWorkspaceComponent {
       error: (error: unknown) => this.fail(error),
     });
     this.api.notifications().subscribe({
-      next: (response) => this.notifications.set(response.data),
+      next: (notifications) => this.notifications.set(notifications),
       error: (error: unknown) => this.fail(error),
     });
   }

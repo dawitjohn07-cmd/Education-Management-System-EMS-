@@ -23,6 +23,7 @@ services:
       context: ./Backend
       dockerfile: Dockerfile
     restart: unless-stopped
+    working_dir: /var/www/html/public
     env_file:
       - ./Backend/.env.docker
     environment:
@@ -50,7 +51,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    command: ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000"]
+    command: ["php", "-S", "0.0.0.0:8000", "/var/www/html/vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php"]
 
   frontend:
     image: node:22-alpine

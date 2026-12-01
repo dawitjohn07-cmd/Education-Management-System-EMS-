@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Auth;
 
+use App\Mail\InitialAccountPassword;
 use App\Models\AccountAuditEvent;
 use App\Models\Role;
 use App\Models\School;
@@ -12,6 +13,7 @@ use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
@@ -199,7 +201,7 @@ class AuthAccountWorkflowTest extends TestCase
         $this->assertTrue(Hash::check('Current password 123', $user->fresh()->password));
     }
 
-    public function test_system_admin_can_create_staff_and_change_role_and_scope_with_audit_events(): void
+    public function test_system_admin_can_create_school_staff_and_change_role_and_scope_with_audit_events(): void
     {
         $this->seed(EmsAccessControlSeeder::class);
         $admin = $this->createSystemAdmin();
@@ -207,30 +209,27 @@ class AuthAccountWorkflowTest extends TestCase
         $secondSchool = School::factory()->create();
 
         $created = $this->actingAs($admin, 'sanctum')->postJson('/api/admin/accounts', [
-            'name' => 'Taylor Teacher',
-            'email' => 'taylor.teacher@example.test',
-            'role' => 'teacher',
-            'first_name' => 'Taylor',
-            'last_name' => 'Teacher',
-            'employee_number' => 'EMP-PHASE1-001',
+            'name' => 'Taylor Director',
+            'email' => 'taylor.director@example.test',
+            'role' => 'director',
             'school_id' => $firstSchool->id,
         ])->assertCreated()
             ->assertJsonPath('data.must_change_password', true)
-            ->assertJsonPath('data.roles.0', 'teacher');
+            ->assertJsonPath('data.roles.0', 'director')
+            ->assertJsonMissingPath('data.temporary_password');
 
-        $staff = User::query()->where('email', 'taylor.teacher@example.test')->firstOrFail();
-        $staffAccount = collect(
-            $this->actingAs($admin, 'sanctum')->getJson('/api/admin/accounts')->assertOk()->json('data'),
-        )->firstWhere('id', $staff->id);
-        $this->assertTrue(Hash::check($staffAccount['temporary_password'], $staff->password));
+        $staff = User::query()->where('email', 'taylor.director@example.test')->firstOrFail();
+        $staffAccount = collect($this->actingAs($admin, 'sanctum')->getJson('/api/admin/accounts')->assertOk()->json('data'))
+            ->firstWhere('id', $staff->id);
+        $this->assertArrayNotHasKey('temporary_password', $staffAccount);
         $this->assertTrue($staff->must_change_password);
         $this->assertTrue($admin->hasPermissionTo('accounts.manage'));
         $this->assertFalse($admin->hasPermissionTo('results.view'));
         $this->assertFalse($admin->hasPermissionTo('attendance.review'));
-        $this->assertDatabaseHas('teachers', [
+        $this->assertDatabaseHas('school_user', [
             'user_id' => $staff->id,
             'school_id' => $firstSchool->id,
-            'employee_number' => 'EMP-PHASE1-001',
+            'status' => 'active',
         ]);
         $this->assertDatabaseHas('account_audit_events', [
             'actor_user_id' => $admin->id,
@@ -239,11 +238,8 @@ class AuthAccountWorkflowTest extends TestCase
         ]);
 
         $this->putJson('/api/admin/accounts/'.$staff->id.'/access', [
-            'role' => 'teacher',
+            'role' => 'director',
             'school_id' => $secondSchool->id,
-            'employee_number' => 'EMP-PHASE1-001',
-            'first_name' => 'Taylor',
-            'last_name' => 'Teacher',
         ])->assertOk();
 
         $this->assertDatabaseHas('account_audit_events', [
@@ -282,7 +278,7 @@ class AuthAccountWorkflowTest extends TestCase
             ->where('subject_user_id', $staff->id)
             ->where('action', 'account.role_changed')
             ->firstOrFail();
-        $this->assertSame(['teacher'], $roleEvent->old_values['roles']);
+        $this->assertSame(['director'], $roleEvent->old_values['roles']);
         $this->assertSame(['record_officer'], $roleEvent->new_values['roles']);
     }
 
@@ -300,6 +296,51 @@ class AuthAccountWorkflowTest extends TestCase
         $this->getJson('/api/attendance/sessions')->assertForbidden();
         $this->getJson('/api/assessments')->assertForbidden();
         $this->getJson('/api/results/me')->assertForbidden();
+    }
+
+    public function test_system_admin_cannot_create_or_assign_teacher_accounts(): void
+    {
+        Mail::fake();
+        $this->seed(EmsAccessControlSeeder::class);
+        $admin = $this->createSystemAdmin();
+        $school = School::factory()->create();
+        $this->actingAs($admin, 'sanctum');
+
+        $this->postJson('/api/admin/accounts', [
+            'name' => 'Admin-created Teacher',
+            'email' => 'admin.teacher@example.test',
+            'role' => 'teacher',
+            'first_name' => 'Admin',
+            'last_name' => 'Teacher',
+            'employee_number' => 'ADMIN-TEACHER-001',
+            'school_id' => $school->id,
+        ])->assertUnprocessable()->assertJsonValidationErrors('role');
+        $this->assertDatabaseMissing('users', ['email' => 'admin.teacher@example.test']);
+        $this->postJson('/api/teachers', [
+            'name' => 'Admin-route Teacher',
+            'email' => 'admin.route.teacher@example.test',
+            'first_name' => 'Admin',
+            'last_name' => 'Route',
+            'employee_number' => 'ADMIN-ROUTE-001',
+        ])->assertForbidden();
+
+        $this->postJson('/api/admin/accounts', [
+            'name' => 'School Director',
+            'email' => 'school.director@example.test',
+            'role' => 'director',
+            'school_id' => $school->id,
+        ])->assertCreated();
+        $director = User::query()->where('email', 'school.director@example.test')->firstOrFail();
+
+        $this->putJson('/api/admin/accounts/'.$director->id.'/access', [
+            'role' => 'teacher',
+            'school_id' => $school->id,
+            'first_name' => 'Admin',
+            'last_name' => 'Teacher',
+            'employee_number' => 'ADMIN-TEACHER-002',
+        ])->assertUnprocessable()->assertJsonValidationErrors('role');
+        $this->assertFalse($director->fresh()->hasRole('teacher'));
+        $this->assertDatabaseMissing('teachers', ['user_id' => $director->id]);
     }
 
     public function test_public_registration_and_non_admin_account_management_are_denied(): void
@@ -341,35 +382,34 @@ class AuthAccountWorkflowTest extends TestCase
         $this->getJson('/api/students')->assertForbidden();
     }
 
-    public function test_admin_can_retrieve_encrypted_temporary_password_until_staff_changes_it(): void
+    public function test_initial_password_is_emailed_to_staff_and_never_exposed_to_system_admin(): void
     {
+        Mail::fake();
         $this->seed(EmsAccessControlSeeder::class);
         $admin = $this->createSystemAdmin();
         $school = School::factory()->create();
 
         $created = $this->actingAs($admin, 'sanctum')->postJson('/api/admin/accounts', [
-            'name' => 'Pending Teacher',
-            'email' => 'pending.teacher@example.test',
-            'role' => 'teacher',
-            'first_name' => 'Pending',
-            'last_name' => 'Teacher',
-            'employee_number' => 'EMP-PENDING-001',
+            'name' => 'Pending Officer',
+            'email' => 'pending.officer@example.test',
+            'role' => 'record_officer',
             'school_id' => $school->id,
-        ])->assertCreated();
+        ])->assertCreated()->assertJsonMissingPath('data.temporary_password');
 
-        $this->assertArrayNotHasKey('temporary_password', $created->json());
-        $staff = User::query()->where('email', 'pending.teacher@example.test')->firstOrFail();
-        $storedPassword = DB::table('users')->where('id', $staff->id)->value('temporary_password');
+        $staff = User::query()->where('email', 'pending.officer@example.test')->firstOrFail();
+        $this->assertNull(DB::table('users')->where('id', $staff->id)->value('temporary_password'));
+        $temporaryPassword = null;
+        Mail::assertSent(InitialAccountPassword::class, function (InitialAccountPassword $mail) use (&$temporaryPassword): bool {
+            $temporaryPassword = $mail->temporaryPassword;
+
+            return $mail->hasTo('pending.officer@example.test');
+        });
+        $this->assertNotEmpty($temporaryPassword);
+        $this->assertTrue(Hash::check($temporaryPassword, $staff->password));
 
         $listed = $this->actingAs($admin, 'sanctum')->getJson('/api/admin/accounts')->assertOk();
         $listedStaff = collect($listed->json('data'))->firstWhere('id', $staff->id);
-        $temporaryPassword = $listedStaff['temporary_password'];
-
-        $this->assertNotEmpty($temporaryPassword);
-        $this->assertNotSame($temporaryPassword, $storedPassword);
-        $this->assertSame($temporaryPassword, $staff->temporary_password);
-        $this->assertArrayNotHasKey('temporary_password', $staff->toArray());
-        $this->assertSame($temporaryPassword, $listedStaff['temporary_password']);
+        $this->assertArrayNotHasKey('temporary_password', $listedStaff);
 
         $this->actingAs($staff, 'sanctum')->putJson('/api/auth/password', [
             'current_password' => $temporaryPassword,
@@ -384,7 +424,7 @@ class AuthAccountWorkflowTest extends TestCase
 
         $listed = $this->actingAs($admin, 'sanctum')->getJson('/api/admin/accounts')->assertOk();
         $listedStaff = collect($listed->json('data'))->firstWhere('id', $staff->id);
-        $this->assertNull($listedStaff['temporary_password']);
+        $this->assertArrayNotHasKey('temporary_password', $listedStaff);
     }
 
     public function test_system_admin_can_deactivate_and_reactivate_staff_accounts_with_audit_and_safety_guards(): void

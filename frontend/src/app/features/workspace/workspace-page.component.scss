@@ -18,6 +18,8 @@
 .welcome-copy .eyebrow { color: #c5d2ff; }
 .welcome-copy h1 { margin: 0 0 .45rem; font-size: clamp(1.65rem,3vw,2.35rem); font-weight: 700; letter-spacing: -.05em; }
 .welcome-copy > p:not(.eyebrow) { margin: 0; color: #d1dcf4; font-size: .82rem; }
+.welcome-copy > .assigned-school { display: inline-flex; gap: .3rem; margin-top: .8rem; padding: .45rem .7rem; border: 1px solid #ffffff30; border-radius: 999px; background: #ffffff12; color: #e5ecff; font-size: .72rem; }
+.assigned-school strong { color: #fff; }
 .role-list { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: 1.15rem; }
 .role-list span { padding: .32rem .58rem; border: 1px solid #ffffff26; border-radius: 99px; background: #ffffff13; color: #edf2ff; font-size: .62rem; font-weight: 600; }
 .welcome-art { position: relative; z-index: 1; width: 10rem; height: 9rem; margin-right: 1.4rem; }

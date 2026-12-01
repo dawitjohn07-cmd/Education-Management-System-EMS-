@@ -116,6 +116,15 @@ class AuthController extends Controller
     /** @return array{id: int, name: string, email: string, email_verified: bool, must_change_password: bool, roles: list<string>, schools: list<array{id: int, name: string}>} */
     private function userPayload(User $user): array
     {
+        $schools = $user->schools()
+            ->wherePivot('status', 'active')
+            ->orderBy('schools.name')
+            ->get(['schools.id', 'schools.name']);
+
+        if ($user->hasRole('record_officer') && $schools->count() !== 1) {
+            abort(403, 'Your account must have exactly one active school assignment. Contact the System Admin.');
+        }
+
         return [
             'id' => $user->id,
             'name' => $user->name,
@@ -123,10 +132,7 @@ class AuthController extends Controller
             'email_verified' => $user->hasVerifiedEmail(),
             'must_change_password' => (bool) $user->must_change_password,
             'roles' => $user->roles()->orderBy('name')->pluck('name')->all(),
-            'schools' => $user->schools()
-                ->wherePivot('status', 'active')
-                ->orderBy('schools.name')
-                ->get(['schools.id', 'schools.name'])
+            'schools' => $schools
                 ->map(fn (School $school): array => ['id' => (int) $school->id, 'name' => $school->name])
                 ->all(),
         ];

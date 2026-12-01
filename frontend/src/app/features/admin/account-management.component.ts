@@ -20,7 +20,7 @@ import { AccountAuditEvent, AccountDraft, AccountOptions, AccountScope, AccountM
         <section class="panel"><h2>Create staff account</h2><form class="form-grid" (ngSubmit)="createAccount()">
           <label>Name<input name="newName" [(ngModel)]="draft.name" maxlength="255" required></label>
           <label>Email<input name="newEmail" type="email" [(ngModel)]="draft.email" maxlength="255" required></label>
-          <label>Role<select name="newRole" [(ngModel)]="draft.role" (ngModelChange)="roleChanged(draft)" required>@for (role of setup.roles; track role.name) { <option [value]="role.name">{{ role.label }}</option> }</select></label>
+          <label>Role<select name="newRole" [(ngModel)]="draft.role" (ngModelChange)="roleChanged(draft)" required>@for (role of setup.create_roles; track role.name) { <option [value]="role.name">{{ role.label }}</option> }</select></label>
           @if (draft.role === 'teacher' || draft.role === 'education_officer') {
             <label>First name<input name="newFirstName" [(ngModel)]="draft.first_name" maxlength="120" required></label>
             <label>Last name<input name="newLastName" [(ngModel)]="draft.last_name" maxlength="120" required></label>
@@ -56,10 +56,10 @@ import { AccountAuditEvent, AccountDraft, AccountOptions, AccountScope, AccountM
         }
       }
 
-      <section class="panel"><h2>Staff accounts <small>{{ accounts().length }}</small></h2>
+      <section class="panel"><h2>Staff accounts <small>{{ accounts().length }}</small></h2><p class="help">Initial passwords are sent directly to each account holder by email. They are never shown or made available here.</p>
         @if (!accounts().length && !loading()) { <p class="empty">No staff accounts are available.</p> }
-        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>Status</th><th>First sign-in</th><th class="temporary-password-column">Temporary password</th><th>Action</th></tr></thead><tbody>
-          @for (account of accounts(); track account.id) { <tr><td>{{ account.name }}</td><td>{{ account.email }}</td><td>{{ account.roles.join(', ') }}</td><td>{{ scopeLabel(account.scope, account.roles[0]) }}</td><td>{{ account.is_active ? 'Active' : 'Inactive' }}</td><td>{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</td><td class="temporary-password-column">@if (account.must_change_password && account.temporary_password) { <div class="temporary-password-cell"><span class="temporary-password-mask" aria-hidden="true">••••••••</span><button type="button" class="secondary copy-password-button" (click)="copyTemporaryPassword(account)" [attr.aria-label]="'Copy temporary password for ' + account.email" title="Copy temporary password">Copy</button></div> } @else { <span>—</span> }</td><td>@if (account.id !== currentUserId()) { <button type="button" class="secondary" (click)="edit(account)">Change access</button> <button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button> } @else { <span>You</span> }</td></tr> }
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>Status</th><th>First sign-in</th><th>Action</th></tr></thead><tbody>
+          @for (account of accounts(); track account.id) { <tr><td>{{ account.name }}</td><td>{{ account.email }}</td><td>{{ account.roles.join(', ') }}</td><td>{{ scopeLabel(account.scope, account.roles[0]) }}</td><td>{{ account.is_active ? 'Active' : 'Inactive' }}</td><td>{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</td><td>@if (account.id !== currentUserId()) { <button type="button" class="secondary" (click)="edit(account)">Change access</button> <button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button> } @else { <span>You</span> }</td></tr> }
         </tbody></table></div>
       </section>
 
@@ -175,23 +175,6 @@ export class AccountManagementComponent {
       },
       error: (error: unknown) => this.fail(error),
     });
-  }
-
-  copyTemporaryPassword(account: ManagedAccount): void {
-    this.error.set(null);
-    this.notice.set(null);
-    if (!account.temporary_password) {
-      this.error.set('There is no pending temporary password for this account.');
-      return;
-    }
-    if (!navigator.clipboard?.writeText) {
-      this.error.set('Clipboard access is unavailable in this browser.');
-      return;
-    }
-
-    navigator.clipboard.writeText(account.temporary_password)
-      .then(() => this.notice.set(`Temporary password copied for ${account.email}.`))
-      .catch(() => this.error.set('Could not copy the temporary password. Check clipboard permissions and try again.'));
   }
 
   scopeLabel(scope: AccountScope, role: StaffRole | undefined): string {
@@ -319,7 +302,7 @@ export class AccountManagementComponent {
   }
 
   private emptyDraft(): AccountDraft {
-    return { name: '', email: '', role: 'teacher', first_name: '', last_name: '', employee_number: '', school_id: null, access_level: null, region_id: null };
+    return { name: '', email: '', role: 'record_officer', first_name: '', last_name: '', employee_number: '', school_id: null, access_level: null, region_id: null };
   }
 
   private fail(error: unknown): void {

@@ -9,6 +9,7 @@ use App\Models\Role;
 use App\Models\School;
 use App\Models\Teacher;
 use App\Models\User;
+use App\Services\InitialAccountPasswordDelivery;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,7 +25,8 @@ class AccountManagementController extends Controller
         $this->authorizeAdmin($request->user());
 
         return response()->json(['data' => [
-            'roles' => Role::query()->whereIn('name', $this->assignableRoles())->orderBy('name')->get(['name', 'label']),
+            'roles' => Role::query()->whereIn('name', $this->manageableRoles())->orderBy('name')->get(['name', 'label']),
+            'create_roles' => Role::query()->whereIn('name', $this->assignableRoles())->orderBy('name')->get(['name', 'label']),
             'schools' => School::query()->orderBy('name')->get(['id', 'name', 'region_id']),
             'regions' => DB::table('regions')->orderBy('name')->get(['id', 'name']),
             'allow_peer_system_admin_creation' => (bool) config('services.ems.allow_peer_system_admin_creation', false),
@@ -51,7 +53,6 @@ class AccountManagementController extends Controller
                     'name' => $school->name,
                 ])->values(),
                 'must_change_password' => (bool) $user->must_change_password,
-                'temporary_password' => $user->must_change_password ? $user->temporary_password : null,
                 'scope' => $this->scopeSnapshot($user),
                 'profile' => $this->profilePayload($user),
             ]);
@@ -71,18 +72,18 @@ class AccountManagementController extends Controller
         return response()->json(['data' => $events]);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, InitialAccountPasswordDelivery $passwordDelivery): JsonResponse
     {
         $actor = $this->authorizeAdmin($request->user());
         $validated = $this->validateAccountAccess($request, creating: true);
         $temporaryPassword = Str::password(32);
 
-        $user = DB::transaction(function () use ($validated, $temporaryPassword, $actor): User {
+        $user = DB::transaction(function () use ($validated, $temporaryPassword, $actor, $passwordDelivery): User {
             $user = User::query()->create([
                 'name' => $validated['name'],
                 'email' => mb_strtolower($validated['email']),
                 'password' => $temporaryPassword,
-                'temporary_password' => $temporaryPassword,
+                'temporary_password' => null,
                 'is_active' => true,
                 'must_change_password' => true,
             ]);
@@ -93,12 +94,14 @@ class AccountManagementController extends Controller
                 'scope' => $scope,
             ]);
 
+            $passwordDelivery->send($user, $temporaryPassword);
+
             return $user;
         });
 
         return response()->json([
             'data' => $this->accountPayload($user),
-            'message' => 'Account created. Its temporary password is available in Staff accounts until the user changes it.',
+            'message' => 'Account created. The initial password was emailed directly to the account holder.',
         ], 201);
     }
 
@@ -352,7 +355,7 @@ class AccountManagementController extends Controller
     /** @return list<string> */
     private function assignableRoles(): array
     {
-        $roles = ['teacher', 'record_officer', 'director', 'education_officer'];
+        $roles = ['record_officer', 'director', 'education_officer'];
         if ((bool) config('services.ems.allow_peer_system_admin_creation', false)) {
             array_unshift($roles, 'system_admin');
         }
@@ -364,6 +367,9 @@ class AccountManagementController extends Controller
     private function allowedRolesForTarget(?User $target): array
     {
         $roles = $this->assignableRoles();
+        if ($target?->hasRole('teacher') && ! in_array('teacher', $roles, true)) {
+            $roles[] = 'teacher';
+        }
         if ($target !== null && $target->hasRole('system_admin') && ! in_array('system_admin', $roles, true)) {
             array_unshift($roles, 'system_admin');
         }

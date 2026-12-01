@@ -21,13 +21,13 @@ export interface ManagedAccount {
   roles: StaffRole[];
   schools: Array<{ id: number; name: string }>;
   must_change_password: boolean;
-  temporary_password: string | null;
   scope: AccountScope;
   profile: { first_name: string | null; last_name: string | null; employee_number: string | null };
 }
 
 export interface AccountOptions {
   roles: Array<{ name: StaffRole; label: string }>;
+  create_roles: Array<{ name: StaffRole; label: string }>;
   schools: Array<{ id: number; name: string; region_id: number }>;
   regions: Array<{ id: number; name: string }>;
   allow_peer_system_admin_creation?: boolean;

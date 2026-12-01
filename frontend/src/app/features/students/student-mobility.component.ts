@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
-import { AcademicOptions, MobilityRequestView, StudentApiService, StudentView } from './student-api.service';
+import { AcademicOptions, MobilityRequestView, StudentApiService, StudentView, TransferAcademicOptions } from './student-api.service';
 
 @Component({
   selector: 'app-student-mobility',
@@ -16,7 +16,7 @@ import { AcademicOptions, MobilityRequestView, StudentApiService, StudentView } 
       @if (busy()) { <p role="status">Loading student mobility records…</p> }
 
       @if (isRecordOfficer()) {
-        <section class="panel filters"><label>School<select name="school" [(ngModel)]="schoolId" (ngModelChange)="loadSchool()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+        <section class="panel filters"><p class="school-scope-label">Assigned school: <strong>{{ assignedSchoolName() }}</strong></p>
           @if (options(); as setup) { <label>Student<select name="student" [(ngModel)]="studentId" (ngModelChange)="selectedStudentChanged()"><option [ngValue]="null">Choose student</option>@for (student of students(); track student.id) { <option [ngValue]="student.id">{{ student.registration_number }} · {{ student.first_name }} {{ student.last_name }}</option> }</select></label>
             <label>Current enrollment<select name="sourceEnrollment" [(ngModel)]="sourceEnrollmentId"><option [ngValue]="null">Choose active enrollment</option>@for (enrollment of selectedStudent()?.enrollments ?? []; track enrollment.id) { @if (enrollment.status === 'active') { <option [ngValue]="enrollment.id">{{ enrollment.academic_year }} · {{ enrollment.school_class }} / {{ enrollment.section }}</option> } }</select></label> }
         </section>
@@ -62,11 +62,11 @@ export class StudentMobilityComponent {
   private readonly auth = inject(AuthService);
   private readonly user = computed(() => this.auth.currentUser());
   readonly schools = computed(() => this.user()?.schools ?? []);
-  readonly transferSchools = computed(() => this.schools().filter((school) => school.id !== this.schoolId));
+  readonly transferSchools = signal<Array<{ id: number; name: string }>>([]);
   readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
   readonly isDirector = computed(() => this.hasRole('director'));
   readonly options = signal<AcademicOptions | null>(null);
-  readonly destinationOptions = signal<AcademicOptions | null>(null);
+  readonly destinationOptions = signal<TransferAcademicOptions | null>(null);
   readonly students = signal<StudentView[]>([]);
   readonly requests = signal<MobilityRequestView[]>([]);
   readonly busy = signal(false);
@@ -80,7 +80,17 @@ export class StudentMobilityComponent {
 
   constructor() {
     this.refresh();
-    if (this.isRecordOfficer()) this.loadSchool();
+    if (this.isRecordOfficer()) {
+      this.loadSchool();
+      this.api.transferDestinations().subscribe({
+        next: (response) => this.transferSchools.set(response.data),
+        error: (error: unknown) => this.fail(error),
+      });
+    }
+  }
+
+  assignedSchoolName(): string {
+    return this.schools()[0]?.name ?? 'Not assigned';
   }
 
   refresh(): void {
@@ -98,7 +108,10 @@ export class StudentMobilityComponent {
       next: (response) => this.options.set(response.data),
       error: (error: unknown) => this.fail(error),
     });
-    this.api.list({ school_id: this.schoolId, per_page: 100 }).subscribe({
+    const filters = this.isRecordOfficer()
+      ? { per_page: 100 }
+      : { school_id: this.schoolId, per_page: 100 };
+    this.api.list(filters).subscribe({
       next: (response) => { this.students.set(response.data); this.studentId = null; this.sourceEnrollmentId = null; },
       error: (error: unknown) => this.fail(error),
     });
@@ -110,7 +123,7 @@ export class StudentMobilityComponent {
     this.transferDraft.school_class_id = null;
     this.transferDraft.section_id = null;
     if (!this.transferDraft.to_school_id) return;
-    this.api.academicOptions(this.transferDraft.to_school_id).subscribe({
+    this.api.transferAcademicOptions(this.transferDraft.to_school_id).subscribe({
       next: (response) => this.destinationOptions.set(response.data),
       error: (error: unknown) => this.fail(error),
     });
@@ -128,7 +141,7 @@ export class StudentMobilityComponent {
     return setup.classes.filter((schoolClass) => schoolClass.academic_year_id === this.promotion.academic_year_id && schoolClass.grade_level.sequence > currentSequence);
   }
 
-  classById(setup: AcademicOptions, classId: number | null): AcademicOptions['classes'][number] | undefined {
+  classById(setup: Pick<AcademicOptions, 'classes'> | TransferAcademicOptions, classId: number | null): AcademicOptions['classes'][number] | undefined {
     return setup.classes.find((schoolClass) => schoolClass.id === classId);
   }
 

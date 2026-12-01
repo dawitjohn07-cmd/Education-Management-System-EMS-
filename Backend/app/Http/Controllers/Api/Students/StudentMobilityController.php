@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Students;
 
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
+use App\Models\School;
 use App\Models\SchoolClass;
 use App\Models\Section;
 use App\Models\Student;
@@ -92,7 +93,6 @@ class StudentMobilityController extends Controller
             'reason' => ['required', 'string', 'max:2000'],
         ]);
         $destinationSchoolId = (int) $validated['to_school_id'];
-        abort_unless($user->schools()->whereKey($destinationSchoolId)->wherePivot('status', 'active')->exists(), 404);
         $this->validateDestination($destinationSchoolId, $validated);
         $source = StudentEnrollment::query()->whereKey($validated['from_enrollment_id'])->firstOrFail();
         $hasPending = StudentMobilityRequest::query()->where('from_enrollment_id', $source->id)->where('status', 'pending')->exists();
@@ -177,6 +177,20 @@ class StudentMobilityController extends Controller
             ->latest()->paginate(min(max($request->integer('per_page', 25), 1), 100));
 
         return response()->json($requests);
+    }
+
+    public function transferDestinations(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        abort_unless($user->hasRole('record_officer') && $user->hasPermissionTo('students.transfer'), 403);
+        $schoolIds = $user->schools()->wherePivot('status', 'active')->pluck('schools.id');
+        abort_unless($schoolIds->count() === 1, 403);
+
+        return response()->json(['data' => School::query()
+            ->where('id', '<>', $schoolIds->first())
+            ->orderBy('name')
+            ->get(['id', 'name'])]);
     }
 
     /** @param array<string, mixed> $validated @return array{year: AcademicYear, class: SchoolClass, section: Section} */

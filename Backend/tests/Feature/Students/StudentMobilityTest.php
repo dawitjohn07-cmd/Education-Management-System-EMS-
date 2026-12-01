@@ -54,10 +54,17 @@ class StudentMobilityTest extends TestCase
         $destination = $this->createAttendanceScenario();
         $officer = User::factory()->create();
         $this->assignRole($officer, 'record_officer', 'Record Officer');
-        $officer->schools()->attach([$source['school']->id, $destination['school']->id], ['position' => 'Record Officer', 'status' => 'active']);
+        $officer->schools()->attach($source['school'], ['position' => 'Record Officer', 'status' => 'active']);
         $director = User::factory()->create();
         $this->assignRole($director, 'director', 'Director');
         $director->schools()->attach($source['school'], ['position' => 'Director', 'status' => 'active']);
+
+        $this->actingAs($officer, 'sanctum')->getJson('/api/student-mobility/destinations')
+            ->assertOk()->assertJsonPath('data.0.id', $destination['school']->id);
+        $this->getJson('/api/student-mobility/destinations/'.$destination['school']->id.'/academic-options')
+            ->assertOk()->assertJsonPath('data.school.id', $destination['school']->id);
+        $outsideOptions = $this->getJson('/api/schools/'.$destination['school']->id.'/academic-options');
+        $this->assertContains($outsideOptions->status(), [403, 404]);
 
         $request = $this->actingAs($officer, 'sanctum')->postJson('/api/students/'.$source['student']->id.'/transfers', [
             'to_school_id' => $destination['school']->id,

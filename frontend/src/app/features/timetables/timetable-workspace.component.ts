@@ -28,7 +28,7 @@ const WEEKDAYS = [
 
       @if (isManager()) {
         <section class="panel filters">
-          <label>School<select name="school" [(ngModel)]="schoolId" (ngModelChange)="schoolChanged()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+          @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ schools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label>School<select name="school" [(ngModel)]="schoolId" (ngModelChange)="schoolChanged()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
           @if (options(); as setup) { <label>Academic year<select name="filterYear" [(ngModel)]="academicYearId" (ngModelChange)="load()"><option [ngValue]="null">All years</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label> }
           <label>Weekday<select name="filterDay" [(ngModel)]="weekdayFilter" (ngModelChange)="load()"><option [ngValue]="null">All days</option>@for (day of weekdays; track day.value) { <option [ngValue]="day.value">{{ day.label }}</option> }</select></label>
         </section>
@@ -87,7 +87,7 @@ export class TimetableWorkspaceComponent {
   draft = this.emptyDraft();
 
   constructor() {
-    if (this.isRecordOfficer() && this.schoolId) this.schoolChanged();
+    if (this.schoolId && (this.isRecordOfficer() || this.schools().length === 1)) this.schoolChanged();
     else this.load();
   }
 

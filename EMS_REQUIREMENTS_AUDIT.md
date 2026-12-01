@@ -533,9 +533,86 @@ No backend, migration, database, credential, or environment changes were made.
 - Production build after the final change: `npm run build -- --output-path 'C:\Users\dawit\Documents\Codex\ems-admin-audit-final-v2-20261129'` from `D:\EMS` — **PASS**, exit code 0. Backend tests were not run because the change is presentation-only.
 - The user's message ended with “another thing” but did not include the second issue; it remains unspecified.
 
+## Internship project report — 2026-11-30
+
+- Added `EMS_INTERNSHIP_REPORT.md`, a system-level report for an intern or new project reader. It covers EMS objectives and scope, all seven users, role-to-role relationships, conceptual relational data structure, architecture and declared tools/versions, the exact stateful Sanctum cookie/CSRF authentication flow, authorization boundaries, security principles, demonstration steps, glossary, and known incomplete items.
+- The report differentiates documented/current source facts, declared versions, historical test results, and work not verified in production. The latest audit checkpoint is represented as 86 passes / 3 failures before test-only fixes were rerun; the project is not described as fully verified.
+- Read-only source review for report preparation; no application behavior, database, migration, environment, or key was changed. No tests/build were run for this documentation-only change.
+
 ## Staff-facing role guide — 2026-11-29
 
 - Added `EMS_ROLE_GUIDE.md` with simple explanations of all seven EMS roles: who each person is, why the role exists, tasks available in EMS, access boundaries, a role-to-role workflow example, and a plain-English glossary.
 - The guide is based on the current access-control seeder, frontend route role lists, approved business decisions, and the current audit/progress notes. It distinguishes intended access from production verification and documents provisional/unofficial areas without presenting them as completed official workflows.
 - Documentation-only update; no code, database, migration, or environment change. No build or tests were run for the Markdown guide.
+
+## Account creation and Record Officer scope update — 2026-12-01
+
+### Implemented in source
+
+- Record Officer API access now requires exactly one active school membership. Middleware derives the assigned school from that membership, rejects a supplied different `school_id` with 404, and forces that assigned ID into school-scoped requests. Student registration derives the school on the server and prohibits request-provided school, role, or scope fields.
+- Record Officer student lists reject a `school_id` filter and are explicitly queried only for the assigned school. School-specific routes check the bound school against that assignment.
+- System Admin account-creation options exclude `teacher`, and validation rejects System Admin creation or conversion of another user into a teacher. Existing teacher accounts remain manageable through account/access administration. A dedicated `POST /api/teachers` workflow is limited to a Record Officer with `teachers.create` and derives the new teacher's school from the Record Officer's single active membership.
+- Student and parent accounts created during registration, teacher accounts created by a Record Officer, and staff accounts created by System Admin receive a generated first-login password by email. Creation responses and account lists do not expose the password; generated passwords are not stored in `temporary_password`. Delivery refuses log/array mailers (and detected log failover) outside automated testing.
+- Account creation audit events and first-login password change requirements remain. No migration or environment/key change was made. The updated `EmsAccessControlSeeder` adds and grants `teachers.create`; it has not been run against a database in this pass.
+
+### Remaining boundary exception
+
+- The existing transfer workflow still exposes a limited destination-school directory and destination academic structure to Record Officers through transfer-specific endpoints. It is used to submit a transfer request for Director review and does not expose destination students or teacher rosters. This is an exception to a literal reading of “cannot see or access any other school.” If the requirement intends no destination-school metadata access at all, transfer destination entry and approval need a separate approved design.
+
+### Changed files and verification
+
+- Backend changed: account, auth, student, teacher, mobility, and academic-structure controllers; `Backend/app/Http/Middleware/EnforceRoleDataScope.php`; initial-password service, Mailable, and email view; `Backend/bootstrap/app.php`; `Backend/routes/api.php`; `Backend/database/seeders/EmsAccessControlSeeder.php`.
+- Tests changed: `Backend/tests/Feature/Auth/AuthAccountWorkflowTest.php`; `Backend/tests/Feature/Students/StudentOperationsTest.php`; `Backend/tests/Feature/Students/StudentMobilityTest.php`.
+- Frontend changed: account-management service/component; student API service and student operations/mobility/records screens; attendance, assessment, ranking, communication, timetable, and exam-schedule screens. Record Officers see their assigned school label instead of a general school selector; password display/copy was removed.
+- PHP syntax checks (`php -l`) for 15 changed PHP files: **PASS**. Angular production build from `D:\EMS\frontend`, `npm run build -- --output-path 'C:\Users\dawit\Documents\Codex\ems-account-scope-build'`: **PASS**, application bundle generation complete.
+- Backend feature tests were **not run** because this local execution environment could not independently confirm `ems_test_database`; Docker was not retried. Direct Pint formatting was blocked because the sandbox would not let Pint write the project files. Pint was run against temporary copies of all 15 changed PHP files, and the final comparison reported no remaining formatting differences. No backend tests are claimed as passing.
+- No migration/schema/table effect. Before live use, apply the updated permission seeder only after deliberately confirming the intended database, configure a real email transport, and run focused plus full feature tests against `ems_test_database`.
+
+## Follow-up: single-school labels and missing tables — 2026-12-01
+
+- School pickers now render a static school label when the current account has only one active school, including the relevant Record Officer student, attendance, assessment, ranking, communication, timetable, exam-schedule, and student-record views. The transfer destination remains a distinct transfer-workflow choice.
+- The dashboard now displays the Record Officer's assigned school name. This comes from the active school membership in the authenticated user payload.
+- The reported PostgreSQL errors identify missing tables in `ems_database`. Existing additive migrations are `Backend/database/migrations/2026_11_25_000001_create_student_mobility_requests_table.php` (`student_mobility_requests`) and `Backend/database/migrations/2026_11_25_000005_create_student_records_tables.php` (`student_documents`, `student_id_cards`). No migration status check or migration was run; database changes remain outstanding. Do not reset data. First check migration status/database identity, then apply only whichever of these migrations is pending.
+- Angular production build from `D:\EMS\frontend`, `npm run build -- --output-path 'C:\Users\dawit\Documents\Codex\ems-recordofficer-labels-build-final'`: **PASS**, application bundle generation complete, exit code 0 after the final template and initialization changes. No backend tests or migrations were run. The migrations must be applied to `ems_database` for the shown UI queries to succeed; source code cannot create database tables without applying the existing migrations.
+
+### User-reported resolution — 2026-12-01
+
+- User reports PostgreSQL role `ems` was updated to match the credential supplied by Compose. No environment files, volumes, or database data were changed.
+- User-run verification reports the Laravel connection is `ems_database` as user `ems`; migration `2026_11_25_000001_create_student_mobility_requests_table` ran in batch 7 and `2026_11_25_000005_create_student_records_tables` ran in batch 8. Read-only schema inspection reports all three expected tables exist: `student_mobility_requests`, `student_documents`, and `student_id_cards`.
+- User reports two unrelated regional reporting migrations remain Pending. This record does not assume their exact names because they were not supplied, and does not recommend applying them without reviewing their scope and compatibility.
+- Not independently verified in this Codex session: Docker engine access still returns permission denied for the Windows Desktop named pipe, so no database command or backend test was run here.
+
+## Pending regional migrations — static review — 2026-12-01
+
+- Source identifies the two migrations reported Pending as `2026_11_27_000000_create_regional_reporting_tables.php` and `2026_11_27_010000_create_regional_subject_catalog_tables.php`. Apply in filename order: the second relies on the schools `(id, region_id)` unique key created by the first.
+- Migration one adds unique `(id, school_id)` on `academic_years`, `(id, academic_year_id)` on `terms`, `(id, region_id)` on `schools`; creates `regional_reporting_periods`, `school_term_reporting_periods`, and `regional_reporting_audit_events`.
+- Migration two adds unique `(id, school_id)` on `subjects`; creates `regional_subjects` and `school_subject_regional_subjects`; includes the `(regional_subject_id, region_id)` index. Existing subjects remain unchanged and unmapped until explicit mappings are entered.
+- The added composite unique keys begin with primary-key `id`, so duplicate pairs are not expected from existing rows under the declared source schema. This cannot validate the actual `ems_database` schema or migration ledger.
+- Rollback drops all five new regional tables and thus removes any reporting periods, mappings, subject catalog entries, and audit entries stored there; it also removes the four new composite unique keys from existing tables. No rollback or migration was performed.
+- User reports both regional migrations Pending on the application database. Docker is still unavailable in this Codex session (`npipe` permission denied), so these findings are static and the live status remains user-reported.
+
+## User-reported regional migration application — 2026-12-01
+
+- User reports that both `2026_11_27_000000_create_regional_reporting_tables.php` and `2026_11_27_010000_create_regional_subject_catalog_tables.php` were run against `ems_database` and each Artisan command returned `DONE`.
+- This supersedes the earlier user-reported Pending status. The migrations were run on the application database, not the isolated test database.
+- Not independently verified by this Codex session: Docker named-pipe access is still denied. No post-migration tests or independent schema check were run here; the prior detailed schema effect and rollback consequences remain as documented above.
+
+## User-reported regional and full-suite verification — 2026-12-01
+
+- User-run against `ems_test_database`: `RegionalReportingTest.php` and `AssessmentReportsTest.php` — **14 passed, 204 assertions**, 7.84 seconds.
+- User-run against `ems_test_database`: full backend feature suite — **94 passed, 789 assertions**, 32.75 seconds.
+- Both commands explicitly set `DB_CONNECTION=pgsql`, `DB_DATABASE=ems_test_database`, and `DB_URL=` inside the existing backend container. These results verify the test database only, not the user-reported migration application to `ems_database`.
+- Results are user-reported and were not independently rerun in this Codex session. No frontend files changed after the last recorded Angular production build pass.
+
+## Login 500 investigation — 2026-12-01
+
+- Current source/runtime check: read-only `GET http://localhost:8000/api/status` returned HTTP 500 with PostgreSQL password-authentication failure for `ems` on `ems_database`. This confirms the login failure originates from backend database access, not login form validation.
+- User previously reported fresh Artisan migration commands succeeded after updating the PostgreSQL role. The discrepancy suggests the existing long-running backend HTTP process retained stale connection/config state. A restart of only the backend service is the safe first remediation; no container recreation, environment edit, volume operation, or database mutation is needed for that step.
+- Not executed here: backend restart, login retry, or verification after restart. Docker named-pipe access remains denied in this session. The unrelated Codex UI message `Can't add file system: <illegal path>` was not identified as an EMS API error.
+
+### Restart attempt and next step
+
+- User reports `docker compose restart backend` completed, but the subsequent `/api/status` request remained HTTP 500 with the same PostgreSQL password-authentication error.
+- A Compose restart does not refresh a container's environment from the current Compose file/root `.env`. A stale `DB_PASSWORD` in the existing backend container is the leading hypothesis; a secret-safe comparison is still needed to confirm it.
+- If the running backend's `DB_PASSWORD` differs from the currently resolved Compose value, recreate only backend using `docker compose up -d --no-deps --force-recreate backend`. This preserves PostgreSQL and its volume; no such command was run by this session.
 

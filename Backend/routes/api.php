@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\RegionalSubjectController;
 use App\Http\Controllers\Api\Students\StudentController;
 use App\Http\Controllers\Api\Students\StudentMobilityController;
 use App\Http\Controllers\Api\Students\StudentRecordsController;
+use App\Http\Controllers\Api\Teachers\TeacherAccountController;
 use App\Http\Controllers\Api\Timetables\ExamScheduleController;
 use App\Http\Controllers\Api\Timetables\TimetableController;
 use Illuminate\Http\JsonResponse;
@@ -99,6 +100,10 @@ Route::get('/schools/{school}/students/roster/export', [StudentController::class
     ->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])
     ->name('student-rosters.export');
 
+Route::post('/teachers', [TeacherAccountController::class, 'store'])
+    ->middleware(['auth:sanctum', 'password.setup', 'role.data-scope'])
+    ->name('teachers.store');
+
 Route::prefix('students')->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('students.')->group(function (): void {
     Route::get('/', [StudentController::class, 'index'])->name('index');
     Route::post('/', [StudentController::class, 'store'])->name('store');
@@ -112,6 +117,8 @@ Route::prefix('students')->middleware(['auth:sanctum', 'password.setup', 'system
 
 Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->prefix('student-mobility')->name('student-mobility.')->group(function (): void {
     Route::get('/', [StudentMobilityController::class, 'index'])->name('index');
+    Route::get('/destinations', [StudentMobilityController::class, 'transferDestinations'])->name('destinations.index');
+    Route::get('/destinations/{school}/academic-options', [AcademicStructureController::class, 'transferOptions'])->name('destinations.academic-options');
     Route::post('/{mobility}/review', [StudentMobilityController::class, 'reviewTransfer'])->name('review');
 });
 

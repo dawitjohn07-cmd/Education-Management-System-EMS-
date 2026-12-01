@@ -26,10 +26,10 @@ import {
 
       @if (isSchoolStaff()) {
         <section class="panel filters">
-          <label>School<select name="school" [(ngModel)]="selectedSchoolId" (ngModelChange)="schoolChanged()" [disabled]="busy() || bulkIssueLoading()" required>
+          @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ schools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label>School<select name="school" [(ngModel)]="selectedSchoolId" (ngModelChange)="schoolChanged()" [disabled]="busy() || bulkIssueLoading()" required>
             <option [ngValue]="null">Choose a school</option>
             @for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }
-          </select></label>
+          </select></label> }
           @if (selectedSchoolId) {
             <form class="form-grid" (ngSubmit)="loadStudents()">
               <label>Find a learner<input name="studentSearch" [(ngModel)]="studentSearch" [disabled]="bulkIssueLoading()" maxlength="120" placeholder="Name or registration number"></label>
@@ -231,7 +231,10 @@ export class StudentRecordsComponent {
     if (!schoolId || !this.isSchoolStaff()) return;
     this.busy.set(true);
     this.error.set(null);
-    this.studentApi.list({ school_id: schoolId, search: this.studentSearch || undefined, per_page: 100 }).subscribe({
+    const filters = this.isRecordOfficer()
+      ? { search: this.studentSearch || undefined, per_page: 100 }
+      : { school_id: schoolId, search: this.studentSearch || undefined, per_page: 100 };
+    this.studentApi.list(filters).subscribe({
       next: (response) => {
         this.students.set(response.data);
         this.studentTotal.set(response.meta.total);

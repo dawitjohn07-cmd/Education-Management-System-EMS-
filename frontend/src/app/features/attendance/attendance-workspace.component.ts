@@ -47,7 +47,7 @@ interface SchoolAttendanceReport {
         <section class="panel">
           <h2>School attendance report</h2>
           <form class="form-grid" (ngSubmit)="loadSchoolReport()">
-            <label>School<select name="reportSchool" [(ngModel)]="reportSchoolId" required><option [ngValue]="null">Choose a school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+            @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ assignedSchoolName() }}</strong></p> } @else { <label>School<select name="reportSchool" [(ngModel)]="reportSchoolId" required><option [ngValue]="null">Choose a school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
             <label>From date<input type="date" name="reportFrom" [(ngModel)]="reportFromDate" required></label>
             <label>To date<input type="date" name="reportTo" [(ngModel)]="reportToDate" required></label>
             <div><button type="submit" [disabled]="reportLoading() || !reportSchoolId">Load report</button></div>
@@ -80,7 +80,7 @@ interface SchoolAttendanceReport {
             @if (isTeacher()) {
               <label>Assigned section<select name="assignment" [(ngModel)]="assignmentKey" (ngModelChange)="assignmentChanged()"><option value="">Choose assignment</option>@for (assignment of assignments(); track assignment.section_id + ':' + assignment.subject_id) { <option [value]="key(assignment)">{{ assignment.grade }} · {{ assignment.school_class }} / {{ assignment.section }} · {{ assignment.subject }}</option> }</select></label>
             } @else {
-              <label>School<select name="schoolId" [(ngModel)]="schoolId" (ngModelChange)="loadOptions()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+              @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ assignedSchoolName() }}</strong></p> } @else { <label>School<select name="schoolId" [(ngModel)]="schoolId" (ngModelChange)="loadOptions()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
               @if (options(); as setup) { <label>Section<select name="sectionId" [(ngModel)]="sectionId" (ngModelChange)="loadRoster()"><option [ngValue]="null">Choose section</option>@for (schoolClass of setup.classes; track schoolClass.id) { @for (section of schoolClass.sections; track section.id) { <option [ngValue]="section.id">{{ schoolClass.grade_level.name }} · {{ schoolClass.name }} / {{ section.name }}</option> } }</select></label> }
             }
             <label>Date<input type="date" name="date" [(ngModel)]="attendanceDate" required></label>
@@ -125,6 +125,7 @@ export class AttendanceWorkspaceComponent {
   readonly isStudent = computed(() => this.hasRole('student'));
   readonly isParent = computed(() => this.hasRole('parent'));
   readonly canSchoolReport = computed(() => this.hasRole('record_officer') || this.isDirector());
+  readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
   readonly historyOnly = computed(() => this.isStudent() || this.isParent());
   readonly schools = computed(() => this.user()?.schools ?? []);
   readonly students = signal<StudentView[]>([]);
@@ -181,6 +182,8 @@ export class AttendanceWorkspaceComponent {
       this.loadOptions();
     }
   }
+
+  assignedSchoolName(): string { return this.schools()[0]?.name ?? 'Not assigned'; }
 
   refresh(): void {
     this.busy.set(true);

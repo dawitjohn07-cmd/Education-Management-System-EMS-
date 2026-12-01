@@ -15,7 +15,7 @@ import { RankingApiService, RankingResponse, RankingScope } from './ranking-api.
       @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
       <section class="panel filters">
-        <label>School<select name="school" [(ngModel)]="schoolId" (ngModelChange)="schoolChanged()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+        @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ schools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label>School<select name="school" [(ngModel)]="schoolId" (ngModelChange)="schoolChanged()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
         @if (options(); as setup) {
           <label>Academic year<select name="year" [(ngModel)]="yearId" (ngModelChange)="yearChanged()"><option [ngValue]="null">Choose year</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label>
           <label>Scope<select name="scope" [(ngModel)]="scope" (ngModelChange)="scopeChanged()"><option value="section">Section</option><option value="class">Class</option><option value="grade_level">Grade level</option><option value="school">Whole school</option></select></label>
@@ -46,6 +46,7 @@ export class RankingWorkspaceComponent {
   private readonly studentsApi = inject(StudentApiService);
   private readonly api = inject(RankingApiService);
   readonly schools = computed(() => this.auth.currentUser()?.schools ?? []);
+  readonly isRecordOfficer = computed(() => this.auth.currentUser()?.roles.includes('record_officer') ?? false);
   readonly options = signal<AcademicOptions | null>(null);
   readonly result = signal<RankingResponse | null>(null);
   readonly busy = signal(false);

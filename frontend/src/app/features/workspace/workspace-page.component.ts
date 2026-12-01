@@ -32,7 +32,7 @@ interface AttendanceSummaryPage {
           <header class="topbar"><div><span class="breadcrumb">Workspace</span><span class="breadcrumb-separator">/</span><strong>Overview</strong></div><div class="topbar-actions"><span class="today-label">{{ today | date:'EEEE, d MMMM' }}</span><a routerLink="/account/profile" class="profile-shortcut"><span class="user-avatar small-avatar">{{ initials(user.name) }}</span><span>My profile</span></a></div></header>
           <div class="dashboard-content">
             <section class="welcome-banner">
-              <div class="welcome-copy"><p class="eyebrow">{{ primaryRole(user.roles) }} workspace</p><h1>Good to see you, {{ firstName(user.name) }}.</h1><p>Your school tools and updates, organized in one place.</p><div class="role-list" aria-label="Assigned roles">@for (role of user.roles; track role) { <span>{{ roleLabel(role) }}</span> }</div></div>
+              <div class="welcome-copy"><p class="eyebrow">{{ primaryRole(user.roles) }} workspace</p><h1>Good to see you, {{ firstName(user.name) }}.</h1><p>Your school tools and updates, organized in one place.</p>@if (user.roles.includes('record_officer')) { <p class="assigned-school">Assigned school: <strong>{{ user.schools?.[0]?.name ?? 'No school assigned' }}</strong></p> }<div class="role-list" aria-label="Assigned roles">@for (role of user.roles; track role) { <span>{{ roleLabel(role) }}</span> }</div></div>
               <div class="welcome-art" aria-hidden="true"><span class="welcome-orbit orbit-outer"></span><span class="welcome-orbit orbit-inner"></span><span class="welcome-book">✦</span><span class="welcome-spark spark-one">✳</span><span class="welcome-spark spark-two">✦</span></div>
             </section>
 
@@ -135,7 +135,7 @@ export class WorkspacePageComponent {
         attendance: this.http.get<AttendanceSummaryPage>(`${environment.apiUrl}/attendance/sessions`, { params: { status: 'submitted', per_page: 1 } }),
       }).subscribe({
         next: (data) => this.finishDashboard([
-          { label: 'Student records', value: data.students.meta.total, detail: 'Records in your actively assigned schools.' },
+          { label: 'Student records', value: data.students.meta.total, detail: `Records at ${user.schools?.[0]?.name ?? 'your assigned school'}.` },
           { label: 'Result batches to review', value: data.results.meta.total, detail: 'Submitted assessments in your authorized review scope.' },
           { label: 'Attendance sessions to review', value: data.attendance.meta.total, detail: 'Submitted sessions in your authorized schools.' },
           { label: 'Timetable entries', value: data.schedules.meta.total, detail: 'Schedule entries in your authorized schools.' },

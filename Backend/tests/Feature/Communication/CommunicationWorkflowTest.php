@@ -22,6 +22,18 @@ class CommunicationWorkflowTest extends TestCase
         $this->seed(EmsAccessControlSeeder::class);
     }
 
+    public function test_notifications_response_contains_an_iterable_page_inside_the_data_envelope(): void
+    {
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/notifications')
+            ->assertOk()
+            ->assertJsonCount(0, 'data.data');
+
+        $this->assertIsArray($response->json('data.data'));
+    }
+
     public function test_teacher_can_message_assigned_student_and_only_participants_can_read_it(): void
     {
         $scenario = $this->createAttendanceScenario();

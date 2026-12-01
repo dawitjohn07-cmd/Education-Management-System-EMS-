@@ -115,7 +115,7 @@ import { StudentApiService, AcademicOptions } from '../students/student-api.serv
         @if (!reportSchools().length && !reportOptionsLoading()) { <p class="empty">No active school membership is available for class reports.</p> }
         @if (reportSchools().length) {
           <form class="form-grid" (ngSubmit)="exportReport()">
-            <label>School<select name="reportSchool" [(ngModel)]="report.school_id" (ngModelChange)="reportSchoolChanged($event)" required><option [ngValue]="null">Choose a school</option>@for (school of reportSchools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+            @if (isRecordOfficer() || reportSchools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ reportSchools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label>School<select name="reportSchool" [(ngModel)]="report.school_id" (ngModelChange)="reportSchoolChanged($event)" required><option [ngValue]="null">Choose a school</option>@for (school of reportSchools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
             <label>Academic year<select name="reportYear" [(ngModel)]="report.academic_year_id" (ngModelChange)="reportYearChanged()" [disabled]="!reportAcademicOptions()" required><option [ngValue]="null">Choose an academic year</option>@for (year of reportAcademicOptions()?.academic_years ?? []; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label>
             @if (selectedSchoolReportYear()?.terms?.length) { <label>Term (optional)<select name="reportTerm" [(ngModel)]="report.term_id"><option [ngValue]="null">All terms</option>@for (term of selectedSchoolReportYear()?.terms ?? []; track term.id) { <option [ngValue]="term.id">{{ term.name }}</option> }</select></label> }
             @if (reportSections().length) { <label>Section (optional)<select name="reportSection" [(ngModel)]="report.section_id"><option [ngValue]="null">All sections</option>@for (section of reportSections(); track section.id) { <option [ngValue]="section.id">{{ section.label }}</option> }</select></label> }
@@ -153,6 +153,7 @@ export class AssessmentWorkspaceComponent {
   readonly reportAcademicOptions = signal<AcademicOptions | null>(null);
   readonly isTeacher = computed(() => this.hasRole('teacher'));
   readonly isDirector = computed(() => this.hasRole('director'));
+  readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
   readonly isStudent = computed(() => this.hasRole('student'));
   readonly isParent = computed(() => this.hasRole('parent'));
   readonly canReport = computed(() => this.hasRole('record_officer') || this.isDirector());

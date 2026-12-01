@@ -15,7 +15,7 @@ import { ExamScheduleApiService, ExamSchedulePayload, ExamScheduleView } from '.
       @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
       @if (busy()) { <p role="status">Loading exam schedule…</p> }
-      @if (canManage() || canReview()) { <section class="panel filters"><label>School<select name="school" [(ngModel)]="schoolId" (ngModelChange)="schoolChanged()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+      @if (canManage() || canReview()) { <section class="panel filters">@if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ schools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label>School<select name="school" [(ngModel)]="schoolId" (ngModelChange)="schoolChanged()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
         @if (canManage() && options(); as setup) {
           <form class="form-grid" (ngSubmit)="save(setup)">
             <label>Academic year<select name="year" [(ngModel)]="draft.academic_year_id" (ngModelChange)="yearChanged()" required><option [ngValue]="null">Choose year</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label>
@@ -51,6 +51,7 @@ export class ExamScheduleWorkspaceComponent {
   private readonly api = inject(ExamScheduleApiService);
   private readonly user = computed(() => this.auth.currentUser());
   readonly schools = computed(() => this.user()?.schools ?? []);
+  readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
   readonly canManage = computed(() => this.hasRole('record_officer'));
   readonly canReview = computed(() => this.hasRole('director'));
   readonly entries = signal<ExamScheduleView[]>([]);

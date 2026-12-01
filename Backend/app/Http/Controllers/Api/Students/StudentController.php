@@ -14,7 +14,9 @@ use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\StudentParent;
 use App\Models\User;
+use App\Services\InitialAccountPasswordDelivery;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -39,7 +41,9 @@ class StudentController extends Controller
         );
 
         $filters = $request->validate([
-            'school_id' => ['sometimes', 'integer', 'exists:schools,id'],
+            'school_id' => $user->hasRole('record_officer')
+                ? ['prohibited']
+                : ['sometimes', 'integer', 'exists:schools,id'],
             'academic_year_id' => ['sometimes', 'integer', 'exists:academic_years,id'],
             'section_id' => ['sometimes', 'integer', 'exists:sections,id'],
             'search' => ['sometimes', 'string', 'max:120'],
@@ -48,7 +52,11 @@ class StudentController extends Controller
 
         $students = Student::query()
             ->visibleTo($user)
-            ->when(isset($filters['school_id']), fn (Builder $query) => $query->where('school_id', $filters['school_id']))
+            ->when(
+                $user->hasRole('record_officer'),
+                fn (Builder $query) => $query->where('students.school_id', $this->recordOfficerSchoolId($user)),
+                fn (Builder $query) => $query->when(isset($filters['school_id']), fn (Builder $filterQuery) => $filterQuery->where('school_id', $filters['school_id'])),
+            )
             ->when(
                 isset($filters['academic_year_id']) || isset($filters['section_id']),
                 fn (Builder $query) => $query->whereHas('enrollments', function (Builder $enrollmentQuery) use ($filters): void {
@@ -63,7 +71,7 @@ class StudentController extends Controller
                     ->orWhere('first_name', 'ilike', $term)
                     ->orWhere('last_name', 'ilike', $term);
             }))
-            ->with(['enrollments' => fn (Builder $query) => $query
+            ->with(['enrollments' => fn (HasMany $query) => $query
                 ->where('status', 'active')
                 ->with(['academicYear', 'schoolClass', 'section'])])
             ->orderBy('last_name')
@@ -149,13 +157,22 @@ class StudentController extends Controller
         }, 'ems-school-student-roster.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, InitialAccountPasswordDelivery $passwordDelivery): JsonResponse
     {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        $schoolId = $this->recordOfficerSchoolId($user);
         $validated = $request->validate([
-            'school_id' => ['required', 'integer', 'exists:schools,id'],
+            'school_id' => ['prohibited'],
+            'role' => ['prohibited'],
+            'roles' => ['prohibited'],
+            'school_scope' => ['prohibited'],
+            'school_ids' => ['prohibited'],
+            'region_id' => ['prohibited'],
+            'access_level' => ['prohibited'],
             'registration_number' => [
                 'required', 'string', 'max:80',
-                Rule::unique('students', 'registration_number')->where('school_id', $request->integer('school_id')),
+                Rule::unique('students', 'registration_number')->where('school_id', $schoolId),
             ],
             'first_name' => ['required', 'string', 'max:120'],
             'middle_name' => ['nullable', 'string', 'max:120'],
@@ -179,18 +196,15 @@ class StudentController extends Controller
             'parent_accounts.*.relationship' => ['nullable', 'string', 'max:50'],
             'parent_accounts.*.is_primary_contact' => ['sometimes', 'boolean'],
         ]);
-        $user = $request->user();
-        abort_unless($user instanceof User, 401);
-        Gate::authorize('create', [Student::class, (int) $validated['school_id']]);
+        Gate::authorize('create', [Student::class, $schoolId]);
         $this->assertEnrollmentMatchesSchool(
-            (int) $validated['school_id'],
+            $schoolId,
             (int) $validated['academic_year_id'],
             (int) $validated['school_class_id'],
             (int) $validated['section_id'],
         );
 
-        $initialCredentials = [];
-        $student = DB::transaction(function () use ($validated, $user, &$initialCredentials): Student {
+        $student = DB::transaction(function () use ($validated, $user, $schoolId, $passwordDelivery): Student {
             $studentUser = null;
             if (! empty($validated['student_account_email'])) {
                 $temporaryPassword = Str::password(32);
@@ -198,21 +212,18 @@ class StudentController extends Controller
                     'name' => trim($validated['first_name'].' '.($validated['middle_name'] ?? '').' '.$validated['last_name']),
                     'email' => mb_strtolower($validated['student_account_email']),
                     'password' => $temporaryPassword,
+                    'temporary_password' => null,
                     'is_active' => true,
                     'must_change_password' => true,
                 ]);
                 $studentRole = Role::query()->where('name', 'student')->firstOrFail();
                 $studentUser->roles()->attach($studentRole);
-                $initialCredentials[] = [
-                    'account_type' => 'student',
-                    'email' => $studentUser->email,
-                    'temporary_password' => $temporaryPassword,
-                ];
+                $passwordDelivery->send($studentUser, $temporaryPassword);
             }
 
             $student = Student::query()->create([
                 'user_id' => $studentUser?->id,
-                'school_id' => $validated['school_id'],
+                'school_id' => $schoolId,
                 'registration_number' => $validated['registration_number'],
                 'first_name' => $validated['first_name'],
                 'middle_name' => $validated['middle_name'] ?? null,
@@ -246,7 +257,7 @@ class StudentController extends Controller
                     'subject_user_id' => $studentUser->id,
                     'subject_email' => $studentUser->email,
                     'action' => 'account.created',
-                    'new_values' => ['role' => 'student', 'school_id' => (int) $validated['school_id'], 'student_id' => (int) $student->id],
+                    'new_values' => ['role' => 'student', 'school_id' => $schoolId, 'student_id' => (int) $student->id],
                 ]);
             }
 
@@ -256,6 +267,7 @@ class StudentController extends Controller
                     'name' => trim($parentAccount['first_name'].' '.$parentAccount['last_name']),
                     'email' => mb_strtolower($parentAccount['email']),
                     'password' => $temporaryPassword,
+                    'temporary_password' => null,
                     'is_active' => true,
                     'must_change_password' => true,
                 ]);
@@ -271,18 +283,14 @@ class StudentController extends Controller
                     'relationship' => $parentAccount['relationship'] ?? null,
                     'is_primary_contact' => $parentAccount['is_primary_contact'] ?? false,
                 ]);
-                $initialCredentials[] = [
-                    'account_type' => 'parent',
-                    'email' => $parentUser->email,
-                    'temporary_password' => $temporaryPassword,
-                ];
+                $passwordDelivery->send($parentUser, $temporaryPassword);
                 AccountAuditEvent::query()->create([
                     'actor_user_id' => $user->id,
                     'actor_label' => $user->email,
                     'subject_user_id' => $parentUser->id,
                     'subject_email' => $parentUser->email,
                     'action' => 'account.created',
-                    'new_values' => ['role' => 'parent', 'school_id' => (int) $validated['school_id'], 'student_id' => (int) $student->id],
+                    'new_values' => ['role' => 'parent', 'school_id' => $schoolId, 'student_id' => (int) $student->id],
                 ]);
             }
 
@@ -290,7 +298,7 @@ class StudentController extends Controller
         });
 
         return (new StudentResource($student))
-            ->additional(['initial_credentials' => $initialCredentials])
+            ->additional(['message' => 'Student registered. If student or parent accounts were created, their initial passwords were emailed directly to those account holders.'])
             ->response()
             ->setStatusCode(201);
     }
@@ -372,6 +380,15 @@ class StudentController extends Controller
     private function safeCsvCell(string $value): string
     {
         return preg_match('/^[=+\-@\t\r]/', $value) === 1 ? "'".$value : $value;
+    }
+
+    private function recordOfficerSchoolId(User $user): int
+    {
+        abort_unless($user->hasRole('record_officer'), 403);
+        $schoolIds = $user->schools()->wherePivot('status', 'active')->pluck('schools.id');
+        abort_unless($schoolIds->count() === 1, 403, 'Your account must have exactly one active school assignment.');
+
+        return (int) $schoolIds->first();
     }
 
     private function assertEnrollmentMatchesSchool(int $schoolId, int $yearId, int $classId, int $sectionId): void

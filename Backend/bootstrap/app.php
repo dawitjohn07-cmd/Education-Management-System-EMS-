@@ -1,9 +1,9 @@
 <?php
 
+use App\Http\Middleware\EnforceRoleDataScope;
 use App\Http\Middleware\EnsureUserHasPermission;
 use App\Http\Middleware\EnsureUserHasRole;
 use App\Http\Middleware\RequireFirstLoginPasswordChange;
-use App\Http\Middleware\RestrictSystemAdminToAccountAccess;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -22,7 +22,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'role' => EnsureUserHasRole::class,
             'permission' => EnsureUserHasPermission::class,
             'password.setup' => RequireFirstLoginPasswordChange::class,
-            'system-admin.scope' => RestrictSystemAdminToAccountAccess::class,
+            'role.data-scope' => EnforceRoleDataScope::class,
+            'system-admin.scope' => EnforceRoleDataScope::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

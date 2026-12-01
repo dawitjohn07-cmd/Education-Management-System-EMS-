@@ -29,13 +29,20 @@ export interface StudentView {
   enrollments: StudentEnrollmentView[];
 }
 
-export interface InitialAccountCredential {
-  account_type: 'student' | 'parent';
+export type StudentRegistrationResponse = ApiEnvelope<StudentView> & { message: string };
+
+export interface TeacherAccountDraft {
+  name: string;
   email: string;
-  temporary_password: string;
+  first_name: string;
+  last_name: string;
+  employee_number: string;
 }
 
-export type StudentRegistrationResponse = ApiEnvelope<StudentView> & { initial_credentials: InitialAccountCredential[] };
+export interface TeacherAccountResponse {
+  data: TeacherAccountDraft & { id: number; school_id: number; must_change_password: boolean };
+  message: string;
+}
 
 export interface AcademicOptions {
   school: { id: number; name: string };
@@ -61,6 +68,8 @@ export interface AcademicOptions {
     sections: Array<{ id: number; name: string; capacity: number | null }>;
   }>;
 }
+
+export type TransferAcademicOptions = Pick<AcademicOptions, 'school' | 'academic_years' | 'grade_levels' | 'classes'>;
 
 export interface ApiEnvelope<T> { data: T; }
 export interface PageEnvelope<T> { data: T[]; meta: { current_page: number; last_page: number; total: number }; }
@@ -107,6 +116,10 @@ export class StudentApiService {
     return this.http.post<StudentRegistrationResponse>(`${this.api}/students`, payload);
   }
 
+  createTeacherAccount(payload: TeacherAccountDraft): Observable<TeacherAccountResponse> {
+    return this.http.post<TeacherAccountResponse>(`${this.api}/teachers`, payload);
+  }
+
   update(id: number, payload: Record<string, unknown>): Observable<ApiEnvelope<StudentView>> {
     return this.http.put<ApiEnvelope<StudentView>>(`${this.api}/students/${id}`, payload);
   }
@@ -129,6 +142,14 @@ export class StudentApiService {
 
   mobility(): Observable<PageEnvelope<MobilityRequestView>> {
     return this.http.get<PageEnvelope<MobilityRequestView>>(`${this.api}/student-mobility`);
+  }
+
+  transferDestinations(): Observable<ApiEnvelope<Array<{ id: number; name: string }>>> {
+    return this.http.get<ApiEnvelope<Array<{ id: number; name: string }>>>(`${this.api}/student-mobility/destinations`);
+  }
+
+  transferAcademicOptions(schoolId: number): Observable<ApiEnvelope<TransferAcademicOptions>> {
+    return this.http.get<ApiEnvelope<TransferAcademicOptions>>(`${this.api}/student-mobility/destinations/${schoolId}/academic-options`);
   }
 
   promote(id: number, payload: Record<string, unknown>): Observable<ApiEnvelope<MobilityRequestView>> {

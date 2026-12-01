@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { Observable } from 'rxjs';
+import { map, Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 
 export interface EmsAnnouncement {
@@ -30,6 +30,7 @@ export interface CommunicationRecipient { id: number; name: string; role: string
 export interface EmsNotification { id: string; data: Record<string, unknown>; read_at: string | null; created_at: string; }
 export interface CommunicationEnvelope<T> { data: T; }
 export interface CommunicationPage<T> { data: T[]; meta: { total: number; current_page: number; last_page: number }; }
+export interface CommunicationNotificationPage<T> { data: T[]; }
 
 @Injectable({ providedIn: 'root' })
 export class CommunicationApiService {
@@ -60,8 +61,9 @@ export class CommunicationApiService {
     return this.http.post<{ message: string }>(`${this.api}/messages/${id}/read`, {});
   }
 
-  notifications(): Observable<CommunicationPage<EmsNotification>> {
-    return this.http.get<CommunicationPage<EmsNotification>>(`${environment.apiUrl}/notifications`);
+  notifications(): Observable<EmsNotification[]> {
+    return this.http.get<CommunicationEnvelope<CommunicationNotificationPage<EmsNotification>>>(`${environment.apiUrl}/notifications`)
+      .pipe(map((response) => response.data.data));
   }
 
   markNotificationRead(id: string): Observable<{ message: string }> {
