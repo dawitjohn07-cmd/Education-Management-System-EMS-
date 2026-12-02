@@ -56,6 +56,7 @@ export interface ParentRegistrationStudentOption {
 }
 
 export interface ParentAccountRegistrationDraft {
+  student_ids: number[];
   first_name: string;
   last_name: string;
   email: string;
@@ -66,7 +67,7 @@ export interface ParentAccountRegistrationDraft {
 export interface ParentAccountRegistrationResponse {
   data: {
     id: number;
-    student_id: number;
+    student_ids: number[];
     first_name: string;
     last_name: string;
     email: string;
@@ -196,11 +197,8 @@ export class StudentApiService {
     return this.http.post<StudentRegistrationResponse>(`${this.api}/students`, payload);
   }
 
-  registerParentAccount(
-    studentId: number,
-    payload: ParentAccountRegistrationDraft,
-  ): Observable<ParentAccountRegistrationResponse> {
-    return this.http.post<ParentAccountRegistrationResponse>(`${this.api}/students/${studentId}/parents`, payload);
+  registerParentAccount(payload: ParentAccountRegistrationDraft): Observable<ParentAccountRegistrationResponse> {
+    return this.http.post<ParentAccountRegistrationResponse>(`${this.api}/students/parents`, payload);
   }
 
   schoolParents(): Observable<ApiEnvelope<ManagedParentAccount[]>> {

@@ -6,6 +6,9 @@ h1 { margin-bottom: 0; font-size: clamp(1.7rem, 4vw, 2.25rem); letter-spacing: -
 h2 { margin-bottom: 1rem; font-size: 1.2rem; }
 .eyebrow { margin: 0 0 .4rem; color: #155eef; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .panel { margin: 1rem 0; padding: clamp(1.1rem, 3vw, 1.6rem); border: 1px solid #e6ebf3; border-radius: 1rem; background: #fff; box-shadow: 0 8px 24px #253c6208; }
+.student-quick-actions { display: flex; flex-wrap: wrap; gap: .65rem; margin: 1rem 0; }
+.student-quick-actions a { display: inline-flex; align-items: center; padding: .65rem .9rem; border: 1px solid #dce2ec; border-radius: .62rem; background: #fff; color: #3158dc; font-size: .86rem; font-weight: 680; text-decoration: none; }
+.student-quick-actions a:hover { border-color: #3158dc; background: #f5f7ff; }
 .filters, .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 label { display: grid; gap: .4rem; color: #344054; font-size: .88rem; font-weight: 600; }

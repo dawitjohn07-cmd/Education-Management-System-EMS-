@@ -299,7 +299,7 @@ sequenceDiagram
 - Login is handled by the Laravel `web` session guard after Sanctum's stateful middleware recognizes the first-party SPA request.
 - The backend verifies the password and rejects an inactive account. It regenerates the session after login.
 - The Angular app calls `/sanctum/csrf-cookie` before login and password-reset submissions. Its credential interceptor sends cookies and the XSRF header for API requests.
-- Public self-registration is not available. A System Admin creates and manages staff accounts, including teachers. A Record Officer manages student, parent, and teacher accounts only within the assigned school. Student registration and parent registration are separate: the parent workflow links existing unlinked students, while student registration creates no parent account or link.
+- Public self-registration is not available. A System Admin manages authorized staff accounts, but cannot manage teachers, students, or parents. A Record Officer manages student, parent, and teacher accounts only within the assigned school. Student registration and parent registration are separate: the parent workflow links one or more existing unlinked students, while student registration creates no parent account or link. Each student may be linked to only one parent account.
 - Newly created accounts are required to set their own password before normal EMS use. The backend middleware allows only the necessary current-user/password/logout operations during this step.
 - Password reset and email verification routes are provided. Authentication endpoints are rate limited in the API route definitions.
 - Logout ends the session, invalidates it, and regenerates the CSRF token.

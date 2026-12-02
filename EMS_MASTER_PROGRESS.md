@@ -1988,14 +1988,77 @@ Created [EMS_REQUIREMENTS_DECISIONS.md](D:/EMS/EMS_REQUIREMENTS_DECISIONS.md) to
 
 - The Record Officer `teachers.manage` permission is included in `EmsAccessControlSeeder` and is seeded by the feature tests. The seeder was not run against the active application database; apply it to the intended database before using the new teacher-management endpoints there. Existing record data and the active database were not modified in this work.
 
-## Approved account and parent-link decision update — 2026-12-02
+## Historical account and parent-link decision update — superseded by the later 2026-12-02 correction
 
-This section records the user's latest requirements and supersedes earlier statements in this progress history that excluded teachers from System Admin account management or bundled parent creation/linking into student registration.
+This earlier section is retained for history. Its statement allowing System Admin teacher management was corrected later on 2026-12-02 and is not current policy.
 
-- System Admin may create and manage teacher accounts as staff accounts. Record Officers may also create, edit, and delete teacher accounts within their one assigned school. System Admin remains limited to account/access work and must not gain academic data, result, attendance, or approval access.
+- System Admin teacher-account management was stated here historically; the latest approved policy explicitly prohibits it. Record Officers manage teacher accounts in their own school. System Admin remains excluded from academic records, results, attendance, and approvals.
 - Student registration and parent registration are separate forms and workflows. Student registration collects student/enrollment data only and creates no parent account or relationship.
 - At parent registration, a Record Officer may select one or more existing students from the officer's assigned school who have no linked parent account. One parent may link to multiple students; each student may have at most one linked parent.
 - The backend must enforce school scope and the one-parent-per-student rule independently of the UI, including against concurrent registration/link requests. Adding students to an existing parent preserves that parent's existing links. A linked student must not be offered for another parent.
-- The reported UI error `The route api/schools/5/parents could not be found.` remains an implementation/runtime issue to diagnose by comparing the Angular request with registered Laravel routes. The approved rule does not authorize trusting a school ID from the browser.
-- This documentation-only update does not verify that the current source implements the latest rules. The route integration, role restrictions, parent link cardinality, visible Record Officer controls, and tests remain to be reviewed and verified. No code, migration, environment, database, or volume was changed for this update.
+- At the time of this historical note, the route mismatch and source behavior were not yet checked. The latest implementation and reconciliation are recorded in the section below.
+
+## Latest account-management correction and implementation — 2026-12-02
+
+This section is authoritative over earlier notes in this history that said System Admin could manage teachers.
+
+- System Admin accounts are limited to authorized non-teacher staff account and access management. They cannot create, edit, deactivate, or delete teacher, student, or parent accounts. Existing System Admin academic-data restrictions remain.
+- Record Officers can manage students, parents, and teachers in their single active assigned school. The UI shows their assigned school as a label; controller operations use the authenticated assignment and prohibit client-supplied school, role, and regional scope fields.
+- Parent registration is a separate form and endpoint from student registration. It offers only active, unlinked students at the assigned school, accepts multiple selected students for a single parent account, and rejects an already-linked or out-of-school student. Selected student rows are locked during registration. A new additive migration preflights for existing duplicate student links and adds `parent_student_student_id_unique` on `parent_student.student_id` to enforce one parent per student while retaining the existing `(parent_id, student_id)` key that supports multiple students per parent.
+- The migration changes only the existing `parent_student` table by adding that unique index; rollback drops only the new index. Existing duplicate links must be reviewed before applying the migration.
+- Angular parent registration posts to `/api/students/parents`. For compatibility with the older `/api/schools/{id}/parents` request reported by the user, added authorized GET and POST aliases. Both verify that the path school equals the authenticated Record Officer's one assigned school; parent creation still derives the school and student scope server-side. Cross-school requests return 404.
+- Added page shortcuts for student registration, teacher account creation, and the separate Parent accounts page. Student registration remains visible while school options load or fail and offers a retry. The teacher submit button now clearly stays disabled until its required fields are valid.
+- The screenshot's menu hint differs from the current source hint, indicating the browser may still be serving an older frontend view. A hard refresh/restart of only the existing frontend service may be needed after these source changes.
+- Teacher account creation requires `teachers.create`; teacher listing/edit/delete require `teachers.manage`. `EmsAccessControlSeeder` defines and grants both to Record Officers. Whether those grants are present in the running `ems_database` was not verified; an API 403 on teacher requests means this seeder must be applied after confirming the live database identity.
+
+### Files changed in this increment
+
+- Backend: `Backend/app/Http/Controllers/Api/AccountManagementController.php`, `Backend/app/Http/Controllers/Api/Students/StudentController.php`, `Backend/routes/api.php`, `Backend/database/migrations/2026_12_02_000001_limit_parent_student_to_one_parent.php`, `Backend/tests/Feature/Auth/AuthAccountWorkflowTest.php`, and `Backend/tests/Feature/Students/StudentOperationsTest.php`.
+- Frontend: `frontend/src/app/app.ts`, `frontend/src/app/features/admin/account-management.component.ts`, `frontend/src/app/features/admin/account-management.service.ts`, `frontend/src/app/features/students/student-api.service.ts`, `frontend/src/app/features/students/student-parent-registration.component.ts`, and `frontend/src/app/features/students/student-registration-workflows.spec.ts`.
+- Documentation: `EMS_REQUIREMENTS_DECISIONS.md`, `EMS_REQUIREMENTS_AUDIT.md`, `EMS_ROLE_GUIDE.md`, `EMS_INTERNSHIP_REPORT.md`, `EMS_FINAL_COMPLETION_REPORT.md`, and this progress file. Earlier contradictory statements are marked as historical/superseded where applicable.
+
+### Verification status
+
+- Docker CLI is installed, but this Codex session still receives `permission denied` for `npipe:////./pipe/dockerDesktopLinuxEngine`; backend runtime tests and test-database identity/schema checks could not run.
+- Local PHP 8.5, Pint, Node.js 26, npm, and Angular CLI are available. PHP syntax checks passed for the six changed backend PHP files; Pint passed for the selected changed PHP files; `git diff --check` passed (Git emitted only line-ending conversion warnings).
+- Angular workflow tests passed: **1 test file, 6 tests**. Angular production build passed: **application bundle generation complete**, output at `frontend/dist/ems`.
+- Local read-only Laravel route listings confirmed `POST api/students/parents` and the compatibility `GET|POST api/schools/{school}/parents` routes. Backend feature tests still require the Docker test database and could not run.
+- Backend feature tests were not run because they must target `ems_test_database` and this session cannot reach the existing Docker/PostgreSQL environment. No migration or database operation was run.
+- Do not apply the new migration to `ems_database`. Before applying it to `ems_test_database`, verify that database identity and review duplicates with `SELECT student_id, COUNT(*) FROM parent_student GROUP BY student_id HAVING COUNT(*) > 1;`.
+
+### Safe verification commands for the existing Docker session
+
+From PowerShell at `D:\EMS`, verify the exact database identity before applying the migration or running backend tests:
+
+```powershell
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan tinker --execute "dump(DB::selectOne('select current_database() as database_name')->database_name);"
+```
+
+Proceed only if that prints exactly `ems_test_database`. Check for pre-existing multi-parent student links with this read-only query:
+
+```powershell
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan tinker --execute "dump(DB::select('select student_id, count(*) as parent_count from parent_student group by student_id having count(*) > 1'));"
+```
+
+If any duplicate rows are returned, stop and review the links before attempting the migration. If none exist and migration status is appropriate, apply only the additive migration to the confirmed test database:
+
+```powershell
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan migrate --database=pgsql --path=database/migrations/2026_12_02_000001_limit_parent_student_to_one_parent.php --force
+```
+
+Then run focused and full backend verification against the test database:
+
+```powershell
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan test --compact tests/Feature/Auth/AuthAccountWorkflowTest.php tests/Feature/Students/StudentOperationsTest.php
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= backend php artisan test --compact
+```
+
+The teacher permission seeder is for the running application database, so confirm its identity separately before applying it. Only proceed if it prints exactly `ems_database`:
+
+```powershell
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_database -e DB_URL= backend php artisan tinker --execute "dump(DB::selectOne('select current_database() as database_name')->database_name);"
+docker compose exec -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_database -e DB_URL= backend php artisan db:seed --class=EmsAccessControlSeeder --force
+```
+
+After the frontend source is visible, reload the browser with `Ctrl+F5`. If its navigation still shows the older hint, restart only the frontend service from `D:\EMS` with `docker compose restart frontend`; this does not recreate containers or volumes.
 

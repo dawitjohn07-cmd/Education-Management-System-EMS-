@@ -167,6 +167,7 @@ class StudentController extends Controller
         $students = Student::query()
             ->where('school_id', $schoolId)
             ->where('status', 'active')
+            ->whereDoesntHave('parents')
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->orderBy('registration_number')
@@ -206,6 +207,29 @@ class StudentController extends Controller
             ->map(fn (StudentParent $parent): array => $this->parentAccountPayload($parent));
 
         return response()->json(['data' => $parents]);
+    }
+
+    public function schoolParentsAtSchool(School $school, Request $request): JsonResponse
+    {
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401);
+        abort_unless($actor->hasRole('record_officer') && $actor->hasPermissionTo('students.manage'), 403);
+        abort_unless((int) $school->id === $this->recordOfficerSchoolId($actor), 404);
+
+        return $this->schoolParents($request);
+    }
+
+    public function storeParentAccountAtSchool(
+        School $school,
+        Request $request,
+        InitialAccountPasswordDelivery $passwordDelivery,
+    ): JsonResponse {
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401);
+        abort_unless($actor->hasRole('record_officer') && $actor->hasPermissionTo('students.manage'), 403);
+        abort_unless((int) $school->id === $this->recordOfficerSchoolId($actor), 404);
+
+        return $this->storeParentAccount($request, $passwordDelivery);
     }
 
     public function updateSchoolParent(Request $request, StudentParent $parent): JsonResponse
@@ -298,7 +322,6 @@ class StudentController extends Controller
 
     public function storeParentAccount(
         Request $request,
-        Student $student,
         InitialAccountPasswordDelivery $passwordDelivery,
     ): JsonResponse {
         $actor = $request->user();
@@ -307,7 +330,6 @@ class StudentController extends Controller
 
         $schoolId = $this->recordOfficerSchoolId($actor);
         Gate::authorize('create', [Student::class, $schoolId]);
-        abort_unless((int) $student->school_id === $schoolId && $student->status === 'active', 404);
 
         $email = $request->input('email');
         if (is_string($email)) {
@@ -320,6 +342,8 @@ class StudentController extends Controller
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'phone' => ['nullable', 'string', 'max:40'],
             'relationship' => ['nullable', 'string', 'max:50'],
+            'student_ids' => ['required', 'array', 'min:1'],
+            'student_ids.*' => ['required', 'integer', 'distinct'],
             'student_id' => ['prohibited'],
             'school_id' => ['prohibited'],
             'school_ids' => ['prohibited'],
@@ -330,7 +354,29 @@ class StudentController extends Controller
             'roles' => ['prohibited'],
         ]);
 
-        $parent = DB::transaction(function () use ($actor, $passwordDelivery, $schoolId, $student, $validated): StudentParent {
+        $parent = DB::transaction(function () use ($actor, $passwordDelivery, $schoolId, $validated): StudentParent {
+            $studentIds = collect($validated['student_ids'])->map(fn ($id): int => (int) $id)->unique()->sort()->values();
+            $students = Student::query()
+                ->whereIn('id', $studentIds)
+                ->where('school_id', $schoolId)
+                ->where('status', 'active')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get(['id']);
+
+            if ($students->count() !== $studentIds->count()) {
+                abort(404, 'One or more selected students are unavailable in your assigned school.');
+            }
+
+            $alreadyLinkedStudentIds = DB::table('parent_student')
+                ->whereIn('student_id', $studentIds)
+                ->pluck('student_id');
+            if ($alreadyLinkedStudentIds->isNotEmpty()) {
+                throw ValidationException::withMessages([
+                    'student_ids' => ['One or more selected students already have a parent account. Refresh the eligible-student list and try again.'],
+                ]);
+            }
+
             $temporaryPassword = Str::password(32);
             $parentUser = User::query()->create([
                 'name' => trim($validated['first_name'].' '.$validated['last_name']),
@@ -348,10 +394,12 @@ class StudentController extends Controller
                 'last_name' => $validated['last_name'],
                 'phone' => $validated['phone'] ?? null,
             ]);
-            $parent->students()->attach($student->id, [
-                'relationship' => $validated['relationship'] ?? null,
-                'is_primary_contact' => true,
-            ]);
+            foreach ($studentIds as $studentId) {
+                $parent->students()->attach($studentId, [
+                    'relationship' => $validated['relationship'] ?? null,
+                    'is_primary_contact' => true,
+                ]);
+            }
 
             AccountAuditEvent::query()->create([
                 'actor_user_id' => $actor->id,
@@ -362,7 +410,7 @@ class StudentController extends Controller
                 'new_values' => [
                     'role' => 'parent',
                     'school_id' => $schoolId,
-                    'student_id' => (int) $student->id,
+                    'student_ids' => $studentIds->all(),
                 ],
             ]);
             $passwordDelivery->send($parentUser, $temporaryPassword);
@@ -373,12 +421,12 @@ class StudentController extends Controller
         return response()->json([
             'data' => [
                 'id' => (int) $parent->id,
-                'student_id' => (int) $student->id,
+                'student_ids' => $studentIds->all(),
                 'first_name' => $parent->first_name,
                 'last_name' => $parent->last_name,
                 'email' => $parent->user()->value('email'),
             ],
-            'message' => 'Parent account registered and linked to the selected student. The initial password was emailed directly to the parent.',
+            'message' => 'Parent account registered and linked to the selected students. The initial password was emailed directly to the parent.',
         ], 201);
     }
 

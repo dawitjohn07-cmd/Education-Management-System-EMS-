@@ -1,6 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { AssessmentAssignment } from '../assessments/assessment.models';
@@ -13,10 +14,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 @Component({
   selector: 'app-student-operations',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, RouterLink],
   template: `
     <main class="page">
       <header><div><p class="eyebrow">EMS school operations</p><h1>Students and classes</h1></div><button class="secondary" type="button" (click)="loadStudents()">Refresh</button></header>
+      @if (canRegister()) {
+        <nav class="student-quick-actions" aria-label="Student account actions">
+          <a class="secondary" href="#student-registration">Register student</a>
+          <a class="secondary" href="#teacher-accounts">Create teacher</a>
+          <a class="secondary" routerLink="/parent-registration">Register or manage parents</a>
+        </nav>
+      }
       @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
       @if (notice()) { <div class="notice success" role="status">{{ notice() }}</div> }
       @if (busy()) { <p role="status">Loading…</p> }
@@ -37,16 +45,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
       }
 
       @if (canRegister()) {
-        <section class="panel"><p class="eyebrow">School staff</p><h2>Create teacher account</h2>
-          <form class="form-grid" (ngSubmit)="saveTeacher()">
+        <section class="panel" id="teacher-accounts"><p class="eyebrow">School staff</p><h2>Create teacher account</h2>
+          <form class="form-grid" #teacherForm="ngForm" (ngSubmit)="saveTeacher()">
             <label>Full name<input name="teacher_name" [(ngModel)]="teacherDraft.name" maxlength="255" required></label>
             <label>Email<input name="teacher_email" type="email" [(ngModel)]="teacherDraft.email" maxlength="255" required></label>
             <label>First name<input name="teacher_first_name" [(ngModel)]="teacherDraft.first_name" maxlength="120" required></label>
             <label>Last name<input name="teacher_last_name" [(ngModel)]="teacherDraft.last_name" maxlength="120" required></label>
             <label>Employee number<input name="teacher_employee_number" [(ngModel)]="teacherDraft.employee_number" maxlength="80" required></label>
             <label>Phone (optional)<input name="teacher_phone" [(ngModel)]="teacherDraft.phone" maxlength="40"></label>
-            <div class="wide"><button type="submit" [disabled]="busy() || !selectedSchoolId">{{ editingTeacherId() === null ? 'Create teacher account' : 'Save teacher changes' }}</button> @if (editingTeacherId() !== null) { <button type="button" class="secondary" (click)="cancelTeacherEdit()" [disabled]="busy()">Cancel</button> }</div>
+            <div class="wide"><button type="submit" [disabled]="busy() || !selectedSchoolId || teacherForm.invalid">{{ editingTeacherId() === null ? 'Create teacher account' : 'Save teacher changes' }}</button> @if (editingTeacherId() !== null) { <button type="button" class="secondary" (click)="cancelTeacherEdit()" [disabled]="busy()">Cancel</button> }</div>
           </form>
+          @if (teacherForm.invalid) { <p class="help">Complete the required name, email, first name, last name, and employee number fields to enable the button.</p> }
           <p class="help">Your assigned school is set automatically. The teacher's initial password is emailed directly to them and is not shown to you.</p>
           <h3>Teacher accounts <small>{{ teachers().length }}</small></h3>
           @if (!teachers().length && !busy()) { <p class="empty">No teacher accounts are registered at this school.</p> }
@@ -54,8 +63,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
             @for (teacher of teachers(); track teacher.id) { <tr><td>{{ teacher.first_name }} {{ teacher.last_name }}</td><td>{{ teacher.email }}</td><td>{{ teacher.employee_number }}</td><td>{{ teacher.is_active ? 'Active' : 'Inactive' }}</td><td><button type="button" class="secondary" (click)="editTeacher(teacher)">Edit</button> <button type="button" class="secondary" (click)="deleteTeacher(teacher)" [disabled]="busy()">Delete</button></td></tr> }
           </tbody></table></div>
         </section>
-        @if (options(); as setup) {
-        <section class="panel"><p class="eyebrow">Record officer</p><h2>Register student and enroll for year</h2>
+        <section class="panel" id="student-registration"><p class="eyebrow">Record officer</p><h2>Register student and enroll for year</h2>
+          @if (options(); as setup) {
           <form class="form-grid" (ngSubmit)="register()">
             <label>Registration number<input name="registration_number" [(ngModel)]="registration.registration_number" maxlength="80" required></label>
             <label>First name<input name="first_name" [(ngModel)]="registration.first_name" maxlength="120" required></label>
@@ -70,8 +79,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
             <label>Student account email (optional)<input name="student_account_email" type="email" [(ngModel)]="registration.student_account_email" maxlength="255"></label>
             <div class="wide"><button type="submit" [disabled]="busy() || !selectedSchoolId">Register student and enroll</button></div>
           </form>
+          } @else {
+            @if (optionsLoading()) { <p role="status">Loading your assigned school's registration options…</p> }
+            @else { <p class="notice error" role="alert">{{ optionsError() || 'Student registration options could not be loaded.' }}</p><button type="button" class="secondary" (click)="loadSchoolOptions()">Retry loading registration options</button> }
+          }
         </section>
-        }
       }
 
       @if (editingStudent(); as student) {
@@ -142,6 +154,8 @@ export class StudentOperationsComponent {
   readonly studentCount = signal(0);
   readonly assignments = signal<AssessmentAssignment[]>([]);
   readonly options = signal<AcademicOptions | null>(null);
+  readonly optionsLoading = signal(false);
+  readonly optionsError = signal<string | null>(null);
   readonly enrollmentStudent = signal<StudentView | null>(null);
   readonly editingStudent = signal<StudentView | null>(null);
   readonly teachers = signal<ManagedTeacherAccount[]>([]);
@@ -323,17 +337,24 @@ export class StudentOperationsComponent {
 
   loadSchoolOptions(): void {
     if (!this.selectedSchoolId) return;
+    this.optionsLoading.set(true);
+    this.optionsError.set(null);
     this.busy.set(true);
     this.api.academicOptions(this.selectedSchoolId).subscribe({
       next: ({ data }) => {
         this.options.set(data);
+        this.optionsLoading.set(false);
         this.busy.set(false);
         this.filters.academic_year_id = data.academic_years.find((year) => year.is_current)?.id ?? null;
         this.classDraft.academic_year_id = this.filters.academic_year_id;
         this.loadStudents();
         if (this.isRecordOfficer()) this.loadTeachers();
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        this.optionsLoading.set(false);
+        this.optionsError.set(this.requestErrorMessage(error));
+        this.fail(error);
+      },
     });
   }
 
@@ -532,6 +553,10 @@ export class StudentOperationsComponent {
 
   private fail(error: unknown): void {
     this.busy.set(false);
+    this.error.set(this.requestErrorMessage(error));
+  }
+
+  private requestErrorMessage(error: unknown): string {
     let message = 'The request could not be completed.';
     if (error instanceof HttpErrorResponse && isRecord(error.error)) {
       const validationErrors = error.error['errors'];
@@ -548,6 +573,6 @@ export class StudentOperationsComponent {
         message = responseMessage;
       }
     }
-    this.error.set(message);
+    return message;
   }
 }

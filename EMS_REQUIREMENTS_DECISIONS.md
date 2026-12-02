@@ -1,6 +1,6 @@
 # EMS Requirements Decision Register
 
-Updated: 2026-11-29 (Africa/Addis_Ababa)
+Updated: 2026-12-02 (Africa/Addis_Ababa)
 
 ## Purpose and status
 
@@ -12,7 +12,7 @@ The original question and recommendation sections below are preserved as histori
 
 | Decision | Status | Accepted direction |
 |---|---|---|
-| D1 System Admin | Approved | Keep peer System Admin creation/promotion disabled. Bootstrap/recovery remains the only mechanism to establish another System Admin until separately authorized. Existing admins may manage other staff roles and scope. Preserve audit events, self-change denial, and last-active-admin protections. No separate owner account or reusable source password. |
+| D1 System Admin | Approved, refined 2026-12-02 | Keep peer System Admin creation/promotion disabled. Bootstrap/recovery remains the only mechanism to establish another System Admin until separately authorized. System Admins manage other staff accounts only and must not create, edit, deactivate, or delete teacher, student, or parent accounts. Preserve audit events, self-change denial, and last-active-admin protections. No separate owner account or reusable source password. |
 | D2 Promotion | Approved | A Record Officer may promote a student within their own school without Director approval. Preserve the source enrollment and history; record source/destination class, section, academic year, effective date, actor, and audit event. Reject duplicates and invalid destination years. A promotion is not a transfer. |
 | D3 Transfer | Approved to retain existing workflow | Keep current destination-school active-membership requirement for transfer requesters and Director review. Do not add source-only initiation or destination acceptance. A request must not change school ownership; preserve transfer history and school scope. Do not infer school ownership on a transfer date or report boundary. |
 | D4 Ranking | Approved interim; official policy open | Keep results provisional and staff-only. Use published marks; exclude students with incomplete eligible assessment results; missing, unpublished, or absent work is not zero. Do not assign formal tie ranks, publish/export official ranks, or expose preview ranks to students/parents. Cohort, official weighting, absence, and final publication rules remain open. |
@@ -247,14 +247,14 @@ The original question and recommendation sections below are preserved as histori
 - **Exam timetable workflow:** The user-reported test database migration and focused/full tests passed at the checkpoint listed above; this does not constitute production schema verification.
 - **System Admin separation:** System Admin account management is limited from academic data and approvals; no separate system owner or approval workflow should be introduced.
 
-### Account creation and parent-student linking — approved 2026-12-02
+### Historical account creation and parent-student linking — teacher-admin rule superseded later on 2026-12-02
 
 - Student registration and parent registration are separate workflows. Registering a student does not create a parent account or link a parent.
 - During the separate parent-registration workflow, a Record Officer selects one or more already-registered students who do not yet have a linked parent. The choices are limited to the officer's assigned school; school scope is derived and enforced by the backend, with no school selector.
 - One parent account may link to multiple students. Each student may link to at most one parent account. The backend must enforce this invariant, including concurrent requests; filtering the UI alone is insufficient.
 - Adding another student to an existing parent must preserve the parent's existing links. A student already linked to a parent must not be offered for another parent registration.
-- System Admins may create and manage teacher accounts as staff accounts. Record Officers may also create, edit, and delete teacher accounts within their assigned school, alongside student and parent account management there. Record Officers cannot assign roles or school/region scope.
-- This decision supersedes older wording in this register and other EMS documents that combined parent creation with student registration or excluded teachers from System Admin management. System Admin remains restricted from academic records, results, attendance, and approvals.
+- This historical section said System Admins may create/manage teachers; the later correction prohibits that. Current rule: System Admins cannot manage teachers, students, or parents. Record Officers may manage teachers, students, and parents within their assigned school and cannot assign roles or scope.
+- The separation of student and parent workflows and the parent-link cardinality remain approved. System Admin remains restricted from academic records, results, attendance, and approvals.
 - These are approved requirements, not verification that the current implementation satisfies them. No migration or database change is implied. The reported `api/schools/{id}/parents` route error still requires source and runtime diagnosis.
 
 ## Operational acceptance checks (not supervisor policy decisions)
@@ -264,6 +264,16 @@ The original question and recommendation sections below are preserved as histori
 3. Verify migration status and schema for the intended deployment database separately. `ems_test_database` verification does not prove the state of `ems_database`; do not apply migrations to the latter without explicit authorization and a reviewed plan.
 4. Verify external notification delivery only after D7 is approved and credentials are configured by the authorized operator. Never put provider credentials or passwords in source code.
 5. Review temporary-password display, one-time visibility, and log redaction in the account-management UI/API; do not expose credentials in logs.
+
+## Latest account-management correction — 2026-12-02
+
+This is the current rule and supersedes the earlier D1 wording and account-workflow notes above where they say System Admin may manage teachers.
+
+- System Admins manage authorized staff accounts other than teachers. They cannot create, edit, deactivate, or delete teacher, student, or parent accounts; they remain excluded from academic records, results, attendance, and approvals.
+- Record Officers manage student, parent, and teacher accounts only in their single active assigned school. The backend derives the school and rejects client-supplied scope.
+- Student registration and parent registration are separate. Parent registration can link multiple currently unlinked same-school students to one parent. A student may have only one linked parent. The UI filters eligible students, and the API/database enforce the cardinality.
+- The current frontend source had no `/api/schools/{id}/parents` request. Angular parent creation uses the school-derived `/api/students/parents` route. For compatibility, the API also exposes GET and POST at `/api/schools/{school}/parents`; middleware/controller checks require that path school to match the authenticated Record Officer's assigned school, and creation still derives school from that assignment.
+- Implementation has been updated in source. The additive migration changes only `parent_student` by adding unique `student_id` (`parent_student_student_id_unique`) and performs a duplicate preflight. Existing duplicate links need review before applying it. Runtime tests/build and migration status remain unverified in this environment.
 
 ## Response template
 

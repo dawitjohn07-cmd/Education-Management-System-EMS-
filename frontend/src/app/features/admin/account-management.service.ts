@@ -3,7 +3,7 @@ import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 
-export type StaffRole = 'system_admin' | 'teacher' | 'record_officer' | 'director' | 'education_officer';
+export type StaffRole = 'system_admin' | 'record_officer' | 'director' | 'education_officer';
 export type AccessLevel = 'global' | 'regional' | 'school';
 
 export interface AccountScope {

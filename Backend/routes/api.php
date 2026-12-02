@@ -100,6 +100,12 @@ Route::prefix('regional-reporting')->middleware(['auth:sanctum', 'password.setup
 Route::get('/schools/{school}/students/roster/export', [StudentController::class, 'exportRoster'])
     ->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])
     ->name('student-rosters.export');
+Route::get('/schools/{school}/parents', [StudentController::class, 'schoolParentsAtSchool'])
+    ->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])
+    ->name('schools.parents.index');
+Route::post('/schools/{school}/parents', [StudentController::class, 'storeParentAccountAtSchool'])
+    ->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])
+    ->name('schools.parents.store');
 
 Route::post('/teachers', [TeacherAccountController::class, 'store'])
     ->middleware(['auth:sanctum', 'password.setup', 'role.data-scope'])
@@ -119,11 +125,11 @@ Route::prefix('students')->middleware(['auth:sanctum', 'password.setup', 'system
     Route::post('/', [StudentController::class, 'store'])->name('store');
     Route::get('/parent-registration-options', [StudentController::class, 'parentRegistrationOptions'])
         ->name('parent-registration-options');
+    Route::post('/parents', [StudentController::class, 'storeParentAccount'])->name('parents.store');
     Route::get('/school-parents', [StudentController::class, 'schoolParents'])->name('school-parents.index');
     Route::put('/school-parents/{parent}', [StudentController::class, 'updateSchoolParent'])->name('school-parents.update');
     Route::delete('/school-parents/{parent}', [StudentController::class, 'destroySchoolParent'])->name('school-parents.destroy');
     Route::get('/{student}', [StudentController::class, 'show'])->name('show');
-    Route::post('/{student}/parents', [StudentController::class, 'storeParentAccount'])->name('parents.store');
     Route::put('/{student}', [StudentController::class, 'update'])->name('update');
     Route::delete('/{student}', [StudentController::class, 'destroy'])->name('destroy');
     Route::get('/{student}/enrollments', [StudentController::class, 'enrollments'])->name('enrollments.index');

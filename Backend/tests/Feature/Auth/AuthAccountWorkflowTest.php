@@ -299,14 +299,25 @@ class AuthAccountWorkflowTest extends TestCase
         $this->getJson('/api/results/me')->assertForbidden();
     }
 
-    public function test_system_admin_can_create_and_edit_teacher_accounts_but_cannot_use_record_officer_teacher_routes(): void
+    public function test_system_admin_cannot_create_or_manage_teacher_accounts(): void
     {
         Mail::fake();
         $this->seed(EmsAccessControlSeeder::class);
         $admin = $this->createSystemAdmin();
         $school = School::factory()->create();
+        $teacher = User::factory()->create(['email' => 'existing.teacher@example.test']);
+        $this->assignRole($teacher, 'teacher', 'Teacher');
+        $teacher->schools()->attach($school, ['position' => 'Teacher', 'status' => 'active']);
+        Teacher::factory()->for($teacher, 'user')->for($school)->create();
+        $student = User::factory()->create(['email' => 'existing.student.account@example.test']);
+        $this->assignRole($student, 'student', 'Student');
+        $parent = User::factory()->create(['email' => 'existing.parent.account@example.test']);
+        $this->assignRole($parent, 'parent', 'Parent');
         $this->actingAs($admin, 'sanctum');
 
+        $this->getJson('/api/admin/accounts/options')
+            ->assertOk()
+            ->assertJsonMissing(['name' => 'teacher']);
         $this->postJson('/api/admin/accounts', [
             'name' => 'Admin-created Teacher',
             'email' => 'admin.teacher@example.test',
@@ -315,11 +326,29 @@ class AuthAccountWorkflowTest extends TestCase
             'last_name' => 'Teacher',
             'employee_number' => 'ADMIN-TEACHER-001',
             'school_id' => $school->id,
-        ])->assertCreated();
-        $teacher = User::query()->where('email', 'admin.teacher@example.test')->firstOrFail();
-        $this->assertTrue($teacher->hasRole('teacher'));
-        $this->assertSame($school->id, $teacher->teacherProfile->school_id);
-
+        ])->assertUnprocessable()->assertJsonValidationErrors('role');
+        $this->assertDatabaseMissing('users', ['email' => 'admin.teacher@example.test']);
+        foreach (['student', 'parent'] as $roleName) {
+            $this->postJson('/api/admin/accounts', [
+                'name' => 'Admin-created '.$roleName,
+                'email' => 'admin.'.$roleName.'@example.test',
+                'role' => $roleName,
+            ])->assertUnprocessable()->assertJsonValidationErrors('role');
+            $this->assertDatabaseMissing('users', ['email' => 'admin.'.$roleName.'@example.test']);
+        }
+        $this->getJson('/api/admin/accounts')
+            ->assertOk()
+            ->assertJsonMissing(['id' => $teacher->id]);
+        $this->putJson('/api/admin/accounts/'.$teacher->id.'/access', ['role' => 'director', 'school_id' => $school->id])
+            ->assertNotFound();
+        $this->putJson('/api/admin/accounts/'.$teacher->id.'/status', ['is_active' => false])->assertNotFound();
+        $this->deleteJson('/api/admin/accounts/'.$teacher->id)->assertNotFound();
+        foreach ([$student, $parent] as $restrictedAccount) {
+            $this->putJson('/api/admin/accounts/'.$restrictedAccount->id.'/access', ['role' => 'director', 'school_id' => $school->id])
+                ->assertNotFound();
+            $this->putJson('/api/admin/accounts/'.$restrictedAccount->id.'/status', ['is_active' => false])->assertNotFound();
+            $this->deleteJson('/api/admin/accounts/'.$restrictedAccount->id)->assertNotFound();
+        }
         $this->postJson('/api/teachers', [
             'name' => 'Admin-route Teacher',
             'email' => 'admin.route.teacher@example.test',
@@ -327,6 +356,7 @@ class AuthAccountWorkflowTest extends TestCase
             'last_name' => 'Route',
             'employee_number' => 'ADMIN-ROUTE-001',
         ])->assertForbidden();
+        $this->getJson('/api/teachers')->assertForbidden();
 
         $this->postJson('/api/admin/accounts', [
             'name' => 'School Director',
@@ -342,9 +372,8 @@ class AuthAccountWorkflowTest extends TestCase
             'first_name' => 'Admin',
             'last_name' => 'Teacher',
             'employee_number' => 'ADMIN-TEACHER-002',
-        ])->assertOk();
-        $this->assertTrue($director->fresh()->hasRole('teacher'));
-        $this->assertDatabaseHas('teachers', ['user_id' => $director->id, 'employee_number' => 'ADMIN-TEACHER-002']);
+        ])->assertUnprocessable()->assertJsonValidationErrors('role');
+        $this->assertTrue($director->fresh()->hasRole('director'));
     }
 
     public function test_system_admin_can_delete_unreferenced_staff_and_audit_the_deletion(): void

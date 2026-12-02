@@ -20,16 +20,23 @@ const eligibleStudent: ParentRegistrationStudentOption = {
   middle_name: null,
   last_name: 'Bekele',
 };
+const secondEligibleStudent: ParentRegistrationStudentOption = {
+  id: 4,
+  registration_number: 'ST-004',
+  first_name: 'Hana',
+  middle_name: null,
+  last_name: 'Abebe',
+};
 
 const registeredParent = {
   data: {
     id: 5,
-    student_id: eligibleStudent.id,
+    student_ids: [eligibleStudent.id],
     first_name: 'Marta',
     last_name: 'Bekele',
     email: 'marta@example.test',
   },
-  message: 'Parent account registered and linked to the selected student.',
+  message: 'Parent account registered and linked to the selected students.',
 };
 
 function recordOfficerAuth() {
@@ -102,12 +109,14 @@ describe('separate student and parent registration workflows', () => {
         { provide: StudentApiService, useValue: api },
         { provide: AuthService, useValue: recordOfficerAuth() },
         { provide: AssessmentApiService, useValue: {} },
+        provideRouter([]),
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StudentOperationsComponent);
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).not.toMatch(/parent|guardian/i);
+    const studentRegistrationText = fixture.nativeElement.querySelector('#student-registration')?.textContent ?? '';
+    expect(studentRegistrationText).not.toMatch(/parent|guardian/i);
 
     const component = fixture.componentInstance;
     component.registration = {
@@ -133,6 +142,30 @@ describe('separate student and parent registration workflows', () => {
       enrolled_on: component.registration.enrolled_on,
       student_account_email: null,
     });
+  });
+
+  it('keeps the student form visible and offers a retry when school options fail to load', async () => {
+    const api = {
+      academicOptions: vi.fn(() => throwError(() => new HttpErrorResponse({ status: 404, error: { message: 'Academic options were not found.' } }))),
+      list: vi.fn(() => of({ data: [], meta: { current_page: 1, last_page: 1, total: 0 } })),
+      schoolTeachers: vi.fn(() => of({ data: [] })),
+    };
+    await TestBed.configureTestingModule({
+      imports: [StudentOperationsComponent],
+      providers: [
+        { provide: StudentApiService, useValue: api },
+        { provide: AuthService, useValue: recordOfficerAuth() },
+        { provide: AssessmentApiService, useValue: {} },
+        provideRouter([]),
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(StudentOperationsComponent);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('#student-registration')).not.toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Retry loading registration options');
+    expect(fixture.nativeElement.textContent).toContain('Register or manage parents');
   });
 
   it('shows loading and empty states when no eligible registered students are returned', async () => {
@@ -163,7 +196,7 @@ describe('separate student and parent registration workflows', () => {
 
   it('submits a selected existing student with parent details and never exposes a password', async () => {
     const api = {
-      parentRegistrationStudents: vi.fn(() => of({ data: [eligibleStudent] })),
+      parentRegistrationStudents: vi.fn(() => of({ data: [eligibleStudent, secondEligibleStudent] })),
       registerParentAccount: vi.fn(() => of(registeredParent)),
       schoolParents: vi.fn(() => of({ data: [] })),
     };
@@ -178,7 +211,7 @@ describe('separate student and parent registration workflows', () => {
     const fixture = TestBed.createComponent(StudentParentRegistrationComponent);
     fixture.detectChanges();
     const component = fixture.componentInstance;
-    component.studentId = eligibleStudent.id;
+    component.studentIds = [eligibleStudent.id, secondEligibleStudent.id];
     component.parent = {
       first_name: ' Marta ',
       last_name: ' Bekele ',
@@ -189,7 +222,8 @@ describe('separate student and parent registration workflows', () => {
     component.registerParent();
     fixture.detectChanges();
 
-    expect(api.registerParentAccount).toHaveBeenCalledWith(eligibleStudent.id, {
+    expect(api.registerParentAccount).toHaveBeenCalledWith({
+      student_ids: [eligibleStudent.id, secondEligibleStudent.id],
       first_name: 'Marta',
       last_name: 'Bekele',
       email: 'marta@example.test',
@@ -221,12 +255,12 @@ describe('separate student and parent registration workflows', () => {
     const fixture = TestBed.createComponent(StudentParentRegistrationComponent);
     fixture.detectChanges();
     const component = fixture.componentInstance;
-    component.studentId = 999;
+    component.studentIds = [999];
     component.registerParent();
     expect(component.registrationError()).toContain('eligible registered student');
     expect(api.registerParentAccount).not.toHaveBeenCalled();
 
-    component.studentId = eligibleStudent.id;
+    component.studentIds = [eligibleStudent.id];
     component.parent.email = 'existing@example.test';
     component.registerParent();
     fixture.detectChanges();

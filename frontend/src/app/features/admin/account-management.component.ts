@@ -21,7 +21,7 @@ import { AccountAuditEvent, AccountDraft, AccountOptions, AccountScope, AccountM
           <label>Name<input name="newName" [(ngModel)]="draft.name" maxlength="255" required></label>
           <label>Email<input name="newEmail" type="email" [(ngModel)]="draft.email" maxlength="255" required></label>
           <label>Role<select name="newRole" [(ngModel)]="draft.role" (ngModelChange)="roleChanged(draft)" required>@for (role of setup.create_roles; track role.name) { <option [value]="role.name">{{ role.label }}</option> }</select></label>
-          @if (draft.role === 'teacher' || draft.role === 'education_officer') {
+          @if (draft.role === 'education_officer') {
             <label>First name<input name="newFirstName" [(ngModel)]="draft.first_name" maxlength="120" required></label>
             <label>Last name<input name="newLastName" [(ngModel)]="draft.last_name" maxlength="120" required></label>
             <label>Employee number<input name="newEmployeeNumber" [(ngModel)]="draft.employee_number" maxlength="80" required></label>
@@ -40,7 +40,7 @@ import { AccountAuditEvent, AccountDraft, AccountOptions, AccountScope, AccountM
           <section class="panel"><div class="panel-heading"><div><p class="eyebrow">Access update</p><h2>{{ account.name }}</h2><p>{{ account.email }}</p></div><button type="button" class="secondary" (click)="selected.set(null)">Close</button></div>
             <form class="form-grid" (ngSubmit)="saveAccess()">
               <label>Role<select name="editRole" [(ngModel)]="editDraft.role" (ngModelChange)="roleChanged(editDraft)" required>@for (role of setup.roles; track role.name) { <option [value]="role.name">{{ role.label }}</option> }</select></label>
-              @if (editDraft.role === 'teacher' || editDraft.role === 'education_officer') {
+              @if (editDraft.role === 'education_officer') {
                 <label>First name<input name="editFirstName" [(ngModel)]="editDraft.first_name" maxlength="120" required></label>
                 <label>Last name<input name="editLastName" [(ngModel)]="editDraft.last_name" maxlength="120" required></label>
                 <label>Employee number<input name="editEmployeeNumber" [(ngModel)]="editDraft.employee_number" maxlength="80" required></label>
@@ -116,7 +116,7 @@ export class AccountManagementComponent {
   }
 
   needsSchool(role: StaffRole): boolean {
-    return role === 'teacher' || role === 'record_officer' || role === 'director';
+    return role === 'record_officer' || role === 'director';
   }
 
   createAccount(): void {

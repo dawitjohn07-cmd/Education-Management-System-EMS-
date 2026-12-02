@@ -27,7 +27,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
       <section class="panel">
         <h2>Parent details</h2>
-        <p class="help">Choose a student already registered at your assigned school. The new parent account will be linked to that student.</p>
+        <p class="help">Choose one or more unlinked students already registered at your assigned school. Each student can be linked to only one parent account.</p>
 
         @if (studentsLoading()) { <p class="loading" role="status">Loading eligible students…</p> }
         @if (studentLoadError()) {
@@ -44,9 +44,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
           @if (registrationNotice()) { <div class="notice success" role="status">{{ registrationNotice() }}</div> }
 
           <form class="form-grid" (ngSubmit)="registerParent()">
-            <label class="wide">Registered student
-              <select name="student_id" [(ngModel)]="studentId" required>
-                <option [ngValue]="null">Select a student</option>
+            <label class="wide">Eligible students
+              <select name="student_ids" [(ngModel)]="studentIds" multiple size="6" required>
                 @for (student of students(); track student.id) {
                   <option [ngValue]="student.id">{{ studentLabel(student) }}</option>
                 }
@@ -58,7 +57,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
             <label>Phone (optional)<input name="phone" [(ngModel)]="parent.phone" maxlength="40"></label>
             <label class="wide">Relationship to student<input name="relationship" [(ngModel)]="parent.relationship" maxlength="50" placeholder="Mother, father, guardian"></label>
             <div class="wide">
-              <button type="submit" [disabled]="saving() || studentsLoading() || studentId === null">
+              <button type="submit" [disabled]="saving() || studentsLoading() || studentIds.length === 0">
                 {{ saving() ? 'Registering parent…' : 'Register parent account' }}
               </button>
             </div>
@@ -123,7 +122,7 @@ export class StudentParentRegistrationComponent {
   readonly parentManagementNotice = signal<string | null>(null);
   readonly editingParent = signal<ManagedParentAccount | null>(null);
 
-  studentId: number | null = null;
+  studentIds: number[] = [];
   parent = { first_name: '', last_name: '', email: '', phone: '', relationship: '' };
   parentEditDraft: ParentAccountUpdateDraft = { first_name: '', last_name: '', email: '', phone: '' };
 
@@ -155,14 +154,16 @@ export class StudentParentRegistrationComponent {
   }
 
   registerParent(): void {
-    const studentId = this.studentId;
-    if (studentId === null || !this.students().some((student) => student.id === studentId)) {
+    const studentIds = [...new Set(this.studentIds)];
+    const eligibleIds = new Set(this.students().map((student) => student.id));
+    if (studentIds.length === 0 || studentIds.some((studentId) => !eligibleIds.has(studentId))) {
       this.duplicateParent.set(false);
-      this.registrationError.set('Select an eligible registered student before creating the parent account.');
+      this.registrationError.set('Select one or more eligible registered students before creating the parent account.');
       return;
     }
 
     const payload: ParentAccountRegistrationDraft = {
+      student_ids: studentIds,
       first_name: this.parent.first_name.trim(),
       last_name: this.parent.last_name.trim(),
       email: this.parent.email.trim(),
@@ -172,11 +173,13 @@ export class StudentParentRegistrationComponent {
     this.saving.set(true);
     this.clearRegistrationFeedback();
 
-    this.api.registerParentAccount(studentId, payload).subscribe({
+    this.api.registerParentAccount(payload).subscribe({
       next: (response) => {
         this.saving.set(false);
         this.registrationNotice.set(response.message);
         this.parent = { first_name: '', last_name: '', email: '', phone: '', relationship: '' };
+        this.studentIds = [];
+        this.loadEligibleStudents();
         this.loadParentAccounts();
       },
       error: (error: unknown) => {

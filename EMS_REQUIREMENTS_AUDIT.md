@@ -1,6 +1,6 @@
 # EMS Requirements-to-Implementation Audit and Project Status Assessment
 
-Audit date: 2026-11-28 (Africa/Addis_Ababa). Read-only source and documentation review.
+Original audit date: 2026-11-28 (Africa/Addis_Ababa). Account-management status was updated 2026-12-02; the remainder retains its dated checkpoints.
 
 ## Current handover snapshot — 2026-11-29
 
@@ -34,7 +34,7 @@ These are confirmed test defects, not evidence that those three application beha
 |---|---|---|
 | Authentication, profiles, password reset, first-login password change | Present: Sanctum login/logout/current user, ordinary profile and password workflows, first-login enforcement, no public self-registration. | Covered by account feature tests in the suite; latest full run had 86 passing tests overall. Run focused account tests after the current fixes as part of the final suite. Mail delivery is not established by test results. |
 | System Admin account/access management | Present: System Admin has account-management permission only; staff create/access-change controls, audit events, self-change and last-active-admin guards. Bootstrap seeder accepts an interactive one-time password and forces first-login change; peer grants are disabled in the app. | Existing account and role-matrix tests are present. **Not started:** recovery of an inaccessible System Admin when a System Admin role assignment still exists; the bootstrap seeder refuses to create another while any assignment exists. Do not claim this recovery flow is supported. |
-| Student registration and enrollment | Student registration collects student/enrollment data only. Parent creation is separate and links existing unlinked students; parent links follow the approved one-parent-per-student rule. | Requirements approved 2026-12-02. Existing implementation/tests need fresh review; reported `/api/schools/{id}/parents` route failure remains unresolved. |
+| Student registration and enrollment | Student registration collects student/enrollment data only. Parent creation is separate and links existing unlinked students; parent links follow the approved one-parent-per-student rule. | Latest source includes school-scoped `/api/schools/{school}/parents` compatibility routes; backend runtime tests remain pending. |
 | Promotion and transfer | Present: same-school Record Officer promotion with preserved enrollment/history; transfer request and Director review with existing destination membership and school scope. | Owner approved current promotion and transfer behavior. Do not add source-only initiation or destination acceptance without a new decision. Existing tests are in the broad suite; rerun after current fixes. |
 | Attendance | Present: daily/periodic/homeroom sessions, teacher/record workflows, approval, teacher attendance, scoped reports and count-based regional summaries. | Feature tests are present; current broad suite had only the three listed failures, none in attendance. Still rerun focused/full suite. No attendance-rate denominator is approved or implemented. |
 | Assessments, grading, result review/publication, student results/transcripts | Present: assessment/mark entry, approval/publication, published-only student/parent results, historical school/year/term attribution, explicitly unofficial transcript. | Workflow, report, parent-access and ranking tests exist. The supplied targeted run’s other tests passed; post-fix focused/full rerun remains. Official transcript/certification is not implemented. |
@@ -209,7 +209,7 @@ Paths are relative to D:\EMS. Group evidence anchors: teacher features use front
 | SYS-ROLE-007 | EO regional/school/global scope | E | Officer access profile checks; current runtime/global scope verification absent. |
 | ACC-001 | No public self-registration | E | No public registration route found; explicitly scoped account endpoints; add rejection regression. |
 | ACC-002 | Bootstrap initial admin without fixed password | A | Interactive SystemAdminBootstrapSeeder; live bootstrap historically reported, no secret included. |
-| ACC-003 | System Admin creates/manages staff, including teachers, and assigns permitted roles/scope | E | Staff account management only; academic data/approval denial remains mandatory. Latest account workflows need fresh verification. |
+| ACC-003 | System Admin manages authorized staff accounts excluding teachers, students, and parents, and assigns permitted roles/scope | E | Academic data/approval denial remains mandatory. Latest account workflows need fresh verification. |
 | ACC-004 | Record Officer manages students, parents, and teachers within exactly one assigned school; parent registration is separate from student registration | E | Parent registration links existing unlinked students; one parent may link multiple students and each student may have at most one parent. Runtime coverage needs confirmation. |
 | ACC-005 | First-login password change | A | must_change_password/password.setup and first-login route; historical tests/live redirect. |
 | ACC-006 | Audit account create/role/scope with actor/old/new/time | E | AccountAuditEvent writes and timestamp table; field completeness not currently tested. |
@@ -251,7 +251,7 @@ Paths are relative to D:\EMS. Group evidence anchors: teacher features use front
 | Feature | Roles | Source/API/schema | Evidence and limit |
 |---|---|---|---|
 | Login, profile, first login, reset/verification | ordinary roles; System Admin restricted | Auth and password controllers; users, sessions, reset tokens | Historical 13 auth tests/96 assertions and live login reported 2026-11-26. |
-| Account and scope management | System Admin manages staff including teachers; Record Officer manages students, parents, and teachers within assigned school | AccountManagementController, student/teacher controllers; roles, school_user, parent_student, audit events | Approved rules recorded 2026-12-02; current role boundaries and parent-link workflow require fresh runtime verification. |
+| Account and scope management | System Admin manages authorized staff excluding teachers, students, and parents; Record Officer manages students, parents, and teachers within assigned school | AccountManagementController, student/teacher controllers; roles, school_user, parent_student, audit events | Latest approved rules recorded 2026-12-02; frontend checks passed locally, backend runtime remains unverified. |
 | Registration/enrollment/mobility | Record Officer, Director review | StudentController/StudentMobilityController; students, enrollments, mobility, parent_student | Prior focused suites reported; no current run. |
 | Attendance | teacher/Record Officer entry, Director approval, scoped readers | attendance controllers/policies/tables | Historical attendance suite 18 passed. |
 | Results and grading | Teacher entry, Director review/publish, student/parent published reads | assessment controllers/calculator/tables | Historical workflow tests; latest historical attribution code unverified. |
@@ -335,17 +335,17 @@ This update supersedes contradictory earlier statements in this audit's “Parti
 - School current enrollment snapshot: distinct students with active enrollment in an active current academic year, scoped to the requested school and grouped by grade/class/section. This is clearly labeled as a current snapshot, separate from date-filtered attendance, and included in the aggregate CSV.
 - Record Officer/Director roster export: active students/enrollments in one authorized school and its active current academic year, optionally narrowed to a validated section. It exports registration number, name, grade/class/section and year only; birth date and other unrelated student fields are excluded, and spreadsheet formula values are neutralized. Two focused tests were added for authorized export and cross-school denial; not run.
 
-## Approved account and parent-link decision update — 2026-12-02
+## Historical account and parent-link decision update — superseded by the later 2026-12-02 correction
 
-This update supersedes older statements in this audit that said System Admin could not create/manage teachers or that parent accounts were created during student registration.
+This earlier update is retained as history. Its System Admin teacher-management direction was corrected later on 2026-12-02 and is not current policy.
 
-- **System Admin:** may create and manage teacher accounts as staff accounts. System Admin remains restricted from academic records, results, attendance, and approvals.
+- **System Admin (historical and superseded):** this earlier note said teacher accounts could be managed. The latest approved rule explicitly prohibits System Admin management of teacher accounts.
 - **Record Officer:** may create, edit, and delete student, parent, and teacher accounts only within the single assigned school. School scope comes from the authenticated assignment, not a submitted school ID.
 - **Separate workflows:** student registration collects student/enrollment data only and creates no parent account or parent-student link. Parent registration is a separate workflow.
 - **Parent links:** parent registration selects one or more already registered, currently unlinked students in the Record Officer's school. One parent may have multiple linked students; one student may have at most one linked parent. The API must enforce this cardinality and reject a link if another request linked that student after the UI loaded its options.
 - **Existing links:** adding eligible students to a parent preserves all existing parent-student links. Do not silently detach a student or replace the parent's other links.
-- **Unresolved runtime error:** the UI reports `The route api/schools/{id}/parents could not be found`. Inspect actual Angular calls and `route:list`; fix the mismatch using the existing authorized route contract where possible. Do not broaden access or trust the browser's school ID.
-- These rules are approved, but this documentation update did not inspect or test application code, run a build, query a database, or resolve the route error. Mark implementation and verification as outstanding until checked.
+- **Historical status:** the route was unresolved at this earlier checkpoint. See the latest 2026-12-02 implementation review for the scoped GET/POST compatibility routes and runtime verification limitation.
+- The other rules in this historical update remain approved. Its implementation and verification statements are superseded by the latest assessment below.
 - Focused backend tests were added for school-scoped counts, cross-school 404, teacher 403, and aggregate CSV privacy. Source-only and not run.
 - Current frontend source builds with the installed Angular CLI invoked through Node v24.22.3. The standard output path encountered an EPERM when deleting a pre-existing dist license file; a clean temporary output path avoided it and the production bundle completed successfully.
 - Current changed backend files pass `php -l` and Pint. No migration or environment/database change was made.
@@ -563,7 +563,7 @@ No backend, migration, database, credential, or environment changes were made.
 
 - Record Officer API access now requires exactly one active school membership. Middleware derives the assigned school from that membership, rejects a supplied different `school_id` with 404, and forces that assigned ID into school-scoped requests. Student registration derives the school on the server and prohibits request-provided school, role, or scope fields.
 - Record Officer student lists reject a `school_id` filter and are explicitly queried only for the assigned school. School-specific routes check the bound school against that assignment.
-- **Superseded by the approved 2026-12-02 account decision:** System Admins may create/manage teacher accounts as staff; Record Officers may also create, edit, and delete teachers only in their assigned school. The old exclusion of teachers from System Admin account management is no longer the requirement.
+- **Historical and superseded:** an earlier 2026-12-02 note allowed System Admin teacher management. The user's later same-day correction explicitly prohibits it. Current rule: System Admin manages authorized non-teacher staff only; Record Officers manage teachers within their own assigned school.
 - Student registration and parent registration are separate. Student registration creates no parent account or parent link. During parent registration, the Record Officer selects one or more existing, unlinked students within the assigned school. One parent may link to multiple students; a student may link to at most one parent. The backend must enforce this cardinality, including concurrent requests.
 - Initial-password delivery by email, first-login password change, and the rule that creators cannot see generated passwords remain requirements. Current live email delivery is not verified by this documentation update.
 - Account creation audit events and first-login password change requirements remain. No migration or environment/key change was made. The updated `EmsAccessControlSeeder` adds and grants `teachers.create`; it has not been run against a database in this pass.
@@ -628,4 +628,11 @@ No backend, migration, database, credential, or environment changes were made.
 - User reports `docker compose restart backend` completed, but the subsequent `/api/status` request remained HTTP 500 with the same PostgreSQL password-authentication error.
 - A Compose restart does not refresh a container's environment from the current Compose file/root `.env`. A stale `DB_PASSWORD` in the existing backend container is the leading hypothesis; a secret-safe comparison is still needed to confirm it.
 - If the running backend's `DB_PASSWORD` differs from the currently resolved Compose value, recreate only backend using `docker compose up -d --no-deps --force-recreate backend`. This preserves PostgreSQL and its volume; no such command was run by this session.
+
+## Latest account and parent-link implementation review — 2026-12-02
+
+- Current implementation changes are described in `EMS_MASTER_PROGRESS.md`, including the staff-only System Admin boundary, Record Officer school derivation, separate parent registration, multi-child registration, and one-parent-per-student rule.
+- The route search found no current frontend source caller for `/api/schools/{id}/parents`; the prior Angular parent-registration request was `/api/students/{student}/parents`. The new parent registration uses `/api/students/parents`; authorized GET and POST compatibility aliases now also exist at `/api/schools/{school}/parents`, with middleware and controller checks that reject any school other than the Record Officer's assigned school.
+- `parent_student` migration adds only a unique index on `student_id`, after a duplicate preflight. Existing duplicate links are a deployment blocker requiring review; no data is automatically removed or changed by the migration.
+- PHP syntax checks passed for the changed backend PHP files; Pint and `git diff --check` passed. Local read-only Laravel route listing confirmed the student-parent registration routes. Angular workflow tests passed (**7 tests**) and the production build completed. Docker named-pipe access was denied, so backend feature tests, test database identity, duplicate preflight against live data, and migration status were not verified.
 

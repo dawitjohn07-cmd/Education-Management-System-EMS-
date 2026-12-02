@@ -103,9 +103,9 @@ Use existing provisioned accounts and data when demonstrating. Do not use this o
 
 After the final ranking warning template edit, the checks were rerun: TypeScript `tsc --noEmit` passed, Angular compiler `ngc --noEmit` passed, `php -l` passed for `StudentRankingService.php` and `StudentRankingTest.php`, and Pint `--test` passed for those changed PHP files. This supersedes the outstanding-rerun wording in the table above. The production build, backend tests, database identity/ledger, and runtime workflows remain outstanding.
 
-## Approved account-workflow decision update (2026-12-02)
+## Historical account-workflow decision update (superseded by the later 2026-12-02 correction)
 
-The account statements and role walkthrough above predate the user's latest account decisions. Current requirements are: System Admin may create and manage teacher accounts as staff; Record Officers may also manage teachers, students, and parents only within their assigned school; student registration has no parent fields or link; parent registration is separate and may link one parent to multiple existing unlinked students, while each student may link to at most one parent. The API must enforce school scope and link cardinality. The reported `api/schools/{id}/parents` route error remains unresolved. This report update records requirements only and does not verify source implementation or runtime behavior.
+This historical note incorrectly allowed System Admin teacher management. The later approved correction removes that authority: System Admins cannot manage teachers, students, or parents. Record Officers manage students, parents, and teachers only within their assigned school. Student registration has no parent fields or link; separate parent registration may link multiple eligible students to one parent, and each student may have at most one parent. The earlier route/implementation status in this note is historical and superseded by the latest source review.
 
 ## Superseding verification update (2026-11-28)
 

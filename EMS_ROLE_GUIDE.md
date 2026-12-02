@@ -16,7 +16,7 @@ EMS has seven roles: six education roles and one system administration role. Eac
 | Student | A learner with an EMS account | View their own school information and complete assigned work |
 | Parent | A parent or guardian linked to students | Follow only their linked children's school information |
 | Education Officer | An education office user assigned a region or other approved scope | Review regional summaries and manage regional reporting setup |
-| System Admin | An account and access administrator | Create/manage staff accounts, including teachers, and manage staff roles and access scope |
+| System Admin | An account and access administrator | Create/manage authorized non-teacher staff accounts and their access scope; cannot manage teachers, students, or parents and has no academic-record access |
 
 ## Teacher
 
@@ -125,7 +125,7 @@ EMS has seven roles: six education roles and one system administration role. Eac
 3. **School review happens:** A Director reviews submitted work and approves or publishes results under the relevant workflow. An authorized Director also reviews transfer requests.
 4. **Families follow progress:** Students and linked Parents see authorized records and published results.
 5. **Regional oversight happens:** An Education Officer uses explicit period and subject mappings to review aggregate information within their scope.
-6. **Access is maintained:** A System Admin manages staff accounts and access, including teacher accounts, then reviews the read-only audit history.
+6. **Access is maintained:** A System Admin manages authorized staff accounts and access, excluding teachers, then reviews the read-only audit history. Record Officers manage teacher accounts within their assigned school.
 
 ## Plain-English terms
 
