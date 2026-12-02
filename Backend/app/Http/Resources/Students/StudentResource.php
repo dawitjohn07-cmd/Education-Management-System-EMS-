@@ -28,6 +28,10 @@ class StudentResource extends JsonResource
                     'academic_year' => $enrollment->academicYear?->name,
                     'school_class_id' => $enrollment->school_class_id,
                     'school_class' => $enrollment->schoolClass?->name,
+                    'class' => $enrollment->schoolClass?->gradeLevel && $enrollment->section
+                        ? 'Class '.$enrollment->schoolClass->gradeLevel->sequence.'/'.$enrollment->section->name
+                        : null,
+                    'grade' => $enrollment->schoolClass?->gradeLevel?->name,
                     'section_id' => $enrollment->section_id,
                     'section' => $enrollment->section?->name,
                     'enrolled_on' => $enrollment->enrolled_on?->toDateString(),

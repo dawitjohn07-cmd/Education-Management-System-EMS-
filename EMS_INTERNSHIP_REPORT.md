@@ -81,7 +81,8 @@ EMS has seven roles. Six are education roles; System Admin is a separate account
 **Typical work in EMS:**
 
 - Register students and enroll them in the right school, academic year, class, and section.
-- Create student or parent accounts during registration and link the parent to the student.
+- Register and enroll students without parent data or parent links. In a separate workflow, register a parent and link that account to one or more already registered students who do not already have a linked parent. Each student may link to at most one parent account.
+- Create, edit, and delete teacher accounts within the Record Officer's assigned school, subject to authorization and safe-deletion rules.
 - Maintain permitted student records and documents, issue ID cards, and support school operations.
 - Promote a student within the same school while preserving the prior enrollment as history.
 - Initiate a student transfer request under the current transfer workflow.
@@ -160,6 +161,7 @@ EMS has seven roles. Six are education roles; System Admin is a separate account
 **Typical work in EMS:**
 
 - Create staff accounts and assign/change permitted roles and access scope.
+- Create and manage teacher accounts as staff accounts under the account-management safeguards.
 - Activate or deactivate staff accounts where allowed.
 - Review read-only account audit history.
 - Ensure newly created accounts set their own password at first sign-in.
@@ -173,9 +175,9 @@ The roles have different responsibilities in shared workflows. They are not a ge
 ```mermaid
 flowchart LR
     SA[System Admin] -->|Creates staff accounts and assigns scope| Staff[Teacher, Record Officer, Director, Education Officer]
-    RO[Record Officer] -->|Registers and enrolls| ST[Student]
-    RO -->|Creates or links account| PA[Parent]
-    PA -.->|Linked child relationship| ST
+    RO[Record Officer] -->|Registers and enrolls without parent fields| ST[Student]
+    RO -->|Separately registers parent and links existing unlinked students| PA[Parent]
+    PA -.->|One parent may link multiple students; each student has at most one parent| ST
     T[Teacher] -->|Records attendance and submits marks| D[Director]
     D -->|Reviews and publishes approved results| ST
     ST -->|Authorized published information| PA
@@ -185,7 +187,7 @@ flowchart LR
 
 ### Example end-to-end school cycle
 
-1. A Record Officer registers a learner, records enrollment, and may create or link a Student and Parent account.
+1. A Record Officer registers and enrolls a learner without parent fields. Separately, the officer registers a Parent and links the account to one or more existing, unlinked Students; each Student may have at most one linked Parent account.
 2. The learner is placed in a school class and section for the correct academic year. A parent-child link is recorded if a parent account is associated.
 3. A Teacher works with assigned classes, records attendance, creates assessments, enters marks, and publishes class assignments.
 4. Submitted attendance/results go through the applicable school review. A Director reviews and approves/publishes results where the workflow requires it.
@@ -203,7 +205,7 @@ The database uses relational records and foreign-key relationships. The followin
 | Region and school | A region contains schools. A school is the main boundary for school operations and belongs to a region. |
 | School and academic structure | A school has academic years, terms, grade levels/classes, sections, and school subjects. Classes/sections are associated with an academic year. |
 | Student and enrollment | A student has enrollment history. Each enrollment links the student to an academic year, class, and section. Promotion adds/updates progression while preserving historical enrollment information. |
-| Parent and student | A Parent profile can be linked to multiple students, and a student can be linked to one or more parents through a relationship record. Parent views rely on this link. |
+| Parent and student | A Parent profile can link to multiple students. A student can link to at most one parent account. Parent views rely on this relationship. |
 | Teacher and assignment | A Teacher profile belongs to a school. A teacher assignment links the teacher to a class-subject/section, and controls teaching access to relevant students and work. |
 | Attendance and assessment | Attendance sessions belong to school/year/section and contain records tied to student enrollments. Assessments and marks also point back to the school/year/class/section and their review/publication records. |
 | Assignments and messages | Assignments belong to a class/school context and connect to student submissions. Messages and announcements retain school, audience, or participant context. |
@@ -297,7 +299,7 @@ sequenceDiagram
 - Login is handled by the Laravel `web` session guard after Sanctum's stateful middleware recognizes the first-party SPA request.
 - The backend verifies the password and rejects an inactive account. It regenerates the session after login.
 - The Angular app calls `/sanctum/csrf-cookie` before login and password-reset submissions. Its credential interceptor sends cookies and the XSRF header for API requests.
-- Public self-registration is not available. A System Admin creates staff accounts; a Record Officer may create Student/Parent accounts during student registration.
+- Public self-registration is not available. A System Admin creates and manages staff accounts, including teachers. A Record Officer manages student, parent, and teacher accounts only within the assigned school. Student registration and parent registration are separate: the parent workflow links existing unlinked students, while student registration creates no parent account or link.
 - Newly created accounts are required to set their own password before normal EMS use. The backend middleware allows only the necessary current-user/password/logout operations during this step.
 - Password reset and email verification routes are provided. Authentication endpoints are rate limited in the API route definitions.
 - Logout ends the session, invalidates it, and regenerates the CSRF token.
@@ -365,7 +367,7 @@ The main application database is named `ems_database`; automated database tests 
 Use approved test accounts and non-production student data. Do not put test passwords in this report.
 
 1. Sign in as a System Admin and show staff account setup, scope assignment, and read-only audit history. Confirm that the academic menu is absent.
-2. Sign in as a Record Officer and register/enroll a test student, optionally linking a parent account; show the school scope and first-login requirement.
+2. Sign in as a Record Officer and register/enroll a test student without parent data. Separately register a parent and link one or more existing unlinked students at that school; verify that students already linked to a parent are not offered. Demonstrate teacher account management within the assigned school and the first-login requirement.
 3. Sign in as a Teacher and show assigned class work, attendance, assessment entry, and assignment management.
 4. Sign in as a Director and show a submitted attendance/result review, a permitted approval/publication step, and own-school reports.
 5. Sign in as the Student and show own assignments, schedule, records, attendance history, and only published results.

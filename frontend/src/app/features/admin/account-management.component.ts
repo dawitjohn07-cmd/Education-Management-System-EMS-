@@ -59,7 +59,7 @@ import { AccountAuditEvent, AccountDraft, AccountOptions, AccountScope, AccountM
       <section class="panel"><h2>Staff accounts <small>{{ accounts().length }}</small></h2><p class="help">Initial passwords are sent directly to each account holder by email. They are never shown or made available here.</p>
         @if (!accounts().length && !loading()) { <p class="empty">No staff accounts are available.</p> }
         <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>Status</th><th>First sign-in</th><th>Action</th></tr></thead><tbody>
-          @for (account of accounts(); track account.id) { <tr><td>{{ account.name }}</td><td>{{ account.email }}</td><td>{{ account.roles.join(', ') }}</td><td>{{ scopeLabel(account.scope, account.roles[0]) }}</td><td>{{ account.is_active ? 'Active' : 'Inactive' }}</td><td>{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</td><td>@if (account.id !== currentUserId()) { <button type="button" class="secondary" (click)="edit(account)">Change access</button> <button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button> } @else { <span>You</span> }</td></tr> }
+          @for (account of accounts(); track account.id) { <tr><td>{{ account.name }}</td><td>{{ account.email }}</td><td>{{ account.roles.join(', ') }}</td><td>{{ scopeLabel(account.scope, account.roles[0]) }}</td><td>{{ account.is_active ? 'Active' : 'Inactive' }}</td><td>{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</td><td>@if (account.id !== currentUserId()) { <button type="button" class="secondary" (click)="edit(account)">Change access</button> <button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button> <button type="button" class="secondary" (click)="deleteAccount(account)" [disabled]="loading()">Delete</button> } @else { <span>You</span> }</td></tr> }
         </tbody></table></div>
       </section>
 
@@ -177,6 +177,23 @@ export class AccountManagementComponent {
     });
   }
 
+  deleteAccount(account: ManagedAccount): void {
+    if (!window.confirm(`Permanently delete ${account.name} (${account.email})? Historical records will be preserved and will prevent deletion when they depend on this account. You can deactivate the account instead.`)) {
+      return;
+    }
+
+    this.loading.set(true);
+    this.error.set(null);
+    this.notice.set(null);
+    this.api.deleteAccount(account.id).subscribe({
+      next: (response) => {
+        this.notice.set(response.message);
+        this.refresh();
+      },
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
   scopeLabel(scope: AccountScope, role: StaffRole | undefined): string {
     if (role === 'education_officer') {
       return scope.education_access_level === 'regional'
@@ -193,6 +210,10 @@ export class AccountManagementComponent {
       'account.scope_changed': 'Access scope changed',
       'account.activated': 'Account activated',
       'account.deactivated': 'Account deactivated',
+      'account.deleted': 'Account deleted',
+      'account.profile_updated': 'Profile updated',
+      'student.updated': 'Student updated',
+      'student.archived': 'Student removed from active rosters',
     };
 
     return labels[action] ?? 'Account activity';
@@ -215,6 +236,36 @@ export class AccountManagementComponent {
       const oldRoles = this.roleNames(oldValues['roles']);
       const newRoles = this.roleNames(newValues['roles']);
       if (oldRoles.length || newRoles.length) return [`Role: ${oldRoles.join(', ') || 'None'} → ${newRoles.join(', ') || 'None'}`];
+    }
+
+    if (event.action === 'account.profile_updated') {
+      const lines: string[] = [];
+      for (const [key, label] of [
+        ['name', 'Name'],
+        ['email', 'Email'],
+        ['first_name', 'First name'],
+        ['last_name', 'Last name'],
+        ['employee_number', 'Employee number'],
+        ['phone', 'Phone'],
+      ]) {
+        this.addAuditDifference(lines, oldValues, newValues, key, label);
+      }
+      return lines;
+    }
+
+    if (event.action === 'student.updated') {
+      const lines: string[] = [];
+      for (const [key, label] of [
+        ['first_name', 'First name'],
+        ['middle_name', 'Middle name'],
+        ['last_name', 'Last name'],
+        ['date_of_birth', 'Date of birth'],
+        ['gender', 'Gender'],
+        ['status', 'Student status'],
+      ]) {
+        this.addAuditDifference(lines, oldValues, newValues, key, label);
+      }
+      return lines;
     }
 
     if (event.action === 'account.scope_changed') {

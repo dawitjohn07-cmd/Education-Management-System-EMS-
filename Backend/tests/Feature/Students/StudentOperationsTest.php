@@ -8,9 +8,11 @@ use App\Models\SchoolClass;
 use App\Models\Section;
 use App\Models\Student;
 use App\Models\StudentParent;
+use App\Models\Teacher;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Tests\Support\CreatesAttendanceScenario;
 use Tests\TestCase;
@@ -26,19 +28,12 @@ class StudentOperationsTest extends TestCase
         $this->seed(EmsAccessControlSeeder::class);
     }
 
-    public function test_record_officer_registers_student_enrolls_them_and_links_a_parent(): void
+    public function test_record_officer_registers_and_enrolls_a_student_without_parent_data(): void
     {
         $scenario = $this->createAttendanceScenario();
         $officer = User::factory()->create();
         $this->assignRole($officer, 'record_officer', 'Record Officer');
         $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
-        $parentUser = User::factory()->create();
-        $this->assignRole($parentUser, 'parent', 'Parent');
-        $parent = StudentParent::query()->create([
-            'user_id' => $parentUser->id,
-            'first_name' => 'Parent',
-            'last_name' => 'Example',
-        ]);
 
         $response = $this->actingAs($officer, 'sanctum')->postJson('/api/students', [
             'registration_number' => 'REG-NEW-001',
@@ -48,14 +43,14 @@ class StudentOperationsTest extends TestCase
             'school_class_id' => $scenario['section']->school_class_id,
             'section_id' => $scenario['section']->id,
             'enrolled_on' => now()->toDateString(),
-            'parent_links' => [[
-                'parent_id' => $parent->id,
-                'relationship' => 'mother',
-                'is_primary_contact' => true,
-            ]],
         ])->assertCreated();
 
         $studentId = $response->json('data.id');
+        $response->assertJsonPath(
+            'data.enrollments.0.class',
+            'Class '.$scenario['section']->schoolClass->gradeLevel->sequence.'/'.$scenario['section']->name,
+        )->assertJsonPath('data.enrollments.0.grade', $scenario['section']->schoolClass->gradeLevel->name)
+            ->assertJsonPath('data.enrollments.0.section', $scenario['section']->name);
         $this->assertDatabaseHas('students', [
             'id' => $studentId,
             'school_id' => $scenario['school']->id,
@@ -67,11 +62,38 @@ class StudentOperationsTest extends TestCase
             'section_id' => $scenario['section']->id,
             'status' => 'active',
         ]);
-        $this->assertDatabaseHas('parent_student', [
-            'parent_id' => $parent->id,
-            'student_id' => $studentId,
-            'relationship' => 'mother',
-            'is_primary_contact' => true,
+        $this->assertSame(0, DB::table('parent_student')->where('student_id', $studentId)->count());
+    }
+
+    public function test_record_officer_can_edit_and_archive_student_without_erasing_history(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+        $studentUser = User::factory()->create(['email' => 'student.archive@example.test']);
+        $this->assignRole($studentUser, 'student', 'Student');
+        $scenario['student']->forceFill(['user_id' => $studentUser->id])->save();
+
+        $this->actingAs($officer, 'sanctum')
+            ->putJson('/api/students/'.$scenario['student']->id, [
+                'first_name' => 'Updated',
+                'middle_name' => null,
+                'last_name' => 'Student',
+            ])->assertOk()
+            ->assertJsonPath('data.first_name', 'Updated');
+
+        $this->deleteJson('/api/students/'.$scenario['student']->id)
+            ->assertOk()
+            ->assertJsonPath('message', 'Student removed from active rosters. Academic history was retained and any student login was disabled.');
+
+        $this->assertSoftDeleted('students', ['id' => $scenario['student']->id]);
+        $this->assertDatabaseHas('student_enrollments', ['student_id' => $scenario['student']->id]);
+        $this->assertDatabaseHas('users', ['id' => $studentUser->id, 'is_active' => false]);
+        $this->assertDatabaseHas('account_audit_events', [
+            'actor_user_id' => $officer->id,
+            'subject_user_id' => $studentUser->id,
+            'action' => 'student.archived',
         ]);
     }
 
@@ -97,6 +119,27 @@ class StudentOperationsTest extends TestCase
         $this->assertSame(0, Student::query()->where('registration_number', 'REG-OUT-001')->count());
     }
 
+    public function test_record_officer_parent_registration_options_only_list_active_students_at_their_school(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        Student::factory()->for($scenario['school'])->create(['status' => 'inactive']);
+
+        $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/students/parent-registration-options')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $scenario['student']->id)
+            ->assertJsonPath('data.0.registration_number', $scenario['student']->registration_number);
+
+        $this->getJson('/api/students/parent-registration-options?school_id='.$otherSchool['school']->id)->assertNotFound();
+        $this->assertDatabaseHas('students', ['id' => $otherSchool['student']->id, 'school_id' => $otherSchool['school']->id]);
+    }
+
     public function test_record_officer_exports_only_their_active_school_roster(): void
     {
         $scenario = $this->createAttendanceScenario();
@@ -112,6 +155,11 @@ class StudentOperationsTest extends TestCase
         $csv = $response->streamedContent();
         $this->assertStringContainsString($scenario['student']->registration_number, $csv);
         $this->assertStringContainsString($scenario['student']->first_name, $csv);
+        $this->assertStringContainsString('Class,"Academic year"', $csv);
+        $this->assertStringContainsString(
+            'Class '.$scenario['section']->schoolClass->gradeLevel->sequence.'/'.$scenario['section']->name,
+            $csv,
+        );
         $this->assertStringNotContainsString($otherSchool['student']->registration_number, $csv);
         $this->assertStringNotContainsString('date_of_birth', $csv);
     }
@@ -178,7 +226,31 @@ class StudentOperationsTest extends TestCase
         $this->assertSame(2, $scenario['student']->enrollments()->count());
     }
 
-    public function test_record_officer_can_create_student_and_parent_accounts_during_registration(): void
+    public function test_student_registration_rejects_parent_account_and_parent_link_payloads(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $this->actingAs($officer, 'sanctum')->postJson('/api/students', [
+            'registration_number' => 'REG-PARENT-SEPARATE-001',
+            'first_name' => 'Student',
+            'last_name' => 'Separate',
+            'academic_year_id' => $scenario['academic_year']->id,
+            'school_class_id' => $scenario['section']->school_class_id,
+            'section_id' => $scenario['section']->id,
+            'enrolled_on' => now()->toDateString(),
+            'parent_accounts' => [['email' => 'parent.separate@example.test']],
+            'parent_links' => [['parent_id' => 999999]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors(['parent_accounts', 'parent_links']);
+
+        $this->assertDatabaseMissing('students', ['registration_number' => 'REG-PARENT-SEPARATE-001']);
+        $this->assertDatabaseMissing('users', ['email' => 'parent.separate@example.test']);
+    }
+
+    public function test_record_officer_can_create_student_account_without_parent_account_during_registration(): void
     {
         Mail::fake();
         $scenario = $this->createAttendanceScenario();
@@ -195,41 +267,206 @@ class StudentOperationsTest extends TestCase
             'section_id' => $scenario['section']->id,
             'enrolled_on' => now()->toDateString(),
             'student_account_email' => 'student.account@example.test',
-            'parent_accounts' => [[
-                'email' => 'parent.account@example.test',
-                'first_name' => 'Pat',
-                'last_name' => 'Guardian',
-                'relationship' => 'guardian',
-                'is_primary_contact' => true,
-            ]],
         ])->assertCreated();
 
         $student = Student::query()->where('registration_number', 'REG-ACCOUNTS-001')->firstOrFail();
         $studentUser = User::query()->where('email', 'student.account@example.test')->firstOrFail();
-        $parentUser = User::query()->where('email', 'parent.account@example.test')->firstOrFail();
         $this->assertSame($studentUser->id, $student->user_id);
         $this->assertTrue($studentUser->hasRole('student'));
-        $this->assertTrue($parentUser->hasRole('parent'));
         $this->assertTrue($studentUser->must_change_password);
-        $this->assertTrue($parentUser->must_change_password);
-        $this->assertTrue($student->parents()->where('parents.user_id', $parentUser->id)->exists());
+        $this->assertSame(0, $student->parents()->count());
         $this->assertArrayNotHasKey('initial_credentials', $response->json());
         $this->assertArrayNotHasKey('temporary_password', $response->json());
-        Mail::assertSent(InitialAccountPassword::class, 2);
+        Mail::assertSent(InitialAccountPassword::class, 1);
         Mail::assertSent(InitialAccountPassword::class, fn (InitialAccountPassword $mail): bool => $mail->hasTo('student.account@example.test'));
-        Mail::assertSent(InitialAccountPassword::class, fn (InitialAccountPassword $mail): bool => $mail->hasTo('parent.account@example.test'));
         $this->assertDatabaseHas('account_audit_events', [
             'actor_user_id' => $officer->id,
             'subject_user_id' => $studentUser->id,
             'action' => 'account.created',
         ]);
+        $this->assertSame(1, $officer->roles()->where('name', 'record_officer')->count());
+        $this->assertFalse($officer->hasRole('director'));
+    }
+
+    public function test_record_officer_registers_parent_for_existing_student_and_parent_only_sees_linked_children(): void
+    {
+        Mail::fake();
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $response = $this->actingAs($officer, 'sanctum')
+            ->postJson('/api/students/'.$scenario['student']->id.'/parents', [
+                'first_name' => 'Pat',
+                'last_name' => 'Guardian',
+                'email' => 'parent.account@example.test',
+                'phone' => '555-0101',
+                'relationship' => 'guardian',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.student_id', $scenario['student']->id)
+            ->assertJsonPath('data.email', 'parent.account@example.test');
+
+        $parentUser = User::query()->where('email', 'parent.account@example.test')->firstOrFail();
+        $parent = StudentParent::query()->where('user_id', $parentUser->id)->firstOrFail();
+        $this->assertTrue($parentUser->hasRole('parent'));
+        $this->assertTrue($parentUser->must_change_password);
+        $this->assertTrue($parent->students()->whereKey($scenario['student']->id)->exists());
+        $this->assertArrayNotHasKey('initial_credentials', $response->json());
+        $this->assertArrayNotHasKey('temporary_password', $response->json());
+        Mail::assertSent(InitialAccountPassword::class, 1);
+        Mail::assertSent(InitialAccountPassword::class, fn (InitialAccountPassword $mail): bool => $mail->hasTo('parent.account@example.test'));
         $this->assertDatabaseHas('account_audit_events', [
             'actor_user_id' => $officer->id,
             'subject_user_id' => $parentUser->id,
             'action' => 'account.created',
+            'subject_email' => 'parent.account@example.test',
         ]);
-        $this->assertSame(1, $officer->roles()->where('name', 'record_officer')->count());
-        $this->assertFalse($officer->hasRole('director'));
+
+        $this->actingAs($parentUser, 'sanctum')
+            ->getJson('/api/results/children')
+            ->assertStatus(423);
+        $parentUser->forceFill(['must_change_password' => false])->save();
+
+        $this->actingAs($parentUser, 'sanctum')
+            ->getJson('/api/results/children')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $scenario['student']->id);
+        $this->getJson('/api/students/'.$scenario['student']->id)->assertOk();
+        $this->getJson('/api/students/'.$otherSchool['student']->id)->assertNotFound();
+        $this->getJson('/api/results/students/'.$otherSchool['student']->id)->assertNotFound();
+    }
+
+    public function test_record_officer_can_list_edit_and_delete_only_parents_linked_within_their_school(): void
+    {
+        Mail::fake();
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $this->actingAs($officer, 'sanctum')
+            ->postJson('/api/students/'.$scenario['student']->id.'/parents', [
+                'first_name' => 'Manage',
+                'last_name' => 'Parent',
+                'email' => 'manage.parent@example.test',
+                'phone' => '555-0101',
+            ])->assertCreated();
+        $parentUser = User::query()->where('email', 'manage.parent@example.test')->firstOrFail();
+        $parent = StudentParent::query()->where('user_id', $parentUser->id)->firstOrFail();
+
+        $outsideUser = User::factory()->create(['email' => 'outside.parent@example.test']);
+        $this->assignRole($outsideUser, 'parent', 'Parent');
+        $outsideParent = StudentParent::query()->create([
+            'user_id' => $outsideUser->id,
+            'first_name' => 'Outside',
+            'last_name' => 'Parent',
+        ]);
+        $outsideParent->students()->attach($otherSchool['student'], ['relationship' => 'guardian']);
+
+        $this->getJson('/api/students/school-parents')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $parent->id);
+        $this->putJson('/api/students/school-parents/'.$outsideParent->id, [
+            'first_name' => 'Cross',
+            'last_name' => 'School',
+            'email' => 'outside.parent@example.test',
+        ])->assertNotFound();
+        $this->deleteJson('/api/students/school-parents/'.$outsideParent->id)->assertNotFound();
+
+        $this->putJson('/api/students/school-parents/'.$parent->id, [
+            'first_name' => 'Updated',
+            'last_name' => 'Parent',
+            'email' => 'updated.parent@example.test',
+            'phone' => null,
+        ])->assertOk()->assertJsonPath('data.email', 'updated.parent@example.test');
+        $this->assertDatabaseHas('users', ['id' => $parentUser->id, 'email' => 'updated.parent@example.test']);
+
+        $this->deleteJson('/api/students/school-parents/'.$parent->id)->assertOk();
+        $this->assertDatabaseMissing('users', ['id' => $parentUser->id]);
+        $this->assertDatabaseHas('students', ['id' => $scenario['student']->id]);
+        $this->assertDatabaseHas('account_audit_events', [
+            'subject_user_id' => null,
+            'subject_email' => 'updated.parent@example.test',
+            'action' => 'account.deleted',
+        ]);
+    }
+
+    public function test_duplicate_parent_email_is_rejected_without_creating_a_second_parent_or_link(): void
+    {
+        Mail::fake();
+        $scenario = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+        $existingParentUser = User::factory()->create(['email' => 'existing.parent@example.test']);
+        $this->assignRole($existingParentUser, 'parent', 'Parent');
+        $existingParent = StudentParent::query()->create([
+            'user_id' => $existingParentUser->id,
+            'first_name' => 'Existing',
+            'last_name' => 'Parent',
+        ]);
+        $existingParent->students()->attach($scenario['student'], ['relationship' => 'guardian']);
+
+        $this->actingAs($officer, 'sanctum')
+            ->postJson('/api/students/'.$scenario['student']->id.'/parents', [
+                'first_name' => 'Duplicate',
+                'last_name' => 'Parent',
+                'email' => 'existing.parent@example.test',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('email');
+
+        $this->assertSame(1, StudentParent::query()->where('user_id', $existingParentUser->id)->count());
+        $this->assertSame(1, DB::table('parent_student')->where('parent_id', $existingParent->id)->count());
+        Mail::assertNothingSent();
+    }
+
+    public function test_parent_registration_rejects_cross_school_students_and_client_role_or_scope_fields(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+        $payload = [
+            'first_name' => 'Scoped',
+            'last_name' => 'Parent',
+            'email' => 'scoped.parent@example.test',
+        ];
+
+        $this->actingAs($officer, 'sanctum')
+            ->postJson('/api/students/'.$otherSchool['student']->id.'/parents', $payload)
+            ->assertNotFound();
+        $this->postJson('/api/students/'.$scenario['student']->id.'/parents', [
+            ...$payload,
+            'school_id' => $scenario['school']->id,
+            'role' => 'director',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['school_id', 'role']);
+
+        $this->assertDatabaseMissing('users', ['email' => 'scoped.parent@example.test']);
+    }
+
+    public function test_non_record_officers_cannot_load_parent_registration_students_or_create_parent_accounts(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $parentUser = User::factory()->create();
+        $this->assignRole($parentUser, 'parent', 'Parent');
+
+        $this->actingAs($parentUser, 'sanctum')
+            ->getJson('/api/students/parent-registration-options')
+            ->assertForbidden();
+        $this->postJson('/api/students/'.$scenario['student']->id.'/parents', [
+            'first_name' => 'Unauthorized',
+            'last_name' => 'Parent',
+            'email' => 'unauthorized.parent@example.test',
+        ])->assertForbidden();
+        $this->assertDatabaseMissing('users', ['email' => 'unauthorized.parent@example.test']);
     }
 
     public function test_record_officer_cannot_choose_registration_school_or_assign_role_or_scope(): void
@@ -322,5 +559,80 @@ class StudentOperationsTest extends TestCase
             'school_id' => 999999,
         ])->assertNotFound();
         $this->assertDatabaseMissing('users', ['email' => 'cross.school.teacher@example.test']);
+    }
+
+    public function test_record_officer_can_manage_teachers_only_at_their_assigned_school(): void
+    {
+        Mail::fake();
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $this->actingAs($officer, 'sanctum')
+            ->postJson('/api/teachers', [
+                'name' => 'Managed Teacher',
+                'email' => 'managed.teacher@example.test',
+                'first_name' => 'Managed',
+                'last_name' => 'Teacher',
+                'employee_number' => 'MANAGED-001',
+            ])->assertCreated();
+        $user = User::query()->where('email', 'managed.teacher@example.test')->firstOrFail();
+        $teacher = Teacher::query()->where('user_id', $user->id)->firstOrFail();
+
+        $this->getJson('/api/teachers')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonFragment(['id' => $teacher->id]);
+        $this->putJson('/api/teachers/'.$teacher->id, [
+            'name' => 'Updated Teacher',
+            'email' => 'updated.teacher@example.test',
+            'first_name' => 'Updated',
+            'last_name' => 'Teacher',
+            'employee_number' => 'MANAGED-002',
+            'phone' => '555-0123',
+        ])->assertOk()->assertJsonPath('data.employee_number', 'MANAGED-002');
+
+        $outsideUser = User::factory()->create(['email' => 'outside.teacher@example.test']);
+        $this->assignRole($outsideUser, 'teacher', 'Teacher');
+        $outsideTeacher = Teacher::query()->create([
+            'user_id' => $outsideUser->id,
+            'school_id' => $otherSchool['school']->id,
+            'employee_number' => 'OUTSIDE-001',
+            'first_name' => 'Outside',
+            'last_name' => 'Teacher',
+            'status' => 'active',
+        ]);
+        $this->putJson('/api/teachers/'.$outsideTeacher->id, [
+            'name' => 'Cross School',
+            'email' => 'outside.teacher@example.test',
+            'first_name' => 'Cross',
+            'last_name' => 'School',
+            'employee_number' => 'OUTSIDE-001',
+        ])->assertNotFound();
+        $this->deleteJson('/api/teachers/'.$outsideTeacher->id)->assertNotFound();
+
+        $this->deleteJson('/api/teachers/'.$teacher->id)->assertOk();
+        $this->assertDatabaseMissing('users', ['id' => $user->id]);
+        $this->assertDatabaseMissing('teachers', ['id' => $teacher->id]);
+    }
+
+    public function test_teacher_deletion_is_blocked_when_it_would_cascade_assignment_history(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $this->actingAs($officer, 'sanctum')
+            ->deleteJson('/api/teachers/'.$scenario['teacher']->id)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('account');
+
+        $this->assertDatabaseHas('teacher_assignments', [
+            'teacher_id' => $scenario['teacher']->id,
+        ]);
+        $this->assertDatabaseHas('users', ['id' => $scenario['teacher_user']->id]);
     }
 }

@@ -89,4 +89,8 @@ export class AccountManagementService {
   updateStatus(id: number, isActive: boolean): Observable<Envelope<ManagedAccount> & { message: string }> {
     return this.http.put<Envelope<ManagedAccount> & { message: string }>(`${this.url}/${id}/status`, { is_active: isActive });
   }
+
+  deleteAccount(id: number): Observable<{ message: string }> {
+    return this.http.delete<{ message: string }>(`${this.url}/${id}`);
+  }
 }

@@ -41,6 +41,23 @@ npm start -- --host=127.0.0.1 --port=4200
 The application URLs are `http://localhost:8000` and
 `http://localhost:4200`.
 
+When using Docker Compose, account setup emails are captured by the local
+Mailpit inbox at `http://localhost:8025`. This is for development only; those
+messages are not delivered to external email addresses. Configure a real SMTP
+provider separately for external delivery. Docker Compose accepts `EMS_MAIL_MAILER`, `EMS_MAIL_HOST`, `EMS_MAIL_PORT`,
+`EMS_MAIL_USERNAME`, `EMS_MAIL_PASSWORD`, `EMS_MAIL_SCHEME`,
+`EMS_MAIL_FROM_ADDRESS`, and `EMS_MAIL_FROM_NAME` from the host environment
+and maps them to Laravel's `MAIL_*` settings in the backend container. The
+mailer defaults to `smtp`; after changing settings, recreate the backend with
+`docker compose up -d backend`. Keep SMTP credentials out of tracked files.
+For Gmail, set `EMS_MAIL_HOST=smtp.gmail.com`, `EMS_MAIL_PORT=587`,
+`EMS_MAIL_SCHEME=smtp`, and set the username/from address to the full Gmail
+address. Use a Google App Password for `EMS_MAIL_PASSWORD` (not the regular
+account password). Remove the spaces Google displays between the App Password's
+character groups before saving it as a single value. Store these values in the
+ignored root `.env` file and recreate the backend; never paste the app password
+into chat or commit it.
+
 ## Database and test safety
 
 The application database is `ems_database`; database-backed automated tests

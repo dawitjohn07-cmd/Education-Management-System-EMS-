@@ -27,6 +27,7 @@ class EmsAccessControlSeeder extends Seeder
         $permissions = [
             ['name' => 'accounts.manage', 'label' => 'Manage staff accounts and access', 'module' => 'accounts'],
             ['name' => 'teachers.create', 'label' => 'Create teacher accounts for assigned school', 'module' => 'accounts'],
+            ['name' => 'teachers.manage', 'label' => 'Manage teacher accounts for assigned school', 'module' => 'accounts'],
             ['name' => 'regional_periods.manage', 'label' => 'Manage regional reporting periods', 'module' => 'reports'],
             ['name' => 'regional_periods.map_school_terms', 'label' => 'Map school terms to regional periods', 'module' => 'reports'],
             ['name' => 'regional_subjects.manage', 'label' => 'Manage regional subject catalog', 'module' => 'reports'],
@@ -74,6 +75,7 @@ class EmsAccessControlSeeder extends Seeder
             ],
             'record_officer' => [
                 'teachers.create',
+                'teachers.manage',
                 'students.view',
                 'students.manage',
                 'students.promote',

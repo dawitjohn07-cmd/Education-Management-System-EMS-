@@ -82,7 +82,7 @@ TypeScript and Angular compiler checks passed before the final small template ed
 ## Six-role demonstration path (source-level; not a runtime verification)
 
 - **Teacher:** review assigned classes/subjects, record attendance and assessment marks, submit results, manage assignments, view approved timetable/exam schedules, and message permitted participants.
-- **Record Officer:** register/enroll students and parents, manage records, request promotion/transfer actions, manage timetable/exam drafts, and view school reports. Ranking is preview only pending policy.
+- **Record Officer:** register/enroll students without parent data; separately register parents and link existing unlinked students; manage student, parent, and teacher accounts within the assigned school; manage records; request promotion/transfer actions; manage timetable/exam drafts; and view school reports. Ranking is preview only pending policy.
 - **Director:** review/approve attendance, results, transfers, timetables and exam schedules; publish approved results; view own-school reports and mappings.
 - **Student:** change first-login password, view own published results/transcript, attendance, active class timetable, approved exam schedules, assignments, messages, documents and ID.
 - **Parent:** access only linked children's published results, attendance, schedules, assignments, records and permitted communications.
@@ -102,6 +102,10 @@ Use existing provisioned accounts and data when demonstrating. Do not use this o
 ## Verification follow-up (2026-11-28)
 
 After the final ranking warning template edit, the checks were rerun: TypeScript `tsc --noEmit` passed, Angular compiler `ngc --noEmit` passed, `php -l` passed for `StudentRankingService.php` and `StudentRankingTest.php`, and Pint `--test` passed for those changed PHP files. This supersedes the outstanding-rerun wording in the table above. The production build, backend tests, database identity/ledger, and runtime workflows remain outstanding.
+
+## Approved account-workflow decision update (2026-12-02)
+
+The account statements and role walkthrough above predate the user's latest account decisions. Current requirements are: System Admin may create and manage teacher accounts as staff; Record Officers may also manage teachers, students, and parents only within their assigned school; student registration has no parent fields or link; parent registration is separate and may link one parent to multiple existing unlinked students, while each student may link to at most one parent. The API must enforce school scope and link cardinality. The reported `api/schools/{id}/parents` route error remains unresolved. This report update records requirements only and does not verify source implementation or runtime behavior.
 
 ## Superseding verification update (2026-11-28)
 

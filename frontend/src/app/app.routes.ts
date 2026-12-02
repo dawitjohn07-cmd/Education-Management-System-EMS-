@@ -60,6 +60,12 @@ export const routes: Routes = [
     loadComponent: () => import('./features/students/student-operations.component').then((module) => module.StudentOperationsComponent),
   },
   {
+    path: 'parent-registration',
+    canActivate: [authenticatedGuard, roleGuard],
+    data: { roles: ['record_officer'] },
+    loadComponent: () => import('./features/students/student-parent-registration.component').then((module) => module.StudentParentRegistrationComponent),
+  },
+  {
     path: 'student-mobility',
     canActivate: [authenticatedGuard, roleGuard],
     data: { roles: ['record_officer', 'director'] },

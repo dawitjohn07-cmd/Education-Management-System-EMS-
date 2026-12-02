@@ -1,0 +1,27 @@
+:host { display: block; min-height: 100dvh; background: #f5f7fb; color: #172b4d; }
+.page { width: min(100% - 2rem, 58rem); margin: auto; padding: 2rem 0 4rem; }
+header { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+h1, h2, p { margin-top: 0; }
+h1 { margin-bottom: 0; font-size: clamp(1.7rem, 4vw, 2.25rem); letter-spacing: -.04em; }
+h2 { margin-bottom: .5rem; font-size: 1.2rem; }
+.eyebrow { margin: 0 0 .4rem; color: #155eef; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.school-scope-label { margin-bottom: 0; color: #344054; font-size: .9rem; }
+.panel { margin: 1rem 0; padding: clamp(1.1rem, 3vw, 1.6rem); border: 1px solid #e6ebf3; border-radius: 1rem; background: #fff; box-shadow: 0 8px 24px #253c6208; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+label { display: grid; gap: .4rem; color: #344054; font-size: .88rem; font-weight: 600; }
+input, select { width: 100%; min-width: 0; padding: .72rem .8rem; border: 1px solid #d7deea; border-radius: .62rem; background: #fff; color: #172b4d; font: inherit; }
+input:focus, select:focus { outline: 3px solid #155eef22; border-color: #155eef; }
+button { padding: .66rem .95rem; border: 1px solid #315fe9; border-radius: .62rem; background: linear-gradient(135deg,#4775ff,#3158dc); color: #fff; font: inherit; font-size: .86rem; font-weight: 680; cursor: pointer; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+button.secondary { border-color: #dce2ec; background: #fff; color: #43536d; }
+.wide { grid-column: 1 / -1; }
+.empty, .help, .loading { color: #667085; font-size: .9rem; line-height: 1.5; }
+.notice { margin: 1rem 0; padding: .85rem 1rem; border: 1px solid transparent; border-radius: .7rem; line-height: 1.5; }
+.notice.error { border-color: #f9d8d4; background: #fff5f3; color: #a83f35; }
+.notice.success { border-color: #ccebdc; background: #f0fbf5; color: #08734e; }
+@media (max-width: 720px) {
+  .page { width: min(100% - 1rem, 56rem); padding-top: 1rem; }
+  header { align-items: flex-start; flex-direction: column; }
+  .form-grid { grid-template-columns: 1fr; }
+  .wide { grid-column: auto; }
+}

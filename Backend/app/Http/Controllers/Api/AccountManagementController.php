@@ -10,6 +10,7 @@ use App\Models\School;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Services\InitialAccountPasswordDelivery;
+use App\Services\UserDeletionService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -184,6 +185,34 @@ class AccountManagementController extends Controller
         ]);
     }
 
+    public function destroy(Request $request, User $user, UserDeletionService $deletion): JsonResponse
+    {
+        $actor = $this->authorizeAdmin($request->user());
+        abort_if($actor->is($user), 403, 'You cannot delete your own account.');
+        abort_unless(
+            $user->roles()->count() === 1 && $user->roles()->whereIn('name', $this->manageableRoles())->exists(),
+            404,
+        );
+
+        DB::transaction(function () use ($user, $actor, $deletion): void {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+            if ($lockedUser->hasRole('system_admin')) {
+                $adminRole = Role::query()->where('name', 'system_admin')->lockForUpdate()->firstOrFail();
+                $adminCount = $adminRole->users()->count();
+                $activeAdminCount = $adminRole->users()->where('users.is_active', true)->count();
+                if ($adminCount <= 1 || ($lockedUser->is_active && $activeAdminCount <= 1)) {
+                    throw ValidationException::withMessages([
+                        'account' => ['The last System Admin cannot be deleted.'],
+                    ]);
+                }
+            }
+
+            $deletion->delete($actor, $lockedUser);
+        });
+
+        return response()->json(['message' => 'Account deleted. Historical records are preserved; accounts referenced by history cannot be deleted.']);
+    }
+
     /** @return array<string, mixed> */
     private function validateAccountAccess(Request $request, bool $creating): array
     {
@@ -355,7 +384,7 @@ class AccountManagementController extends Controller
     /** @return list<string> */
     private function assignableRoles(): array
     {
-        $roles = ['record_officer', 'director', 'education_officer'];
+        $roles = ['teacher', 'record_officer', 'director', 'education_officer'];
         if ((bool) config('services.ems.allow_peer_system_admin_creation', false)) {
             array_unshift($roles, 'system_admin');
         }

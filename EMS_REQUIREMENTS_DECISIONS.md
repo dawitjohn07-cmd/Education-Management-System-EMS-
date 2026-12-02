@@ -247,6 +247,16 @@ The original question and recommendation sections below are preserved as histori
 - **Exam timetable workflow:** The user-reported test database migration and focused/full tests passed at the checkpoint listed above; this does not constitute production schema verification.
 - **System Admin separation:** System Admin account management is limited from academic data and approvals; no separate system owner or approval workflow should be introduced.
 
+### Account creation and parent-student linking — approved 2026-12-02
+
+- Student registration and parent registration are separate workflows. Registering a student does not create a parent account or link a parent.
+- During the separate parent-registration workflow, a Record Officer selects one or more already-registered students who do not yet have a linked parent. The choices are limited to the officer's assigned school; school scope is derived and enforced by the backend, with no school selector.
+- One parent account may link to multiple students. Each student may link to at most one parent account. The backend must enforce this invariant, including concurrent requests; filtering the UI alone is insufficient.
+- Adding another student to an existing parent must preserve the parent's existing links. A student already linked to a parent must not be offered for another parent registration.
+- System Admins may create and manage teacher accounts as staff accounts. Record Officers may also create, edit, and delete teacher accounts within their assigned school, alongside student and parent account management there. Record Officers cannot assign roles or school/region scope.
+- This decision supersedes older wording in this register and other EMS documents that combined parent creation with student registration or excluded teachers from System Admin management. System Admin remains restricted from academic records, results, attendance, and approvals.
+- These are approved requirements, not verification that the current implementation satisfies them. No migration or database change is implied. The reported `api/schools/{id}/parents` route error still requires source and runtime diagnosis.
+
 ## Operational acceptance checks (not supervisor policy decisions)
 
 1. Run `StudentRecordsTest.php` against `ems_test_database` after confirming database identity, then run the full backend suite. The current 80/676 user-reported result predates bulk ID issuance.

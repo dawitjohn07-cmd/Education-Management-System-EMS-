@@ -9,6 +9,8 @@ export interface StudentEnrollmentView {
   academic_year: string | null;
   school_class_id: number;
   school_class: string | null;
+  class: string | null;
+  grade: string | null;
   section_id: number;
   section: string | null;
   enrolled_on: string;
@@ -31,12 +33,86 @@ export interface StudentView {
 
 export type StudentRegistrationResponse = ApiEnvelope<StudentView> & { message: string };
 
+export interface StudentRegistrationDraft {
+  registration_number: string;
+  first_name: string;
+  middle_name: string | null;
+  last_name: string;
+  date_of_birth: string | null;
+  gender: 'female' | 'male' | 'other' | null;
+  academic_year_id: number;
+  school_class_id: number;
+  section_id: number;
+  enrolled_on: string;
+  student_account_email: string | null;
+}
+
+export interface ParentRegistrationStudentOption {
+  id: number;
+  registration_number: string;
+  first_name: string;
+  middle_name: string | null;
+  last_name: string;
+}
+
+export interface ParentAccountRegistrationDraft {
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string | null;
+  relationship: string | null;
+}
+
+export interface ParentAccountRegistrationResponse {
+  data: {
+    id: number;
+    student_id: number;
+    first_name: string;
+    last_name: string;
+    email: string;
+  };
+  message: string;
+}
+
+export interface ParentAccountUpdateDraft {
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string | null;
+}
+
+export interface ManagedParentAccount {
+  id: number;
+  user_id: number;
+  first_name: string;
+  last_name: string;
+  email: string | null;
+  phone: string | null;
+  is_active: boolean;
+  students: Array<{
+    id: number;
+    registration_number: string;
+    first_name: string;
+    last_name: string;
+  }>;
+}
+
 export interface TeacherAccountDraft {
   name: string;
   email: string;
   first_name: string;
   last_name: string;
   employee_number: string;
+  phone?: string | null;
+}
+
+export interface ManagedTeacherAccount extends TeacherAccountDraft {
+  id: number;
+  user_id: number;
+  school_id?: number;
+  status: string;
+  is_active: boolean;
+  must_change_password: boolean;
 }
 
 export interface TeacherAccountResponse {
@@ -112,12 +188,51 @@ export class StudentApiService {
     return this.http.get<ApiEnvelope<AcademicOptions>>(`${this.api}/schools/${schoolId}/academic-options`);
   }
 
-  register(payload: Record<string, unknown>): Observable<StudentRegistrationResponse> {
+  parentRegistrationStudents(): Observable<ApiEnvelope<ParentRegistrationStudentOption[]>> {
+    return this.http.get<ApiEnvelope<ParentRegistrationStudentOption[]>>(`${this.api}/students/parent-registration-options`);
+  }
+
+  registerStudent(payload: StudentRegistrationDraft): Observable<StudentRegistrationResponse> {
     return this.http.post<StudentRegistrationResponse>(`${this.api}/students`, payload);
+  }
+
+  registerParentAccount(
+    studentId: number,
+    payload: ParentAccountRegistrationDraft,
+  ): Observable<ParentAccountRegistrationResponse> {
+    return this.http.post<ParentAccountRegistrationResponse>(`${this.api}/students/${studentId}/parents`, payload);
+  }
+
+  schoolParents(): Observable<ApiEnvelope<ManagedParentAccount[]>> {
+    return this.http.get<ApiEnvelope<ManagedParentAccount[]>>(`${this.api}/students/school-parents`);
+  }
+
+  updateSchoolParent(id: number, payload: ParentAccountUpdateDraft): Observable<ApiEnvelope<ManagedParentAccount> & { message: string }> {
+    return this.http.put<ApiEnvelope<ManagedParentAccount> & { message: string }>(`${this.api}/students/school-parents/${id}`, payload);
+  }
+
+  deleteSchoolParent(id: number): Observable<{ message: string }> {
+    return this.http.delete<{ message: string }>(`${this.api}/students/school-parents/${id}`);
   }
 
   createTeacherAccount(payload: TeacherAccountDraft): Observable<TeacherAccountResponse> {
     return this.http.post<TeacherAccountResponse>(`${this.api}/teachers`, payload);
+  }
+
+  schoolTeachers(): Observable<ApiEnvelope<ManagedTeacherAccount[]>> {
+    return this.http.get<ApiEnvelope<ManagedTeacherAccount[]>>(`${this.api}/teachers`);
+  }
+
+  updateTeacherAccount(id: number, payload: TeacherAccountDraft): Observable<ApiEnvelope<ManagedTeacherAccount> & { message: string }> {
+    return this.http.put<ApiEnvelope<ManagedTeacherAccount> & { message: string }>(`${this.api}/teachers/${id}`, payload);
+  }
+
+  deleteTeacherAccount(id: number): Observable<{ message: string }> {
+    return this.http.delete<{ message: string }>(`${this.api}/teachers/${id}`);
+  }
+
+  deleteStudent(id: number): Observable<{ message: string }> {
+    return this.http.delete<{ message: string }>(`${this.api}/students/${id}`);
   }
 
   update(id: number, payload: Record<string, unknown>): Observable<ApiEnvelope<StudentView>> {

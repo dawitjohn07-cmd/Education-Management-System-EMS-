@@ -51,7 +51,21 @@ class EnforceRoleDataScope
             }
 
             $request->attributes->set('record_officer_school_id', $assignedSchoolId);
-            if (! $request->routeIs('students.index', 'students.store', 'teachers.store')) {
+            if (! $request->routeIs(
+                'students.index',
+                'students.store',
+                'students.parent-registration-options',
+                'students.school-parents.index',
+                'students.school-parents.update',
+                'students.school-parents.destroy',
+                'students.parents.store',
+                'students.update',
+                'students.destroy',
+                'teachers.store',
+                'teachers.index',
+                'teachers.update',
+                'teachers.destroy',
+            )) {
                 $request->merge(['school_id' => $assignedSchoolId]);
             }
         }

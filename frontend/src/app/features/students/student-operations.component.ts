@@ -4,7 +4,11 @@ import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { AssessmentAssignment } from '../assessments/assessment.models';
-import { AcademicOptions, StudentApiService, StudentView, TeacherAccountDraft } from './student-api.service';
+import { AcademicOptions, ManagedTeacherAccount, StudentApiService, StudentView, TeacherAccountDraft } from './student-api.service';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 @Component({
   selector: 'app-student-operations',
@@ -27,22 +31,28 @@ import { AcademicOptions, StudentApiService, StudentView, TeacherAccountDraft } 
           @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ assignedSchoolName() }}</strong></p> }
           @else { <label>School<select name="school" [(ngModel)]="selectedSchoolId" (ngModelChange)="loadSchoolOptions()"><option [ngValue]="null">Choose a school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
           @if (options(); as setup) { <label>Academic year<select name="year" [(ngModel)]="filters.academic_year_id" (ngModelChange)="loadStudents()"><option [ngValue]="null">All active years</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }</select></label>
-            <label>Section<select name="section" [(ngModel)]="filters.section_id" (ngModelChange)="loadStudents()"><option [ngValue]="null">All sections</option>@for (schoolClass of setup.classes; track schoolClass.id) { @for (section of schoolClass.sections; track section.id) { <option [ngValue]="section.id">{{ schoolClass.grade_level.name }} · {{ schoolClass.name }} / {{ section.name }}</option> } }</select></label> }
+            <label>Section<select name="section" [(ngModel)]="filters.section_id" (ngModelChange)="loadStudents()"><option [ngValue]="null">All sections</option>@for (schoolClass of setup.classes; track schoolClass.id) { @for (section of schoolClass.sections; track section.id) { <option [ngValue]="section.id">{{ schoolClass.grade_level.name }} section {{ section.name }}</option> } }</select></label> }
           <label>Search<input name="search" type="search" [(ngModel)]="filters.search" (ngModelChange)="searchChanged()" placeholder="Name or registration number"></label>
         </section>
       }
 
       @if (canRegister()) {
         <section class="panel"><p class="eyebrow">School staff</p><h2>Create teacher account</h2>
-          <form class="form-grid" (ngSubmit)="createTeacher()">
+          <form class="form-grid" (ngSubmit)="saveTeacher()">
             <label>Full name<input name="teacher_name" [(ngModel)]="teacherDraft.name" maxlength="255" required></label>
             <label>Email<input name="teacher_email" type="email" [(ngModel)]="teacherDraft.email" maxlength="255" required></label>
             <label>First name<input name="teacher_first_name" [(ngModel)]="teacherDraft.first_name" maxlength="120" required></label>
             <label>Last name<input name="teacher_last_name" [(ngModel)]="teacherDraft.last_name" maxlength="120" required></label>
             <label>Employee number<input name="teacher_employee_number" [(ngModel)]="teacherDraft.employee_number" maxlength="80" required></label>
-            <div class="wide"><button type="submit" [disabled]="busy() || !selectedSchoolId">Create teacher account</button></div>
+            <label>Phone (optional)<input name="teacher_phone" [(ngModel)]="teacherDraft.phone" maxlength="40"></label>
+            <div class="wide"><button type="submit" [disabled]="busy() || !selectedSchoolId">{{ editingTeacherId() === null ? 'Create teacher account' : 'Save teacher changes' }}</button> @if (editingTeacherId() !== null) { <button type="button" class="secondary" (click)="cancelTeacherEdit()" [disabled]="busy()">Cancel</button> }</div>
           </form>
           <p class="help">Your assigned school is set automatically. The teacher's initial password is emailed directly to them and is not shown to you.</p>
+          <h3>Teacher accounts <small>{{ teachers().length }}</small></h3>
+          @if (!teachers().length && !busy()) { <p class="empty">No teacher accounts are registered at this school.</p> }
+          <div class="table-wrap"><table><thead><tr><th>Teacher</th><th>Email</th><th>Employee number</th><th>Account status</th><th>Actions</th></tr></thead><tbody>
+            @for (teacher of teachers(); track teacher.id) { <tr><td>{{ teacher.first_name }} {{ teacher.last_name }}</td><td>{{ teacher.email }}</td><td>{{ teacher.employee_number }}</td><td>{{ teacher.is_active ? 'Active' : 'Inactive' }}</td><td><button type="button" class="secondary" (click)="editTeacher(teacher)">Edit</button> <button type="button" class="secondary" (click)="deleteTeacher(teacher)" [disabled]="busy()">Delete</button></td></tr> }
+          </tbody></table></div>
         </section>
         @if (options(); as setup) {
         <section class="panel"><p class="eyebrow">Record officer</p><h2>Register student and enroll for year</h2>
@@ -53,23 +63,30 @@ import { AcademicOptions, StudentApiService, StudentView, TeacherAccountDraft } 
             <label>Last name<input name="last_name" [(ngModel)]="registration.last_name" maxlength="120" required></label>
             <label>Date of birth<input name="date_of_birth" type="date" [(ngModel)]="registration.date_of_birth"></label>
             <label>Gender<select name="gender" [(ngModel)]="registration.gender"><option value="">Not specified</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label>
-            <label>Class<select name="class_id" [(ngModel)]="registration.school_class_id" (ngModelChange)="registrationClassChanged()" required><option [ngValue]="null">Select class</option>@for (item of setup.classes; track item.id) { <option [ngValue]="item.id">{{ item.grade_level.name }} · {{ item.name }} — {{ item.academic_year.name }}</option> }</select></label>
-            <label>Section<select name="section_id" [(ngModel)]="registration.section_id" required><option [ngValue]="null">Select section</option>@for (section of selectedClass()?.sections ?? []; track section.id) { <option [ngValue]="section.id">{{ section.name }} ({{ section.capacity ?? 'no capacity set' }})</option> }</select></label>
+            <label>Grade Level<select name="class_id" [ngModel]="registration.school_class_id" (ngModelChange)="registrationClassChanged($event)" required><option [ngValue]="null">Select grade level</option>@for (item of registrationClasses(setup); track item.id) { <option [ngValue]="item.id">{{ item.grade_level.name }}</option> }</select></label>
+            <label>Section<select name="section_id" [(ngModel)]="registration.section_id" [disabled]="!selectedClass()" required><option [ngValue]="null">Select section</option>@if (selectedClass(); as selectedGrade) { @if (!selectedGrade.sections.length) { <option disabled>No sections configured for this grade</option> } @for (section of selectedGrade.sections; track section.id) { <option [ngValue]="section.id">{{ section.name }}</option> } } @else { <option disabled>Select a grade level first</option> }</select></label>
+            @if (selectedClass(); as selectedGrade) { @if (selectedSection(); as selectedSection) { <p class="school-scope-label">Class: <strong>Class {{ selectedGrade.grade_level.sequence }}/{{ selectedSection.name }}</strong></p> } }
             <label>Enrolled on<input name="enrolled_on" type="date" [(ngModel)]="registration.enrolled_on" required></label>
-            <label>Linked parent ID (optional)<input name="parent_id" type="number" min="1" [(ngModel)]="registration.parent_id"></label>
-            <label>Parent relationship<input name="relationship" [(ngModel)]="registration.relationship" maxlength="50" placeholder="Mother, father, guardian"></label>
             <label>Student account email (optional)<input name="student_account_email" type="email" [(ngModel)]="registration.student_account_email" maxlength="255"></label>
-            <label>New parent email (optional)<input name="parent_email" type="email" [(ngModel)]="registration.parent_email" maxlength="255"></label>
-            @if (registration.parent_email) {
-              <label>Parent first name<input name="parent_first_name" [(ngModel)]="registration.parent_first_name" maxlength="120" required></label>
-              <label>Parent last name<input name="parent_last_name" [(ngModel)]="registration.parent_last_name" maxlength="120" required></label>
-              <label>Parent phone<input name="parent_phone" [(ngModel)]="registration.parent_phone" maxlength="40"></label>
-            }
-            <div class="wide"><button type="submit" [disabled]="busy() || !selectedSchoolId">Register and enroll</button></div>
+            <div class="wide"><button type="submit" [disabled]="busy() || !selectedSchoolId">Register student and enroll</button></div>
           </form>
-          <p class="help">You can link an existing parent or create a parent account here. Any new account holder receives their initial password by email and must change it at first sign-in.</p>
         </section>
         }
+      }
+
+      @if (editingStudent(); as student) {
+        <section class="panel">
+          <div class="panel-heading"><div><p class="eyebrow">Record officer</p><h2>Edit {{ student.first_name }} {{ student.last_name }}</h2></div></div>
+          <form class="form-grid" (ngSubmit)="saveStudentEdit()">
+            <label>First name<input name="edit_student_first_name" [(ngModel)]="studentEditDraft.first_name" maxlength="120" required></label>
+            <label>Middle name<input name="edit_student_middle_name" [(ngModel)]="studentEditDraft.middle_name" maxlength="120"></label>
+            <label>Last name<input name="edit_student_last_name" [(ngModel)]="studentEditDraft.last_name" maxlength="120" required></label>
+            <label>Date of birth<input name="edit_student_date_of_birth" type="date" [(ngModel)]="studentEditDraft.date_of_birth"></label>
+            <label>Gender<select name="edit_student_gender" [(ngModel)]="studentEditDraft.gender"><option value="">Not specified</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label>
+            <label>Status<select name="edit_student_status" [(ngModel)]="studentEditDraft.status" required><option value="active">Active</option><option value="inactive">Inactive</option><option value="graduated">Graduated</option><option value="transferred">Transferred</option></select></label>
+            <div class="wide"><button type="submit" [disabled]="busy()">Save student</button> <button type="button" class="secondary" (click)="cancelStudentEdit()" [disabled]="busy()">Cancel</button></div>
+          </form>
+        </section>
       }
 
       @if (canRegister()) {
@@ -80,7 +97,7 @@ import { AcademicOptions, StudentApiService, StudentView, TeacherAccountDraft } 
               <h2>Enroll {{ student.first_name }} {{ student.last_name }} for another academic year</h2>
               <form class="form-grid" (ngSubmit)="enrollStudent()">
                 <label>Academic year<select name="enrollment_year" [(ngModel)]="enrollmentDraft.academic_year_id" (ngModelChange)="enrollmentYearChanged()" required><option [ngValue]="null">Choose year</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }</select></label>
-                <label>Class<select name="enrollment_class" [(ngModel)]="enrollmentDraft.school_class_id" (ngModelChange)="enrollmentClassChanged()" required><option [ngValue]="null">Choose class</option>@for (item of enrollmentClasses(); track item.id) { <option [ngValue]="item.id">{{ item.grade_level.name }} · {{ item.name }}</option> }</select></label>
+                <label>Grade Level<select name="enrollment_class" [(ngModel)]="enrollmentDraft.school_class_id" (ngModelChange)="enrollmentClassChanged()" required><option [ngValue]="null">Choose grade level</option>@for (item of enrollmentClasses(); track item.id) { <option [ngValue]="item.id">{{ item.grade_level.name }}</option> }</select></label>
                 <label>Section<select name="enrollment_section" [(ngModel)]="enrollmentDraft.section_id" required><option [ngValue]="null">Choose section</option>@for (section of enrollmentClass()?.sections ?? []; track section.id) { <option [ngValue]="section.id">{{ section.name }}</option> }</select></label>
                 <label>Enrolled on<input name="enrollment_date" type="date" [(ngModel)]="enrollmentDraft.enrolled_on" required></label>
                 <div class="wide"><button type="submit" [disabled]="busy() || !enrollmentDraft.academic_year_id || !enrollmentDraft.school_class_id || !enrollmentDraft.section_id">Enroll student</button><button class="secondary" type="button" (click)="cancelEnrollment()" [disabled]="busy()">Cancel</button></div>
@@ -101,7 +118,7 @@ import { AcademicOptions, StudentApiService, StudentView, TeacherAccountDraft } 
         @if (canManageAcademics() && filters.academic_year_id && !isSelectedYearCurrent()) { <p class="help">Choose the school's active current academic year to export its roster.</p> }
         @if (canManageAcademics() && !filters.academic_year_id) { <p class="help">Select the school's active current academic year to export its roster.</p> }
         @if (students().length === 0 && !busy()) { <p class="empty">No students matched these filters.</p> }
-        <div class="table-wrap"><table><thead><tr><th>Registration</th><th>Student</th><th>Current class</th><th>Section</th><th>Status</th>@if (canRegister()) { <th>Actions</th> }</tr></thead><tbody>@for (student of students(); track student.id) { <tr><td>{{ student.registration_number }}</td><td>{{ student.first_name }} {{ student.middle_name || '' }} {{ student.last_name }}</td><td>{{ student.enrollments[0]?.school_class || 'Not enrolled' }}</td><td>{{ student.enrollments[0]?.section || '—' }}</td><td>{{ student.status }}</td>@if (canRegister()) { <td><button class="secondary" type="button" (click)="openEnrollment(student)">Enroll for another year</button></td> }</tr> }</tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Registration</th><th>Student</th><th>Class</th><th>Status</th>@if (canRegister()) { <th>Actions</th> }</tr></thead><tbody>@for (student of students(); track student.id) { <tr><td>{{ student.registration_number }}</td><td>{{ student.first_name }} {{ student.middle_name || '' }} {{ student.last_name }}</td><td>{{ student.enrollments[0]?.class || 'Not enrolled' }}</td><td>{{ student.status }}</td>@if (canRegister()) { <td><button class="secondary" type="button" (click)="editStudent(student)">Edit</button> <button class="secondary" type="button" (click)="deleteStudent(student)" [disabled]="busy()">Delete</button> <button class="secondary" type="button" (click)="openEnrollment(student)">Enroll for another year</button></td> }</tr> }</tbody></table></div>
       </section>
     </main>
   `,
@@ -126,25 +143,36 @@ export class StudentOperationsComponent {
   readonly assignments = signal<AssessmentAssignment[]>([]);
   readonly options = signal<AcademicOptions | null>(null);
   readonly enrollmentStudent = signal<StudentView | null>(null);
+  readonly editingStudent = signal<StudentView | null>(null);
+  readonly teachers = signal<ManagedTeacherAccount[]>([]);
+  readonly editingTeacherId = signal<number | null>(null);
 
   selectedSchoolId: number | null = null;
   assignmentKey = '';
   filters = { academic_year_id: null as number | null, section_id: null as number | null, search: '' };
   registration = {
-    registration_number: '', first_name: '', middle_name: '', last_name: '', date_of_birth: '', gender: '',
+    registration_number: '', first_name: '', middle_name: '', last_name: '', date_of_birth: '',
+    gender: '' as '' | 'female' | 'male' | 'other',
     school_class_id: null as number | null, section_id: null as number | null, enrolled_on: new Date().toISOString().slice(0, 10),
-    parent_id: null as number | null, relationship: '', student_account_email: '', parent_email: '',
-    parent_first_name: '', parent_last_name: '', parent_phone: '',
+    student_account_email: '',
   };
   classDraft = { grade_level_id: null as number | null, academic_year_id: null as number | null, name: '' };
   sectionDraft = { school_class_id: null as number | null, name: '', capacity: null as number | null };
   subjectDraft = { section_id: null as number | null, subject_id: null as number | null, teacher_id: null as number | null };
-  teacherDraft: TeacherAccountDraft = { name: '', email: '', first_name: '', last_name: '', employee_number: '' };
+  teacherDraft: TeacherAccountDraft = { name: '', email: '', first_name: '', last_name: '', employee_number: '', phone: '' };
   enrollmentDraft = {
     academic_year_id: null as number | null,
     school_class_id: null as number | null,
     section_id: null as number | null,
     enrolled_on: new Date().toISOString().slice(0, 10),
+  };
+  studentEditDraft = {
+    first_name: '',
+    middle_name: '',
+    last_name: '',
+    date_of_birth: '',
+    gender: '' as '' | 'female' | 'male' | 'other',
+    status: 'active' as 'active' | 'inactive' | 'graduated' | 'transferred',
   };
 
   constructor() {
@@ -177,8 +205,18 @@ export class StudentOperationsComponent {
     return this.options()?.classes.find((schoolClass) => schoolClass.id === this.registration.school_class_id);
   }
 
-  registrationClassChanged(): void {
-    this.registration.section_id = this.selectedClass()?.sections[0]?.id ?? null;
+  registrationClasses(setup: AcademicOptions): AcademicOptions['classes'] {
+    const currentYear = setup.academic_years.find((year) => year.is_current && year.status === 'active');
+    return setup.classes.filter((schoolClass) => schoolClass.academic_year_id === currentYear?.id);
+  }
+
+  registrationClassChanged(classId: number | null): void {
+    this.registration.school_class_id = classId;
+    this.registration.section_id = this.options()?.classes.find((schoolClass) => schoolClass.id === classId)?.sections[0]?.id ?? null;
+  }
+
+  selectedSection(): AcademicOptions['classes'][number]['sections'][number] | undefined {
+    return this.selectedClass()?.sections.find((section) => section.id === this.registration.section_id);
   }
 
   enrollmentClasses(): AcademicOptions['classes'] {
@@ -214,6 +252,66 @@ export class StudentOperationsComponent {
     this.enrollmentStudent.set(null);
   }
 
+  editStudent(student: StudentView): void {
+    this.editingStudent.set(student);
+    this.studentEditDraft = {
+      first_name: student.first_name,
+      middle_name: student.middle_name ?? '',
+      last_name: student.last_name,
+      date_of_birth: student.date_of_birth ?? '',
+      gender: student.gender === 'female' || student.gender === 'male' || student.gender === 'other' ? student.gender : '',
+      status: student.status === 'inactive' || student.status === 'graduated' || student.status === 'transferred' ? student.status : 'active',
+    };
+  }
+
+  cancelStudentEdit(): void {
+    this.editingStudent.set(null);
+  }
+
+  saveStudentEdit(): void {
+    const student = this.editingStudent();
+    if (!student) return;
+
+    this.busy.set(true);
+    this.error.set(null);
+    this.notice.set(null);
+    this.api.update(student.id, {
+      first_name: this.studentEditDraft.first_name.trim(),
+      middle_name: this.studentEditDraft.middle_name.trim() || null,
+      last_name: this.studentEditDraft.last_name.trim(),
+      date_of_birth: this.studentEditDraft.date_of_birth || null,
+      gender: this.studentEditDraft.gender || null,
+      status: this.studentEditDraft.status,
+    }).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.editingStudent.set(null);
+        this.notice.set('Student details updated.');
+        this.loadStudents();
+      },
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  deleteStudent(student: StudentView): void {
+    if (!window.confirm(`Remove ${student.first_name} ${student.last_name} (${student.registration_number}) from active student records? Academic history will be retained and any student login will be disabled.`)) {
+      return;
+    }
+
+    this.busy.set(true);
+    this.error.set(null);
+    this.notice.set(null);
+    this.api.deleteStudent(student.id).subscribe({
+      next: (response) => {
+        this.busy.set(false);
+        this.editingStudent.set(null);
+        this.notice.set(response.message);
+        this.loadStudents();
+      },
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
   enrollStudent(): void {
     const student = this.enrollmentStudent();
     if (!student || !this.enrollmentDraft.academic_year_id || !this.enrollmentDraft.school_class_id || !this.enrollmentDraft.section_id) return;
@@ -227,11 +325,13 @@ export class StudentOperationsComponent {
     if (!this.selectedSchoolId) return;
     this.busy.set(true);
     this.api.academicOptions(this.selectedSchoolId).subscribe({
-      next: (response) => {
-        this.options.set(response.data);
-        this.filters.academic_year_id = response.data.academic_years.find((year) => year.is_current)?.id ?? null;
+      next: ({ data }) => {
+        this.options.set(data);
+        this.busy.set(false);
+        this.filters.academic_year_id = data.academic_years.find((year) => year.is_current)?.id ?? null;
         this.classDraft.academic_year_id = this.filters.academic_year_id;
         this.loadStudents();
+        if (this.isRecordOfficer()) this.loadTeachers();
       },
       error: (error: unknown) => this.fail(error),
     });
@@ -294,24 +394,15 @@ export class StudentOperationsComponent {
 
   register(): void {
     const schoolClass = this.selectedClass();
-    if (!schoolClass || !this.registration.section_id || (this.isRecordOfficer() && !this.selectedSchoolId)) return;
-    const parentLinks = this.registration.parent_id ? [{
-      parent_id: this.registration.parent_id,
-      relationship: this.registration.relationship || null,
-      is_primary_contact: true,
-    }] : [];
-    const parentAccounts = this.registration.parent_email ? [{
-      email: this.registration.parent_email,
-      first_name: this.registration.parent_first_name,
-      last_name: this.registration.parent_last_name,
-      phone: this.registration.parent_phone || null,
-      relationship: this.registration.relationship || null,
-      is_primary_contact: true,
-    }] : [];
+    const sectionId = this.registration.section_id;
+    if (!schoolClass || sectionId === null || (this.isRecordOfficer() && !this.selectedSchoolId)) {
+      this.error.set('Choose a grade level and section before registering the student.');
+      return;
+    }
     this.busy.set(true);
     this.error.set(null);
     this.notice.set(null);
-    this.api.register({
+    this.api.registerStudent({
       registration_number: this.registration.registration_number,
       first_name: this.registration.first_name,
       middle_name: this.registration.middle_name || null,
@@ -320,11 +411,9 @@ export class StudentOperationsComponent {
       gender: this.registration.gender || null,
       academic_year_id: schoolClass.academic_year_id,
       school_class_id: schoolClass.id,
-      section_id: this.registration.section_id,
+      section_id: sectionId,
       enrolled_on: this.registration.enrolled_on,
-      parent_links: parentLinks,
       student_account_email: this.registration.student_account_email || null,
-      parent_accounts: parentAccounts,
     }).subscribe({
       next: (response) => {
         this.busy.set(false);
@@ -333,28 +422,75 @@ export class StudentOperationsComponent {
         this.registration.first_name = '';
         this.registration.middle_name = '';
         this.registration.last_name = '';
-        this.registration.parent_id = null;
         this.registration.student_account_email = '';
-        this.registration.parent_email = '';
-        this.registration.parent_first_name = '';
-        this.registration.parent_last_name = '';
-        this.registration.parent_phone = '';
         this.loadStudents();
       },
       error: (error: unknown) => this.fail(error),
     });
   }
 
-  createTeacher(): void {
+  loadTeachers(): void {
+    this.api.schoolTeachers().subscribe({
+      next: (response) => this.teachers.set(response.data),
+      error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  saveTeacher(): void {
+    const editingId = this.editingTeacherId();
     this.busy.set(true);
     this.error.set(null);
     this.notice.set(null);
-    this.api.createTeacherAccount(this.teacherDraft).subscribe({
+    const saved = (message: string): void => {
+      this.busy.set(false);
+      this.notice.set(message);
+      this.cancelTeacherEdit();
+      this.loadTeachers();
+    };
+    if (editingId === null) {
+      this.api.createTeacherAccount(this.teacherDraft).subscribe({
+        next: (response) => saved(response.message),
+        error: (error: unknown) => this.fail(error),
+      });
+    } else {
+      this.api.updateTeacherAccount(editingId, this.teacherDraft).subscribe({
+        next: (response) => saved(response.message),
+        error: (error: unknown) => this.fail(error),
+      });
+    }
+  }
+
+  editTeacher(teacher: ManagedTeacherAccount): void {
+    this.editingTeacherId.set(teacher.id);
+    this.teacherDraft = {
+      name: teacher.name,
+      email: teacher.email ?? '',
+      first_name: teacher.first_name,
+      last_name: teacher.last_name,
+      employee_number: teacher.employee_number,
+      phone: teacher.phone ?? '',
+    };
+  }
+
+  cancelTeacherEdit(): void {
+    this.editingTeacherId.set(null);
+    this.teacherDraft = { name: '', email: '', first_name: '', last_name: '', employee_number: '', phone: '' };
+  }
+
+  deleteTeacher(teacher: ManagedTeacherAccount): void {
+    if (!window.confirm(`Permanently delete teacher ${teacher.name} (${teacher.email})? Accounts with assignment, attendance, or assessment history cannot be deleted.`)) {
+      return;
+    }
+
+    this.busy.set(true);
+    this.error.set(null);
+    this.notice.set(null);
+    this.api.deleteTeacherAccount(teacher.id).subscribe({
       next: (response) => {
         this.busy.set(false);
         this.notice.set(response.message);
-        this.teacherDraft = { name: '', email: '', first_name: '', last_name: '', employee_number: '' };
-        this.loadSchoolOptions();
+        if (this.editingTeacherId() === teacher.id) this.cancelTeacherEdit();
+        this.loadTeachers();
       },
       error: (error: unknown) => this.fail(error),
     });
@@ -396,8 +532,22 @@ export class StudentOperationsComponent {
 
   private fail(error: unknown): void {
     this.busy.set(false);
-    const response = error as HttpErrorResponse;
-    const errors = response.error?.errors as Record<string, string[]> | undefined;
-    this.error.set(errors ? Object.values(errors).flat().join(' ') : response.error?.message ?? 'The request could not be completed.');
+    let message = 'The request could not be completed.';
+    if (error instanceof HttpErrorResponse && isRecord(error.error)) {
+      const validationErrors = error.error['errors'];
+      if (isRecord(validationErrors)) {
+        const messages = Object.values(validationErrors).flatMap((value) => (
+          Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+        ));
+        if (messages.length > 0) {
+          message = messages.join(' ');
+        }
+      }
+      const responseMessage = error.error['message'];
+      if (message === 'The request could not be completed.' && typeof responseMessage === 'string') {
+        message = responseMessage;
+      }
+    }
+    this.error.set(message);
   }
 }

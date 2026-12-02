@@ -6,6 +6,7 @@ use App\Mail\InitialAccountPassword;
 use App\Models\AccountAuditEvent;
 use App\Models\Role;
 use App\Models\School;
+use App\Models\Teacher;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Auth\Notifications\ResetPassword;
@@ -298,7 +299,7 @@ class AuthAccountWorkflowTest extends TestCase
         $this->getJson('/api/results/me')->assertForbidden();
     }
 
-    public function test_system_admin_cannot_create_or_assign_teacher_accounts(): void
+    public function test_system_admin_can_create_and_edit_teacher_accounts_but_cannot_use_record_officer_teacher_routes(): void
     {
         Mail::fake();
         $this->seed(EmsAccessControlSeeder::class);
@@ -314,8 +315,11 @@ class AuthAccountWorkflowTest extends TestCase
             'last_name' => 'Teacher',
             'employee_number' => 'ADMIN-TEACHER-001',
             'school_id' => $school->id,
-        ])->assertUnprocessable()->assertJsonValidationErrors('role');
-        $this->assertDatabaseMissing('users', ['email' => 'admin.teacher@example.test']);
+        ])->assertCreated();
+        $teacher = User::query()->where('email', 'admin.teacher@example.test')->firstOrFail();
+        $this->assertTrue($teacher->hasRole('teacher'));
+        $this->assertSame($school->id, $teacher->teacherProfile->school_id);
+
         $this->postJson('/api/teachers', [
             'name' => 'Admin-route Teacher',
             'email' => 'admin.route.teacher@example.test',
@@ -338,9 +342,66 @@ class AuthAccountWorkflowTest extends TestCase
             'first_name' => 'Admin',
             'last_name' => 'Teacher',
             'employee_number' => 'ADMIN-TEACHER-002',
-        ])->assertUnprocessable()->assertJsonValidationErrors('role');
-        $this->assertFalse($director->fresh()->hasRole('teacher'));
-        $this->assertDatabaseMissing('teachers', ['user_id' => $director->id]);
+        ])->assertOk();
+        $this->assertTrue($director->fresh()->hasRole('teacher'));
+        $this->assertDatabaseHas('teachers', ['user_id' => $director->id, 'employee_number' => 'ADMIN-TEACHER-002']);
+    }
+
+    public function test_system_admin_can_delete_unreferenced_staff_and_audit_the_deletion(): void
+    {
+        $this->seed(EmsAccessControlSeeder::class);
+        $admin = $this->createSystemAdmin();
+        $staff = User::factory()->create(['email' => 'deletable.staff@example.test']);
+        $this->assignRole($staff, 'record_officer', 'Record Officer');
+
+        $this->actingAs($admin, 'sanctum')
+            ->deleteJson('/api/admin/accounts/'.$admin->id)
+            ->assertForbidden();
+
+        $this->deleteJson('/api/admin/accounts/'.$staff->id)
+            ->assertOk();
+
+        $this->assertDatabaseMissing('users', ['id' => $staff->id]);
+        $this->assertDatabaseHas('account_audit_events', [
+            'actor_user_id' => $admin->id,
+            'subject_user_id' => null,
+            'subject_email' => 'deletable.staff@example.test',
+            'action' => 'account.deleted',
+        ]);
+    }
+
+    public function test_system_admin_deletion_is_blocked_when_historical_records_reference_the_account(): void
+    {
+        $this->seed(EmsAccessControlSeeder::class);
+        $admin = $this->createSystemAdmin();
+        $school = School::factory()->create();
+        $staff = User::factory()->create(['email' => 'history.staff@example.test']);
+        $this->assignRole($staff, 'teacher', 'Teacher');
+        $teacher = Teacher::query()->create([
+            'user_id' => $staff->id,
+            'school_id' => $school->id,
+            'employee_number' => 'HISTORY-TEACHER-001',
+            'first_name' => 'History',
+            'last_name' => 'Teacher',
+            'status' => 'active',
+        ]);
+        DB::table('teacher_attendance_records')->insert([
+            'school_id' => $school->id,
+            'teacher_id' => $teacher->id,
+            'recorded_by' => $admin->id,
+            'attendance_date' => now()->toDateString(),
+            'status' => 'present',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->deleteJson('/api/admin/accounts/'.$staff->id)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('account');
+
+        $this->assertDatabaseHas('users', ['id' => $staff->id]);
+        $this->assertDatabaseHas('teacher_attendance_records', ['teacher_id' => $teacher->id]);
     }
 
     public function test_public_registration_and_non_admin_account_management_are_denied(): void

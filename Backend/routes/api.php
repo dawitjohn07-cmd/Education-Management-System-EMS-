@@ -73,6 +73,7 @@ Route::prefix('admin/accounts')->middleware(['auth:sanctum', 'password.setup', '
     Route::post('/', [AccountManagementController::class, 'store'])->name('store');
     Route::put('/{user}/access', [AccountManagementController::class, 'updateAccess'])->name('access.update');
     Route::put('/{user}/status', [AccountManagementController::class, 'updateStatus'])->name('status.update');
+    Route::delete('/{user}', [AccountManagementController::class, 'destroy'])->name('destroy');
 });
 
 Route::prefix('regional-reporting')->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('regional-reporting.')->group(function (): void {
@@ -103,12 +104,28 @@ Route::get('/schools/{school}/students/roster/export', [StudentController::class
 Route::post('/teachers', [TeacherAccountController::class, 'store'])
     ->middleware(['auth:sanctum', 'password.setup', 'role.data-scope'])
     ->name('teachers.store');
+Route::get('/teachers', [TeacherAccountController::class, 'index'])
+    ->middleware(['auth:sanctum', 'password.setup', 'role.data-scope'])
+    ->name('teachers.index');
+Route::put('/teachers/{teacher}', [TeacherAccountController::class, 'update'])
+    ->middleware(['auth:sanctum', 'password.setup', 'role.data-scope'])
+    ->name('teachers.update');
+Route::delete('/teachers/{teacher}', [TeacherAccountController::class, 'destroy'])
+    ->middleware(['auth:sanctum', 'password.setup', 'role.data-scope'])
+    ->name('teachers.destroy');
 
 Route::prefix('students')->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('students.')->group(function (): void {
     Route::get('/', [StudentController::class, 'index'])->name('index');
     Route::post('/', [StudentController::class, 'store'])->name('store');
+    Route::get('/parent-registration-options', [StudentController::class, 'parentRegistrationOptions'])
+        ->name('parent-registration-options');
+    Route::get('/school-parents', [StudentController::class, 'schoolParents'])->name('school-parents.index');
+    Route::put('/school-parents/{parent}', [StudentController::class, 'updateSchoolParent'])->name('school-parents.update');
+    Route::delete('/school-parents/{parent}', [StudentController::class, 'destroySchoolParent'])->name('school-parents.destroy');
     Route::get('/{student}', [StudentController::class, 'show'])->name('show');
+    Route::post('/{student}/parents', [StudentController::class, 'storeParentAccount'])->name('parents.store');
     Route::put('/{student}', [StudentController::class, 'update'])->name('update');
+    Route::delete('/{student}', [StudentController::class, 'destroy'])->name('destroy');
     Route::get('/{student}/enrollments', [StudentController::class, 'enrollments'])->name('enrollments.index');
     Route::post('/{student}/enrollments', [StudentController::class, 'enroll'])->name('enrollments.store');
     Route::post('/{student}/promotions', [StudentMobilityController::class, 'promote'])->name('promotions.store');

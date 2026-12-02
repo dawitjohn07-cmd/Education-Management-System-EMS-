@@ -1,6 +1,6 @@
 # EMS Master Progress and Handover
 
-Updated: 2026-11-29
+Updated: 2026-12-02
 Project: `D:\EMS`
 
 ## Current environment access
@@ -570,9 +570,9 @@ docker compose exec frontend npm run build
 - Added a `system_admin` role with only the `accounts.manage` permission. The System Admin account-management API also checks both role and permission.
 - Added `SystemAdminBootstrapSeeder` as the initial account setup path. It prompts for the first admin's name, email, and temporary password, hashes the password through the existing User model, requires a password change at first sign-in, and never stores a reusable default password. `DatabaseSeeder` invokes this bootstrap seeder; subsequent runs leave an existing System Admin unchanged.
 - Added staff account creation and immediate role/school/region access updates for System Admins. The last System Admin cannot be reassigned, and an admin cannot change their own role or scope. Director and Education Officer changes do not use an approval workflow.
-- Added audit records for account creation, role changes, and access-scope changes. Events store the actor identity, action, old/new values where applicable, and timestamp. Student/parent accounts created during student registration are audited against the authenticated Record Officer.
+- Historical account-workflow note (superseded by the 2026-12-02 separate-registration decision below): the earlier implementation created student/parent accounts during student registration; those account events were audited against the authenticated Record Officer.
 - Added secure generated temporary credentials and a forced first-login password-change middleware and screen. Password-reset also clears the forced-change flag because the user has chosen a replacement password.
-- Kept public self-registration unavailable. Record Officers can create student and parent accounts only through the existing school-authorized student registration flow; role and school access are fixed by the backend for those accounts.
+- Historical account-workflow note (superseded 2026-12-02): public self-registration remained unavailable, and the earlier source bundled student/parent creation in a school-authorized registration flow. Current requirement separates these workflows.
 - Restricted System Admins to account/access management and ordinary self-profile/password actions, including when an account has an accidental additional education role. The middleware denies education API routes; profile and password reset flows remain available to ordinary users.
 - Added the System Admin navigation and account-management screen with role/scope forms and audit history.
 - No regional reporting code or behavior was changed in this phase.
@@ -627,7 +627,7 @@ Scope: read-only inspection of architecture, current account controls, regional 
 
 ### 2. Existing completed features (source inspection)
 
-- Account source includes System Admin role and `accounts.manage`, bootstrap seeding, staff account creation/access updates, Record Officer student/parent account creation during student registration, first-login password change, audit events, System Admin API restriction, and Angular account-management route/screen.
+- Historical summary (superseded 2026-12-02 for parent registration): account source includes System Admin role and `accounts.manage`, bootstrap seeding, staff account management, Record Officer account workflows, first-login password change, audit events, System Admin API restriction, and Angular account-management route/screen.
 - The bootstrap seeder prompts for the initial administrator's own credentials and requires a password change. Staff/student/parent account creation generates temporary credentials. Public registration route is absent; student/parent roles are assigned by the authorized registration implementation rather than request input.
 - Focused Phase 1 tests exist in `Backend/tests/Feature/Auth/AuthAccountWorkflowTest.php` and `Backend/tests/Feature/Students/StudentOperationsTest.php`.
 - Assessment reporting source includes school-level class-results CSV, Education Officer report options scoped to accessible schools, and a selected-school summary CSV. The regional summary selects one local `academic_year_id`, restricts its school to the officer's scope, and validates an optional term against that exact year. Its output contains school/subject aggregates and no student identifiers.
@@ -1869,7 +1869,7 @@ Created [EMS_REQUIREMENTS_DECISIONS.md](D:/EMS/EMS_REQUIREMENTS_DECISIONS.md) to
 ## Record Officer school scope, teacher accounts, and initial password delivery — 2026-12-01
 
 - Enforced exactly one active school membership for Record Officers in API middleware. The server uses the assignment for school-scoped operations, rejects another requested `school_id`, and rejects Record Officer school filtering on student lists. Student registration derives school server-side and rejects client role/scope assignments.
-- Removed teacher creation from System Admin create-role choices and validation. Existing teacher accounts remain manageable by System Admin. Added a Record Officer-only teacher account API that creates the teacher profile and school membership in the Record Officer's own school.
+- Historical role-policy implementation at the 2026-12-01 checkpoint (superseded by the user's 2026-12-02 decision): System Admin teacher creation was disabled, while Record Officer teacher creation was added. Current approved policy allows System Admins to create/manage teachers as staff and also allows Record Officers to manage teachers within their assigned school.
 - Generated first-login passwords are emailed to the new account holder. Responses and staff account listings do not return passwords, and generated values are not stored in `temporary_password`. Delivery refuses log/array mailers outside tests. Account audit and forced first-login password change behavior remain.
 - Removed temporary-password display/copy from the admin UI, added Record Officer teacher creation, and replaced ordinary Record Officer school selectors with a fixed assigned-school label across school-facing workspaces.
 - No migration or environment/key change was made. `EmsAccessControlSeeder` now adds `teachers.create` for Record Officers but was not applied to a database in this pass. No schema tables are affected.
@@ -1936,4 +1936,66 @@ Created [EMS_REQUIREMENTS_DECISIONS.md](D:/EMS/EMS_REQUIREMENTS_DECISIONS.md) to
 - The user restarted `backend` and then requested `GET /api/status`; it still returned HTTP 500 with PostgreSQL rejecting the `ems` password for `ems_database`.
 - Compose `restart` keeps the existing container's environment. If `ems-backend-1` was created with a credential different from the current resolved Compose `DB_PASSWORD`, restart alone cannot update it. This is the leading explanation, not yet confirmed by a redacted comparison of running-container and resolved-Compose values.
 - The targeted next step is to recreate only the stateless backend service with `docker compose up -d --no-deps --force-recreate backend`, then verify `/api/status`. The `--no-deps` flag leaves PostgreSQL untouched; the backend's named vendor volume and source bind mount remain. This Codex session did not execute that command because its Docker named-pipe access is denied.
+
+## Separate student and parent registration workflows — 2026-12-02
+
+- Separated the Record Officer student form from parent-account creation. Student registration now submits student/enrollment details only; parent fields and relationship payloads are prohibited by the API. Record Officer school scope is derived from the authenticated user's active assignment, not a browser-supplied school ID.
+- Added a dedicated Record Officer parent-registration route and page. Its student options endpoint returns only active students at the officer's assigned school; parent registration accepts an existing student route ID and rejects inactive/cross-school students. The page handles loading, empty, request-error/retry, invalid selection, success, and duplicate-email states without displaying credentials.
+- Parent creation assigns the parent role on the server, links the account to the selected existing student through the existing `parent_student` relation, records the account audit event, and uses the existing first-login password delivery. Parents remain limited to linked children; tests verify the first-login lock and linked-child-only access.
+- The existing `parents` and `parent_student` schema supports this workflow. No migration, environment/key edit, or application database change was made.
+
+### Changed files for this workflow
+
+- Backend: `Backend/app/Http/Controllers/Api/Students/StudentController.php`, `Backend/app/Http/Middleware/EnforceRoleDataScope.php`, `Backend/routes/api.php`, and `Backend/tests/Feature/Students/StudentOperationsTest.php`.
+- Frontend: `frontend/src/app/features/students/student-api.service.ts`, `student-operations.component.ts`, the new `student-parent-registration.component.ts` and `.scss`, the new `student-registration-workflows.spec.ts`, `frontend/src/app/app.routes.ts`, `frontend/src/app/app.ts`, `frontend/angular.json`, `frontend/package.json`, and `frontend/package-lock.json`.
+
+### Verification
+
+- Backend `StudentOperationsTest.php` against the existing test database: **15 tests, 109 assertions passed**.
+- Angular workflow tests via `npm --prefix frontend test -- --watch=false`: **5 tests passed**.
+- Angular production build via `npm --prefix frontend run build`: **passed**.
+- Targeted Pint formatting for the changed backend controller, middleware, routes, and feature test: **passed**. `pint --dirty` could not run because the backend container does not contain Git metadata; targeted Pint was run instead.
+- `git diff --check`: **passed**.
+
+### Remaining verification limits
+
+- Tests fake initial-password email delivery; this change does not independently verify live SMTP delivery.
+- No migration or database data change was needed or made. A live browser flow was not run; the new Angular component states are covered by unit tests and the production build.
+
+## Scoped account management and confirmed deletion — 2026-12-02
+
+- Added Record Officer list/edit/delete controls for students, teachers, and parents, with all backend operations constrained to the officer's active assigned school. Parent management is limited to parent accounts whose linked students are all in that school.
+- Student deletion archives via the existing soft-delete mechanism, disables a student login, audits the action, and retains enrollment and academic history. Teacher and parent account deletion is audited and blocked when existing history prevents safe deletion; teacher assignment, attendance, and assessment history are checked explicitly so cascading assignment deletes cannot silently erase records.
+- Added System Admin staff account deletion and teacher-account creation while retaining the existing Deactivate/Activate controls. Self-deletion and deletion of the last System Admin are rejected. The UI requires explicit confirmation before deletion for both Record Officers and System Admins.
+- Profile edits and student edits are audited. Admin audit history now labels and displays profile/student changes.
+- No migration, environment/credential edit, production database operation, or registered-student data deletion was performed.
+
+### Changed files for this increment
+
+- Backend: `Backend/app/Services/UserDeletionService.php`, `Backend/app/Http/Controllers/Api/AccountManagementController.php`, `Backend/app/Http/Controllers/Api/Students/StudentController.php`, `Backend/app/Http/Controllers/Api/Teachers/TeacherAccountController.php`, `Backend/app/Http/Middleware/EnforceRoleDataScope.php`, `Backend/database/seeders/EmsAccessControlSeeder.php`, `Backend/routes/api.php`, `Backend/tests/Feature/Auth/AuthAccountWorkflowTest.php`, and `Backend/tests/Feature/Students/StudentOperationsTest.php`.
+- Frontend: `frontend/src/app/features/admin/account-management.component.ts`, `frontend/src/app/features/admin/account-management.service.ts`, `frontend/src/app/features/students/student-api.service.ts`, `frontend/src/app/features/students/student-operations.component.ts`, `frontend/src/app/features/students/student-parent-registration.component.ts`, and `frontend/src/app/features/students/student-registration-workflows.spec.ts`.
+
+### Verification performed
+
+- `StudentOperationsTest.php`: **19 tests, 146 assertions passed**.
+- `AuthAccountWorkflowTest.php`: **18 tests, 144 assertions passed**.
+- Angular workflow tests: **6 tests passed**.
+- Angular production build: **passed**.
+- Pint check: **9 changed PHP files passed**. `git diff --check`: **passed**.
+- The authentication workflow suite initially attempted the configured SMTP transport and failed authentication; it was rerun successfully with the test-only `MAIL_MAILER=array` override. This confirms application behavior without verifying live SMTP delivery.
+
+### Remaining deployment check
+
+- The Record Officer `teachers.manage` permission is included in `EmsAccessControlSeeder` and is seeded by the feature tests. The seeder was not run against the active application database; apply it to the intended database before using the new teacher-management endpoints there. Existing record data and the active database were not modified in this work.
+
+## Approved account and parent-link decision update — 2026-12-02
+
+This section records the user's latest requirements and supersedes earlier statements in this progress history that excluded teachers from System Admin account management or bundled parent creation/linking into student registration.
+
+- System Admin may create and manage teacher accounts as staff accounts. Record Officers may also create, edit, and delete teacher accounts within their one assigned school. System Admin remains limited to account/access work and must not gain academic data, result, attendance, or approval access.
+- Student registration and parent registration are separate forms and workflows. Student registration collects student/enrollment data only and creates no parent account or relationship.
+- At parent registration, a Record Officer may select one or more existing students from the officer's assigned school who have no linked parent account. One parent may link to multiple students; each student may have at most one linked parent.
+- The backend must enforce school scope and the one-parent-per-student rule independently of the UI, including against concurrent registration/link requests. Adding students to an existing parent preserves that parent's existing links. A linked student must not be offered for another parent.
+- The reported UI error `The route api/schools/5/parents could not be found.` remains an implementation/runtime issue to diagnose by comparing the Angular request with registered Laravel routes. The approved rule does not authorize trusting a school ID from the browser.
+- This documentation-only update does not verify that the current source implements the latest rules. The route integration, role restrictions, parent link cardinality, visible Record Officer controls, and tests remain to be reviewed and verified. No code, migration, environment, database, or volume was changed for this update.
 

@@ -16,7 +16,7 @@ EMS has seven roles: six education roles and one system administration role. Eac
 | Student | A learner with an EMS account | View their own school information and complete assigned work |
 | Parent | A parent or guardian linked to students | Follow only their linked children's school information |
 | Education Officer | An education office user assigned a region or other approved scope | Review regional summaries and manage regional reporting setup |
-| System Admin | An account and access administrator | Create staff accounts and manage staff roles and access scope |
+| System Admin | An account and access administrator | Create/manage staff accounts, including teachers, and manage staff roles and access scope |
 
 ## Teacher
 
@@ -39,14 +39,16 @@ EMS has seven roles: six education roles and one system administration role. Eac
 **In EMS, a Record Officer can:**
 
 - Register students and enroll them in the correct school, year, class, and section.
-- Create student and parent accounts during registration and link a parent to a student.
+- Register students without parent fields or parent links.
+- In the separate parent-registration workflow, create a parent account and link it to one or more existing students at the Record Officer's assigned school, provided each student is not already linked to a parent. One student may have at most one linked parent account.
+- Create, edit, and delete teacher accounts within the assigned school under the account-management rules.
 - Manage permitted student documents and issue student ID cards within the school scope.
 - Promote students within the same school while preserving prior enrollment history.
 - Start a transfer request under the current transfer workflow.
 - Record attendance, manage permitted school academic setup and timetables, and view school reports.
 - Publish school announcements where allowed.
 
-**Limits:** A Record Officer cannot assign staff roles or grant school/region access, approve a transfer request, or approve/publish final results. A promotion is within the same school; it is not a transfer. Access stays within the assigned school or schools.
+**Limits:** A Record Officer cannot assign staff roles or grant school/region access, approve a transfer request, or approve/publish final results. Their assigned school is fixed; they cannot choose or change it. A promotion is within the same school; it is not a transfer. Access stays within that assigned school.
 
 ## Director
 
@@ -109,6 +111,7 @@ EMS has seven roles: six education roles and one system administration role. Eac
 **In EMS, a System Admin can:**
 
 - Create staff accounts and assign/change permitted staff roles and school or regional scope.
+- Create and manage teacher accounts as staff accounts under the existing scope and audit safeguards.
 - Activate or deactivate staff accounts where allowed.
 - Review who changed an account, which account was affected, what changed, and when.
 - Ensure new account holders set their own password at first sign-in.
@@ -117,12 +120,12 @@ EMS has seven roles: six education roles and one system administration role. Eac
 
 ## How work moves between roles
 
-1. **A student joins:** A Record Officer registers and enrolls the student, and may create or link student and parent accounts. New users set their own password at first sign-in.
+1. **A student joins:** A Record Officer registers and enrolls the student without parent information. Separately, the officer registers a parent and links that parent to one or more existing, unlinked students. Each student may have only one linked parent account. New users set their own password at first sign-in.
 2. **Teaching happens:** A Teacher records attendance, prepares assessments, enters marks, and creates work for assigned classes.
 3. **School review happens:** A Director reviews submitted work and approves or publishes results under the relevant workflow. An authorized Director also reviews transfer requests.
 4. **Families follow progress:** Students and linked Parents see authorized records and published results.
 5. **Regional oversight happens:** An Education Officer uses explicit period and subject mappings to review aggregate information within their scope.
-6. **Access is maintained:** A System Admin manages staff accounts and access, then reviews the read-only audit history.
+6. **Access is maintained:** A System Admin manages staff accounts and access, including teacher accounts, then reviews the read-only audit history.
 
 ## Plain-English terms
 
@@ -144,4 +147,4 @@ EMS has seven roles: six education roles and one system administration role. Eac
 
 ## Source basis
 
-This guide reflects `Backend/database/seeders/EmsAccessControlSeeder.php`, `frontend/src/app/app.routes.ts`, `EMS_REQUIREMENTS_DECISIONS.md`, `EMS_REQUIREMENTS_AUDIT.md`, and `EMS_MASTER_PROGRESS.md`, as of 2026-11-29. It explains designed role access but does not claim every workflow has been production-verified. Update it when permissions or approved business rules change.
+This guide reflects the source and approved decisions through 2026-12-02. It describes intended role access but does not claim that the latest account workflows or the reported parent-route integration have been runtime-verified. Update it when permissions or approved business rules change.
