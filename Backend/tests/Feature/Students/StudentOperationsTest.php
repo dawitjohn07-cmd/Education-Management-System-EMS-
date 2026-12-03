@@ -12,6 +12,7 @@ use App\Models\Teacher;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
@@ -188,6 +189,7 @@ class StudentOperationsTest extends TestCase
         $this->assertDatabaseMissing('student_id_cards', ['card_number' => 'CARD-PURGE-001']);
         $this->assertDatabaseMissing('parent_student', ['student_id' => $scenario['student']->id]);
         $this->assertDatabaseHas('users', ['id' => $parentUser->id]);
+        $this->assertDatabaseHas('parents', ['id' => $parent->id, 'user_id' => $parentUser->id]);
         $this->assertDatabaseHas('account_audit_events', [
             'actor_user_id' => $officer->id,
             'subject_user_id' => null,
@@ -394,7 +396,10 @@ class StudentOperationsTest extends TestCase
         $this->assertArrayNotHasKey('initial_credentials', $response->json());
         $this->assertArrayNotHasKey('temporary_password', $response->json());
         Mail::assertSent(InitialAccountPassword::class, 1);
-        Mail::assertSent(InitialAccountPassword::class, fn (InitialAccountPassword $mail): bool => $mail->hasTo('student.account@example.test'));
+        Mail::assertSent(InitialAccountPassword::class, fn (InitialAccountPassword $mail): bool => $mail->hasTo('student.account@example.test')
+            && $mail->fullName === 'Student Account'
+            && $mail->emailAddress === 'student.account@example.test'
+            && $mail->roleName === 'Student');
         $this->assertDatabaseHas('account_audit_events', [
             'actor_user_id' => $officer->id,
             'subject_user_id' => $studentUser->id,
@@ -444,7 +449,10 @@ class StudentOperationsTest extends TestCase
         $this->assertArrayNotHasKey('initial_credentials', $response->json());
         $this->assertArrayNotHasKey('temporary_password', $response->json());
         Mail::assertSent(InitialAccountPassword::class, 1);
-        Mail::assertSent(InitialAccountPassword::class, fn (InitialAccountPassword $mail): bool => $mail->hasTo('parent.account@example.test'));
+        Mail::assertSent(InitialAccountPassword::class, fn (InitialAccountPassword $mail): bool => $mail->hasTo('parent.account@example.test')
+            && $mail->fullName === 'Pat Guardian'
+            && $mail->emailAddress === 'parent.account@example.test'
+            && $mail->roleName === 'Parent');
         $this->assertDatabaseHas('account_audit_events', [
             'actor_user_id' => $officer->id,
             'subject_user_id' => $parentUser->id,
@@ -517,16 +525,120 @@ class StudentOperationsTest extends TestCase
         ])->assertOk()->assertJsonPath('data.email', 'updated.parent@example.test');
         $this->assertDatabaseHas('users', ['id' => $parentUser->id, 'email' => 'updated.parent@example.test']);
 
-        $this->deleteJson('/api/students/school-parents/'.$parent->id)->assertOk();
+        $this->deleteJson('/api/students/school-parents/'.$parent->id)
+            ->assertOk()
+            ->assertJsonPath('message', 'Parent account deleted. Students remain and are now available to link to another parent.');
         $this->assertDatabaseMissing('users', ['id' => $parentUser->id]);
         $this->assertDatabaseMissing('parents', ['id' => $parent->id]);
         $this->assertDatabaseHas('students', ['id' => $scenario['student']->id]);
         $this->assertDatabaseMissing('parent_student', ['parent_id' => $parent->id]);
+        $this->assertDatabaseMissing('school_user', ['user_id' => $parentUser->id]);
+        $this->getJson('/api/students/parent-registration-options')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $scenario['student']->id]);
+
+        $this->postJson('/api/students/parents', [
+            'student_ids' => [$scenario['student']->id],
+            'first_name' => 'Replacement',
+            'last_name' => 'Parent',
+            'email' => 'replacement.parent@example.test',
+        ])->assertCreated();
+        $replacementParent = StudentParent::query()
+            ->whereHas('user', fn (Builder $query) => $query->where('email', 'replacement.parent@example.test'))
+            ->firstOrFail();
+        $this->assertTrue($replacementParent->students()->whereKey($scenario['student']->id)->exists());
+
         $this->assertDatabaseHas('account_audit_events', [
             'subject_user_id' => null,
             'subject_email' => '[permanently deleted]',
             'action' => 'account.purged',
         ]);
+    }
+
+    public function test_deleting_students_preserves_the_parent_and_remaining_links_and_allows_relink_after_last_child(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $secondStudent = Student::factory()->for($scenario['school'])->create(['status' => 'active']);
+        $replacementStudent = Student::factory()->for($scenario['school'])->create(['status' => 'active']);
+        $parentUser = User::factory()->create(['email' => 'relink.parent@example.test']);
+        $this->assignRole($parentUser, 'parent', 'Parent');
+        $parent = StudentParent::query()->create([
+            'user_id' => $parentUser->id,
+            'first_name' => 'Relink',
+            'last_name' => 'Parent',
+        ]);
+        $parent->students()->attach($scenario['student'], ['relationship' => 'guardian']);
+        $parent->students()->attach($secondStudent, ['relationship' => 'guardian']);
+
+        $this->actingAs($officer, 'sanctum')
+            ->deleteJson('/api/students/'.$scenario['student']->id)
+            ->assertOk();
+
+        $this->assertDatabaseHas('users', ['id' => $parentUser->id, 'is_active' => true]);
+        $this->assertDatabaseHas('parents', ['id' => $parent->id, 'user_id' => $parentUser->id]);
+        $this->assertDatabaseMissing('parent_student', [
+            'parent_id' => $parent->id,
+            'student_id' => $scenario['student']->id,
+        ]);
+        $this->assertDatabaseHas('parent_student', [
+            'parent_id' => $parent->id,
+            'student_id' => $secondStudent->id,
+        ]);
+        $this->getJson('/api/students/school-parents')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $parent->id)
+            ->assertJsonPath('data.0.students.0.id', $secondStudent->id);
+
+        $this->deleteJson('/api/students/'.$secondStudent->id)->assertOk();
+        $this->assertDatabaseHas('users', ['id' => $parentUser->id, 'is_active' => true]);
+        $this->assertDatabaseHas('parents', ['id' => $parent->id, 'user_id' => $parentUser->id]);
+        $this->assertDatabaseHas('school_user', [
+            'school_id' => $scenario['school']->id,
+            'user_id' => $parentUser->id,
+            'status' => 'active',
+        ]);
+        $this->getJson('/api/students/school-parents')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $parent->id)
+            ->assertJsonPath('data.0.students', []);
+
+        $otherOfficer = User::factory()->create();
+        $this->assignRole($otherOfficer, 'record_officer', 'Record Officer');
+        $otherOfficer->schools()->attach($otherSchool['school'], ['position' => 'Record Officer', 'status' => 'active']);
+        $this->actingAs($otherOfficer, 'sanctum')
+            ->getJson('/api/students/school-parents')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+        $this->postJson('/api/students/school-parents/'.$parent->id.'/students', [
+            'student_id' => $otherSchool['student']->id,
+        ])->assertNotFound();
+
+        $this->actingAs($officer, 'sanctum');
+        $this->postJson('/api/students/school-parents/'.$parent->id.'/students', [
+            'student_id' => $replacementStudent->id,
+            'relationship' => 'guardian',
+        ])->assertOk()->assertJsonPath('data.students.0.id', $replacementStudent->id);
+        $this->assertDatabaseHas('parent_student', [
+            'parent_id' => $parent->id,
+            'student_id' => $replacementStudent->id,
+        ]);
+        $this->assertDatabaseHas('account_audit_events', [
+            'actor_user_id' => $officer->id,
+            'subject_user_id' => $parentUser->id,
+            'action' => 'parent.student_linked',
+        ]);
+        $this->postJson('/api/students/school-parents/'.$parent->id.'/students', [
+            'student_id' => $replacementStudent->id,
+        ])->assertUnprocessable()->assertJsonValidationErrors('student_id');
+        $this->postJson('/api/students/school-parents/'.$parent->id.'/students', [
+            'student_id' => $otherSchool['student']->id,
+        ])->assertNotFound();
     }
 
     public function test_duplicate_parent_email_is_rejected_without_creating_a_second_parent_or_link(): void
@@ -700,7 +812,10 @@ class StudentOperationsTest extends TestCase
         $this->assertSame($scenario['school']->id, $teacherUser->teacherProfile->school_id);
         $this->assertSame([$scenario['school']->id], $teacherUser->schools()->wherePivot('status', 'active')->pluck('schools.id')->all());
         $this->assertTrue($teacherUser->must_change_password);
-        Mail::assertSent(InitialAccountPassword::class, fn (InitialAccountPassword $mail): bool => $mail->hasTo('aster.teacher@example.test'));
+        Mail::assertSent(InitialAccountPassword::class, fn (InitialAccountPassword $mail): bool => $mail->hasTo('aster.teacher@example.test')
+            && $mail->fullName === 'Aster Teacher'
+            && $mail->emailAddress === 'aster.teacher@example.test'
+            && $mail->roleName === 'Teacher');
         $this->assertDatabaseHas('account_audit_events', [
             'actor_user_id' => $officer->id,
             'subject_user_id' => $teacherUser->id,

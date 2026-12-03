@@ -214,8 +214,9 @@ class AuthAccountWorkflowTest extends TestCase
             'email' => 'taylor.director@example.test',
             'role' => 'director',
             'school_id' => $firstSchool->id,
-        ])->assertCreated()
-            ->assertJsonPath('data.must_change_password', true)
+        ]);
+        $this->assertSame(201, $created->status(), $created->getContent());
+        $created->assertJsonPath('data.must_change_password', true)
             ->assertJsonPath('data.roles.0', 'director')
             ->assertJsonMissingPath('data.temporary_password');
 
@@ -497,7 +498,10 @@ class AuthAccountWorkflowTest extends TestCase
         Mail::assertSent(InitialAccountPassword::class, function (InitialAccountPassword $mail) use (&$temporaryPassword): bool {
             $temporaryPassword = $mail->temporaryPassword;
 
-            return $mail->hasTo('pending.officer@example.test');
+            return $mail->hasTo('pending.officer@example.test')
+                && $mail->fullName === 'Pending Officer'
+                && $mail->emailAddress === 'pending.officer@example.test'
+                && $mail->roleName === 'Record Officer';
         });
         $this->assertNotEmpty($temporaryPassword);
         $this->assertTrue(Hash::check($temporaryPassword, $staff->password));
@@ -520,6 +524,54 @@ class AuthAccountWorkflowTest extends TestCase
         $listed = $this->actingAs($admin, 'sanctum')->getJson('/api/admin/accounts')->assertOk();
         $listedStaff = collect($listed->json('data'))->firstWhere('id', $staff->id);
         $this->assertArrayNotHasKey('temporary_password', $listedStaff);
+    }
+
+    public function test_director_record_officer_and_education_officer_receive_role_specific_credential_emails(): void
+    {
+        Mail::fake();
+        $this->seed(EmsAccessControlSeeder::class);
+        $admin = $this->createSystemAdmin();
+        $school = School::factory()->create();
+        $accounts = [
+            [
+                'name' => 'Dara Director',
+                'email' => 'dara.director@example.test',
+                'role' => 'director',
+                'school_id' => $school->id,
+                'label' => 'Director',
+            ],
+            [
+                'name' => 'Rita Officer',
+                'email' => 'rita.officer@example.test',
+                'role' => 'record_officer',
+                'school_id' => $school->id,
+                'label' => 'Record Officer',
+            ],
+            [
+                'name' => 'Eden Education',
+                'email' => 'eden.education@example.test',
+                'role' => 'education_officer',
+                'access_level' => 'regional',
+                'region_id' => $school->region_id,
+                'employee_number' => 'EO-EMAIL-001',
+                'label' => 'Education Officer',
+            ],
+        ];
+
+        foreach ($accounts as $account) {
+            $payload = $account;
+            unset($payload['label']);
+            $this->actingAs($admin, 'sanctum')
+                ->postJson('/api/admin/accounts', $payload)
+                ->assertCreated();
+
+            Mail::assertSent(InitialAccountPassword::class, fn (InitialAccountPassword $mail): bool => $mail->hasTo($account['email'])
+                && $mail->fullName === $account['name']
+                && $mail->emailAddress === $account['email']
+                && $mail->roleName === $account['label']);
+        }
+
+        Mail::assertSent(InitialAccountPassword::class, 3);
     }
 
     public function test_system_admin_can_deactivate_and_reactivate_staff_accounts_with_audit_and_safety_guards(): void

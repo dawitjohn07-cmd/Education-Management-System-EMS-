@@ -12,7 +12,12 @@ class InitialAccountPassword extends Mailable
 {
     use Queueable, SerializesModels;
 
-    public function __construct(public readonly string $temporaryPassword) {}
+    public function __construct(
+        public readonly string $fullName,
+        public readonly string $emailAddress,
+        public readonly string $roleName,
+        public readonly string $temporaryPassword,
+    ) {}
 
     /**
      * Get the message envelope.
@@ -20,7 +25,7 @@ class InitialAccountPassword extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'Your EMS account is ready',
+            subject: 'Welcome to EMS – Your Account Credentials',
         );
     }
 
@@ -31,7 +36,12 @@ class InitialAccountPassword extends Mailable
     {
         return new Content(
             view: 'emails.initial-account-password',
-            with: ['temporaryPassword' => $this->temporaryPassword],
+            with: [
+                'fullName' => $this->fullName,
+                'emailAddress' => $this->emailAddress,
+                'roleName' => $this->roleName,
+                'temporaryPassword' => $this->temporaryPassword,
+            ],
         );
     }
 }

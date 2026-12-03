@@ -66,6 +66,18 @@ export const routes: Routes = [
     loadComponent: () => import('./features/students/student-parent-registration.component').then((module) => module.StudentParentRegistrationComponent),
   },
   {
+    path: 'teachers',
+    canActivate: [authenticatedGuard, roleGuard],
+    data: { roles: ['record_officer'] },
+    loadComponent: () => import('./features/students/teacher-management.component').then((module) => module.TeacherManagementComponent),
+  },
+  {
+    path: 'classes',
+    canActivate: [authenticatedGuard, roleGuard],
+    data: { roles: ['record_officer', 'director'] },
+    loadComponent: () => import('./features/students/class-management.component').then((module) => module.ClassManagementComponent),
+  },
+  {
     path: 'student-mobility',
     canActivate: [authenticatedGuard, roleGuard],
     data: { roles: ['record_officer', 'director'] },

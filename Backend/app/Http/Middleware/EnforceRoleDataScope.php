@@ -58,6 +58,7 @@ class EnforceRoleDataScope
                 'students.school-parents.index',
                 'students.school-parents.update',
                 'students.school-parents.destroy',
+                'students.school-parents.students.store',
                 'students.parents.store',
                 'schools.parents.store',
                 'students.update',

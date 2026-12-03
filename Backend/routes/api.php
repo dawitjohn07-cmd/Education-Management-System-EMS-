@@ -129,6 +129,7 @@ Route::prefix('students')->middleware(['auth:sanctum', 'password.setup', 'system
     Route::get('/school-parents', [StudentController::class, 'schoolParents'])->name('school-parents.index');
     Route::put('/school-parents/{parent}', [StudentController::class, 'updateSchoolParent'])->name('school-parents.update');
     Route::delete('/school-parents/{parent}', [StudentController::class, 'destroySchoolParent'])->name('school-parents.destroy');
+    Route::post('/school-parents/{parent}/students', [StudentController::class, 'linkStudentToParent'])->name('school-parents.students.store');
     Route::get('/{student}', [StudentController::class, 'show'])->name('show');
     Route::put('/{student}', [StudentController::class, 'update'])->name('update');
     Route::delete('/{student}', [StudentController::class, 'destroy'])->name('destroy');

@@ -42,6 +42,36 @@ class UserDeletionService
                 ]);
             }
 
+            foreach ($lockedStudent->parents()->with('user')->get() as $parent) {
+                if ($parent->students()->where('students.id', '!=', $lockedStudent->id)->exists()) {
+                    continue;
+                }
+
+                $parentUser = $parent->user;
+                if (! $parentUser instanceof User) {
+                    continue;
+                }
+
+                $membership = DB::table('school_user')
+                    ->where('school_id', $lockedStudent->school_id)
+                    ->where('user_id', $parentUser->id);
+                if ($membership->exists()) {
+                    $membership->update([
+                        'position' => 'Parent',
+                        'updated_at' => now(),
+                    ]);
+                } else {
+                    DB::table('school_user')->insert([
+                        'school_id' => $lockedStudent->school_id,
+                        'user_id' => $parentUser->id,
+                        'position' => 'Parent',
+                        'status' => 'active',
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+            }
+
             $this->visitedRecords = [];
             if ($studentUser instanceof User) {
                 $this->purgeUserArtifacts($studentUser);

@@ -193,8 +193,16 @@ class StudentController extends Controller
         $parents = StudentParent::query()
             ->whereHas('user.roles', fn (Builder $query) => $query->where('name', 'parent'))
             ->whereDoesntHave('user.roles', fn (Builder $query) => $query->where('name', '!=', 'parent'))
-            ->whereHas('students', fn (Builder $query) => $query->where('students.school_id', $schoolId))
+            ->where(function (Builder $query) use ($schoolId): void {
+                $query->whereHas('students', fn (Builder $students) => $students->where('students.school_id', $schoolId))
+                    ->orWhereHas('user.schools', fn (Builder $schools) => $schools
+                        ->where('schools.id', $schoolId)
+                        ->where('school_user.status', 'active'));
+            })
             ->whereDoesntHave('students', fn (Builder $query) => $query->where('students.school_id', '!=', $schoolId))
+            ->whereDoesntHave('user.schools', fn (Builder $query) => $query
+                ->where('school_user.status', 'active')
+                ->where('schools.id', '!=', $schoolId))
             ->with([
                 'user:id,name,email,is_active',
                 'students' => fn (BelongsToMany $query) => $query->where('students.school_id', $schoolId)
@@ -207,6 +215,73 @@ class StudentController extends Controller
             ->map(fn (StudentParent $parent): array => $this->parentAccountPayload($parent));
 
         return response()->json(['data' => $parents]);
+    }
+
+    public function linkStudentToParent(Request $request, StudentParent $parent): JsonResponse
+    {
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401);
+        abort_unless($actor->hasRole('record_officer') && $actor->hasPermissionTo('students.manage'), 403);
+
+        $schoolId = $this->recordOfficerSchoolId($actor);
+        abort_unless($this->parentIsAssignedSchoolOnly($parent, $schoolId), 404);
+
+        $validated = $request->validate([
+            'student_id' => ['required', 'integer'],
+            'relationship' => ['nullable', 'string', 'max:50'],
+            'school_id' => ['prohibited'],
+            'school_ids' => ['prohibited'],
+            'role' => ['prohibited'],
+            'roles' => ['prohibited'],
+        ]);
+
+        DB::transaction(function () use ($actor, $parent, $schoolId, $validated): void {
+            $lockedParent = StudentParent::query()->lockForUpdate()->findOrFail($parent->id);
+            abort_unless($this->parentIsAssignedSchoolOnly($lockedParent, $schoolId), 404);
+            $parentUser = $lockedParent->user()->lockForUpdate()->firstOrFail();
+            abort_unless($parentUser->is_active, 404);
+
+            $student = Student::query()
+                ->whereKey($validated['student_id'])
+                ->where('school_id', $schoolId)
+                ->where('status', 'active')
+                ->lockForUpdate()
+                ->first();
+            abort_unless($student instanceof Student, 404, 'The selected student is unavailable in your assigned school.');
+
+            if (DB::table('parent_student')->where('student_id', $student->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'student_id' => ['This student is already linked to a parent account. Refresh the eligible-student list and try again.'],
+                ]);
+            }
+
+            $lockedParent->students()->attach($student->id, [
+                'relationship' => $validated['relationship'] ?? null,
+                'is_primary_contact' => true,
+            ]);
+
+            AccountAuditEvent::query()->create([
+                'actor_user_id' => $actor->id,
+                'actor_label' => $actor->email,
+                'subject_user_id' => $parentUser->id,
+                'subject_email' => $parentUser->email,
+                'action' => 'parent.student_linked',
+                'new_values' => [
+                    'school_id' => $schoolId,
+                    'student_id' => (int) $student->id,
+                ],
+            ]);
+        });
+
+        return response()->json([
+            'data' => $this->parentAccountPayload($parent->fresh()->load([
+                'user:id,name,email,is_active',
+                'students' => fn (BelongsToMany $query) => $query->where('students.school_id', $schoolId)
+                    ->orderBy('students.last_name')
+                    ->orderBy('students.first_name'),
+            ])),
+            'message' => 'Student linked to the parent account.',
+        ]);
     }
 
     public function schoolParentsAtSchool(School $school, Request $request): JsonResponse
@@ -317,7 +392,7 @@ class StudentController extends Controller
         abort_unless($this->parentIsAssignedSchoolOnly($parent, $schoolId), 404);
         $deletion->delete($actor, $parent->user()->firstOrFail());
 
-        return response()->json(['message' => 'Parent account and all linked parent data were permanently deleted. Student accounts remain.']);
+        return response()->json(['message' => 'Parent account deleted. Students remain and are now available to link to another parent.']);
     }
 
     public function storeParentAccount(
@@ -394,6 +469,10 @@ class StudentController extends Controller
                 'last_name' => $validated['last_name'],
                 'phone' => $validated['phone'] ?? null,
             ]);
+            $parentUser->schools()->attach($schoolId, [
+                'position' => 'Parent',
+                'status' => 'active',
+            ]);
             foreach ($studentIds as $studentId) {
                 $parent->students()->attach($studentId, [
                     'relationship' => $validated['relationship'] ?? null,
@@ -413,7 +492,7 @@ class StudentController extends Controller
                     'student_ids' => $studentIds->all(),
                 ],
             ]);
-            $passwordDelivery->send($parentUser, $temporaryPassword);
+            $passwordDelivery->send($parentUser, 'parent', $temporaryPassword);
 
             return $parent;
         });
@@ -479,7 +558,11 @@ class StudentController extends Controller
             if (! empty($validated['student_account_email'])) {
                 $temporaryPassword = Str::password(32);
                 $studentUser = User::query()->create([
-                    'name' => trim($validated['first_name'].' '.($validated['middle_name'] ?? '').' '.$validated['last_name']),
+                    'name' => implode(' ', array_filter([
+                        trim($validated['first_name']),
+                        trim($validated['middle_name'] ?? ''),
+                        trim($validated['last_name']),
+                    ])),
                     'email' => mb_strtolower($validated['student_account_email']),
                     'password' => $temporaryPassword,
                     'temporary_password' => null,
@@ -488,7 +571,7 @@ class StudentController extends Controller
                 ]);
                 $studentRole = Role::query()->where('name', 'student')->firstOrFail();
                 $studentUser->roles()->attach($studentRole);
-                $passwordDelivery->send($studentUser, $temporaryPassword);
+                $passwordDelivery->send($studentUser, 'student', $temporaryPassword);
             }
 
             $student = Student::query()->create([
@@ -648,12 +731,19 @@ class StudentController extends Controller
     private function parentIsAssignedSchoolOnly(StudentParent $parent, int $schoolId): bool
     {
         $user = $parent->user()->first();
+        $hasActiveSchoolMembership = $user instanceof User
+            && $user->schools()->where('schools.id', $schoolId)->wherePivot('status', 'active')->exists();
+        $hasActiveMembershipOutsideSchool = $user instanceof User
+            && $user->schools()->where('schools.id', '!=', $schoolId)->wherePivot('status', 'active')->exists();
+        $hasStudentInSchool = $parent->students()->where('students.school_id', $schoolId)->exists();
+        $hasStudentsOutsideSchool = $parent->students()->where('students.school_id', '!=', $schoolId)->exists();
 
         return $user instanceof User
             && $user->hasRole('parent')
             && $user->roles()->count() === 1
-            && $parent->students()->where('students.school_id', $schoolId)->exists()
-            && ! $parent->students()->where('students.school_id', '!=', $schoolId)->exists();
+            && ($hasActiveSchoolMembership || $hasStudentInSchool)
+            && ! $hasStudentsOutsideSchool
+            && ! $hasActiveMembershipOutsideSchool;
     }
 
     /** @return array<string, mixed> */

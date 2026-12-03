@@ -30,7 +30,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
           <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="parent-delete-title" aria-describedby="parent-delete-description">
             <p class="eyebrow">Confirm deletion</p>
             <h2 id="parent-delete-title">Delete {{ account.first_name }} {{ account.last_name }}?</h2>
-            <p id="parent-delete-description">The parent profile, login credentials, messages, and linked parent records will be permanently deleted. Student profiles and accounts will remain.</p>
+            <p id="parent-delete-description">The parent account and its student links will be permanently deleted. Student profiles and accounts will remain, and eligible students can be linked to another parent.</p>
             <p class="linked-student-summary"><strong>Linked students:</strong> {{ parentStudentSummary(account) }}</p>
             <label>Choose the action to confirm
               <select name="parent_delete_confirmation" [(ngModel)]="parentDeleteChoice" required>
@@ -134,8 +134,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
                 <td>{{ account.email }}</td>
                 <td>{{ parentStudentSummary(account) }}</td>
                 <td>{{ account.is_active ? 'Active' : 'Inactive' }}</td>
-                <td><button type="button" class="secondary" (click)="editParent(account)">Edit</button> <button type="button" class="secondary" (click)="deleteParent(account)" [disabled]="parentSaving()">Delete</button></td>
+                <td><button type="button" class="secondary" (click)="editParent(account)">Edit</button> <button type="button" class="secondary" (click)="startLinkingStudent(account)" [disabled]="parentSaving() || !account.is_active">Link student</button> <button type="button" class="secondary" (click)="deleteParent(account)" [disabled]="parentSaving()">Delete</button></td>
               </tr>
+              @if (linkingStudentToParent()?.id === account.id) {
+                <tr class="parent-link-row">
+                  <td colspan="5">
+                    <label>Choose an unlinked student
+                      <select [name]="'link_student_' + account.id" [(ngModel)]="parentLinkStudentId" required>
+                        <option [ngValue]="null">Choose a student</option>
+                        @for (student of students(); track student.id) {
+                          <option [ngValue]="student.id">{{ studentLabel(student) }}</option>
+                        }
+                      </select>
+                    </label>
+                    <button type="button" (click)="linkSelectedStudent(account)" [disabled]="parentSaving() || studentsLoading() || parentLinkStudentId === null">{{ parentSaving() ? 'Linking…' : 'Link student to parent' }}</button>
+                    <button type="button" class="secondary" (click)="cancelLinkingStudent()" [disabled]="parentSaving()">Cancel</button>
+                  </td>
+                </tr>
+              }
             }
           </tbody></table></div>
         }
@@ -174,12 +190,14 @@ export class StudentParentRegistrationComponent implements OnInit {
   readonly parentManagementError = signal<string | null>(null);
   readonly parentManagementNotice = signal<string | null>(null);
   readonly editingParent = signal<ManagedParentAccount | null>(null);
+  readonly linkingStudentToParent = signal<ManagedParentAccount | null>(null);
   readonly pendingParentDelete = signal<ManagedParentAccount | null>(null);
   readonly studentComboOpen = signal(false);
 
   studentIds: number[] = [];
   studentSearch = '';
   parentDeleteChoice = '';
+  parentLinkStudentId: number | null = null;
   parent = { first_name: '', last_name: '', email: '', phone: '', relationship: '' };
   parentEditDraft: ParentAccountUpdateDraft = { first_name: '', last_name: '', email: '', phone: '' };
 
@@ -223,7 +241,9 @@ export class StudentParentRegistrationComponent implements OnInit {
   }
 
   parentStudentSummary(account: ManagedParentAccount): string {
-    return account.students.map((student) => `${student.first_name} ${student.last_name} · ${student.registration_number}`).join(', ');
+    return account.students.length === 0
+      ? 'No linked students'
+      : account.students.map((student) => `${student.first_name} ${student.last_name} · ${student.registration_number}`).join(', ');
   }
 
   loadEligibleStudents(): void {
@@ -351,6 +371,45 @@ export class StudentParentRegistrationComponent implements OnInit {
     });
   }
 
+  startLinkingStudent(account: ManagedParentAccount): void {
+    this.linkingStudentToParent.set(account);
+    this.parentLinkStudentId = null;
+    this.parentManagementError.set(null);
+    this.parentManagementNotice.set(null);
+    this.loadEligibleStudents();
+  }
+
+  cancelLinkingStudent(): void {
+    this.linkingStudentToParent.set(null);
+    this.parentLinkStudentId = null;
+  }
+
+  linkSelectedStudent(account: ManagedParentAccount): void {
+    const studentId = this.parentLinkStudentId;
+    if (studentId === null || !this.students().some((student) => student.id === studentId)) {
+      this.parentManagementError.set('Choose an eligible student from your assigned school.');
+      return;
+    }
+
+    this.parentSaving.set(true);
+    this.parentManagementError.set(null);
+    this.parentManagementNotice.set(null);
+    this.api.linkStudentToParent(account.id, studentId).subscribe({
+      next: (response) => {
+        this.parentSaving.set(false);
+        this.cancelLinkingStudent();
+        this.parentManagementNotice.set(response.message);
+        this.loadEligibleStudents();
+        this.loadParentAccounts();
+      },
+      error: (error: unknown) => {
+        this.parentSaving.set(false);
+        this.parentManagementError.set(this.requestErrorMessage(error));
+        this.loadEligibleStudents();
+      },
+    });
+  }
+
   deleteParent(account: ManagedParentAccount): void {
     this.pendingParentDelete.set(account);
     this.parentDeleteChoice = '';
@@ -376,6 +435,7 @@ export class StudentParentRegistrationComponent implements OnInit {
         this.cancelParentDelete();
         this.parentManagementNotice.set(response.message);
         if (this.editingParent()?.id === account.id) this.cancelParentEdit();
+        this.loadEligibleStudents();
         this.loadParentAccounts();
       },
       error: (error: unknown) => {

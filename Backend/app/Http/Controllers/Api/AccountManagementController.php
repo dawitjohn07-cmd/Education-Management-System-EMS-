@@ -95,7 +95,7 @@ class AccountManagementController extends Controller
                 'scope' => $scope,
             ]);
 
-            $passwordDelivery->send($user, $temporaryPassword);
+            $passwordDelivery->send($user, $validated['role'], $temporaryPassword);
 
             return $user;
         });

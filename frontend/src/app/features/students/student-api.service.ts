@@ -213,6 +213,13 @@ export class StudentApiService {
     return this.http.delete<{ message: string }>(`${this.api}/students/school-parents/${id}`);
   }
 
+  linkStudentToParent(id: number, studentId: number): Observable<ApiEnvelope<ManagedParentAccount> & { message: string }> {
+    return this.http.post<ApiEnvelope<ManagedParentAccount> & { message: string }>(
+      `${this.api}/students/school-parents/${id}/students`,
+      { student_id: studentId },
+    );
+  }
+
   createTeacherAccount(payload: TeacherAccountDraft): Observable<TeacherAccountResponse> {
     return this.http.post<TeacherAccountResponse>(`${this.api}/teachers`, payload);
   }

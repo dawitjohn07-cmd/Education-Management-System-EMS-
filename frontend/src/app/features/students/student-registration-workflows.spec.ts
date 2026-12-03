@@ -15,6 +15,8 @@ import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { AcademicOptions, ParentRegistrationStudentOption, StudentApiService, StudentView } from './student-api.service';
 import { StudentOperationsComponent } from './student-operations.component';
 import { StudentParentRegistrationComponent } from './student-parent-registration.component';
+import { TeacherManagementComponent } from './teacher-management.component';
+import { ClassManagementComponent } from './class-management.component';
 
 const eligibleStudent: ParentRegistrationStudentOption = {
   id: 3,
@@ -62,6 +64,86 @@ describe('Record Officer school-scoped workspaces', () => {
   afterEach(() => {
     TestBed.resetTestingModule();
     vi.restoreAllMocks();
+  });
+
+  it('loads a student own attendance history without requesting staff attendance sessions', async () => {
+    const studentAuth = {
+      currentUser: signal({
+        id: 33,
+        name: 'Student User',
+        email: 'student@example.test',
+        email_verified: true,
+        must_change_password: false,
+        roles: ['student'],
+        schools: [],
+      }),
+    };
+    const http = { get: vi.fn((url: string) => of({ data: url.endsWith('/records') ? [] : [] })) };
+    const assessmentsApi = { myResults: vi.fn(() => of({ data: { student: { id: 33 } } })) };
+    await TestBed.configureTestingModule({
+      imports: [AttendanceWorkspaceComponent],
+      providers: [
+        { provide: AuthService, useValue: studentAuth },
+        { provide: StudentApiService, useValue: {} },
+        { provide: AssessmentApiService, useValue: assessmentsApi },
+        { provide: HttpClient, useValue: http },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(AttendanceWorkspaceComponent);
+    fixture.detectChanges();
+
+    expect(assessmentsApi.myResults).toHaveBeenCalledTimes(1);
+    expect(http.get).toHaveBeenCalledTimes(1);
+    expect(http.get).toHaveBeenCalledWith(expect.stringMatching(/\/attendance\/students\/33\/records$/));
+    expect(http.get).not.toHaveBeenCalledWith(expect.stringMatching(/\/attendance\/sessions/), expect.anything());
+    expect(fixture.componentInstance.error()).toBeNull();
+  });
+
+  it('loads only a parent linked child attendance history and blocks unlinked child IDs', async () => {
+    const parentAuth = {
+      currentUser: signal({
+        id: 44,
+        name: 'Parent User',
+        email: 'parent@example.test',
+        email_verified: true,
+        must_change_password: false,
+        roles: ['parent'],
+        schools: [],
+      }),
+    };
+    const children = [
+      { id: 51, registration_number: 'ST-051', first_name: 'A', middle_name: '', last_name: 'One' },
+      { id: 52, registration_number: 'ST-052', first_name: 'B', middle_name: '', last_name: 'Two' },
+    ];
+    const http = { get: vi.fn((_url: string) => of({ data: [] })) };
+    const assessmentsApi = { children: vi.fn(() => of({ data: children })) };
+    await TestBed.configureTestingModule({
+      imports: [AttendanceWorkspaceComponent],
+      providers: [
+        { provide: AuthService, useValue: parentAuth },
+        { provide: StudentApiService, useValue: {} },
+        { provide: AssessmentApiService, useValue: assessmentsApi },
+        { provide: HttpClient, useValue: http },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(AttendanceWorkspaceComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+
+    expect(assessmentsApi.children).toHaveBeenCalledTimes(1);
+    expect(http.get).toHaveBeenCalledTimes(1);
+    expect(http.get).toHaveBeenLastCalledWith(expect.stringMatching(/\/attendance\/students\/51\/records$/));
+    expect(http.get).not.toHaveBeenCalledWith(expect.stringMatching(/\/attendance\/sessions/), expect.anything());
+
+    component.loadHistory(999);
+    expect(http.get).toHaveBeenCalledTimes(1);
+    expect(component.error()).toContain('child linked to your parent account');
+
+    component.loadHistory(52);
+    expect(http.get).toHaveBeenCalledTimes(2);
+    expect(http.get).toHaveBeenLastCalledWith(expect.stringMatching(/\/attendance\/students\/52\/records$/));
   });
 
   it('loads the attendance roster without a client-supplied school and records teacher attendance in the assigned school', async () => {
@@ -216,10 +298,14 @@ describe('separate student and parent registration workflows', () => {
     expect(studentRegistrationText).not.toMatch(/parent|guardian/i);
     expect(fixture.nativeElement.querySelector('#parent-registration')).toBeNull();
     expect(fixture.nativeElement.querySelector('a[routerLink="/parent-registration"]')?.textContent.trim()).toBe('Register parent');
-    expect(fixture.nativeElement.querySelector('.page-description')?.textContent).toContain('school accounts');
+    expect(fixture.nativeElement.querySelector('h1')?.textContent).toBe('Students');
+    expect(fixture.nativeElement.querySelector('.page-description')?.textContent).toContain('student roster');
     expect(fixture.nativeElement.querySelectorAll('.student-quick-actions a')).toHaveLength(1);
-    expect(fixture.nativeElement.querySelectorAll('.student-quick-actions button[type=button]')).toHaveLength(2);
-    const targetIds = ['student-registration', 'teacher-account-form'];
+    expect(fixture.nativeElement.querySelectorAll('.student-quick-actions button[type=button]')).toHaveLength(1);
+    expect(fixture.nativeElement.querySelector('#teacher-account-form')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[name="class_name"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[name="section_class_id"]')).toBeNull();
+    const targetIds = ['student-registration'];
     const navigationSpies = targetIds.map((targetId) => {
       const target = fixture.nativeElement.querySelector(`#${targetId}`) as HTMLElement;
       const scrollSpy = vi.fn();
@@ -289,19 +375,19 @@ describe('separate student and parent registration workflows', () => {
       createTeacherAccount: vi.fn(() => of({ data: { ...teacher, school_id: 2 }, message: 'Teacher account created.' })),
     };
     await TestBed.configureTestingModule({
-      imports: [StudentOperationsComponent],
+      imports: [TeacherManagementComponent],
       providers: [
         { provide: StudentApiService, useValue: api },
         { provide: AuthService, useValue: recordOfficerAuth() },
-        { provide: AssessmentApiService, useValue: {} },
-        provideRouter([]),
       ],
     }).compileComponents();
 
-    const fixture = TestBed.createComponent(StudentOperationsComponent);
+    const fixture = TestBed.createComponent(TeacherManagementComponent);
     fixture.detectChanges();
     const component = fixture.componentInstance;
-    component.teacherDraft = {
+    expect(fixture.nativeElement.querySelector('#teacher-account-form')).not.toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Assigned school: Menelik');
+    component.draft = {
       name: teacher.name,
       email: teacher.email,
       first_name: teacher.first_name,
@@ -322,6 +408,61 @@ describe('separate student and parent registration workflows', () => {
     });
     expect(api.schoolTeachers).toHaveBeenCalledTimes(2);
     expect(component.teachers()).toEqual([teacher]);
+    expect(fixture.nativeElement.textContent).toContain('saba@example.test');
+  });
+
+  it('hosts class, section, and subject setup on the scoped Classes page', async () => {
+    const academicOptions: AcademicOptions = {
+      school: { id: 2, name: 'Menelik' },
+      academic_years: [{ id: 4, name: '2025/2026', is_current: true, status: 'active' }],
+      grade_levels: [{ id: 6, name: 'Grade 4', sequence: 4 }],
+      subjects: [{ id: 7, name: 'Mathematics', code: 'MATH' }],
+      class_subjects: [],
+      teachers: [{ id: 44, employee_number: 'T-044', first_name: 'Saba', last_name: 'Alemu' }],
+      classes: [{
+        id: 8,
+        name: 'Class A',
+        grade_level_id: 6,
+        academic_year_id: 4,
+        grade_level: { id: 6, name: 'Grade 4', sequence: 4 },
+        academic_year: { id: 4, name: '2025/2026' },
+        sections: [{ id: 9, name: 'A', capacity: 30 }],
+      }],
+    };
+    const api = {
+      academicOptions: vi.fn(() => of({ data: academicOptions })),
+      createClass: vi.fn(() => of({ data: {} })),
+      createSection: vi.fn(() => of({ data: {} })),
+      assignSubject: vi.fn(() => of({ data: {} })),
+    };
+    await TestBed.configureTestingModule({
+      imports: [ClassManagementComponent],
+      providers: [
+        { provide: StudentApiService, useValue: api },
+        { provide: AuthService, useValue: recordOfficerAuth() },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(ClassManagementComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    expect(fixture.nativeElement.querySelector('h1')?.textContent).toBe('Classes and sections');
+    expect(fixture.nativeElement.textContent).toContain('Assigned school: Menelik');
+    expect(fixture.nativeElement.querySelector('select[name="school"]')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Class A');
+    expect(fixture.nativeElement.textContent).toContain('Section A');
+
+    component.classDraft = { grade_level_id: 6, academic_year_id: 4, name: 'Class B' };
+    component.createClass();
+    component.sectionDraft = { school_class_id: 8, name: 'B', capacity: 25 };
+    component.createSection();
+    component.subjectDraft = { section_id: 9, subject_id: 7, teacher_id: 44 };
+    component.assignSubject();
+
+    expect(api.createClass).toHaveBeenCalledWith(2, { grade_level_id: 6, academic_year_id: 4, name: 'Class B' });
+    expect(api.createSection).toHaveBeenCalledWith(8, { school_class_id: 8, name: 'B', capacity: 25 });
+    expect(api.assignSubject).toHaveBeenCalledWith(9, { section_id: 9, subject_id: 7, teacher_id: 44 });
+    expect(api.academicOptions).toHaveBeenCalledTimes(4);
   });
 
   it('opens and saves roster edits through the student update endpoint', async () => {
@@ -534,6 +675,62 @@ describe('separate student and parent registration workflows', () => {
     expect(fixture.nativeElement.textContent).toContain(registeredParent.message);
     expect(fixture.nativeElement.textContent).toContain('password is not shown');
     expect(fixture.nativeElement.textContent).not.toMatch(/password.{0,20}[A-Za-z0-9]{12,}/i);
+  });
+
+  it('refreshes eligible students after deleting a parent and supports linking one to an existing parent', async () => {
+    const parentAccount = {
+      id: 9,
+      user_id: 10,
+      first_name: 'Existing',
+      last_name: 'Parent',
+      email: 'existing.parent@example.test',
+      phone: null,
+      is_active: true,
+      students: [],
+    };
+    const api = {
+      parentRegistrationStudents: vi.fn(() => of({ data: [eligibleStudent] })),
+      registerParentAccount: vi.fn(() => of(registeredParent)),
+      schoolParents: vi.fn(() => of({ data: [parentAccount] })),
+      deleteSchoolParent: vi.fn(() => of({ message: 'Parent deleted; students remain available.' })),
+      linkStudentToParent: vi.fn(() => of({ data: { ...parentAccount, students: [{
+        id: eligibleStudent.id,
+        registration_number: eligibleStudent.registration_number,
+        first_name: eligibleStudent.first_name,
+        last_name: eligibleStudent.last_name,
+      }] }, message: 'Student linked to the parent account.' })),
+    };
+    await TestBed.configureTestingModule({
+      imports: [StudentParentRegistrationComponent],
+      providers: [
+        { provide: StudentApiService, useValue: api },
+        { provide: AuthService, useValue: recordOfficerAuth() },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(StudentParentRegistrationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    const deletableParent = { ...parentAccount, students: [{
+      id: eligibleStudent.id,
+      registration_number: eligibleStudent.registration_number,
+      first_name: eligibleStudent.first_name,
+      last_name: eligibleStudent.last_name,
+    }] };
+    component.deleteParent(deletableParent);
+    component.parentDeleteChoice = 'delete';
+    component.confirmParentDelete();
+    expect(api.deleteSchoolParent).toHaveBeenCalledWith(parentAccount.id);
+    expect(api.parentRegistrationStudents).toHaveBeenCalledTimes(2);
+
+    component.startLinkingStudent(parentAccount);
+    component.parentLinkStudentId = eligibleStudent.id;
+    component.linkSelectedStudent(parentAccount);
+    fixture.detectChanges();
+
+    expect(api.linkStudentToParent).toHaveBeenCalledWith(parentAccount.id, eligibleStudent.id);
+    expect(api.parentRegistrationStudents).toHaveBeenCalledTimes(4);
+    expect(fixture.nativeElement.textContent).toContain('Student linked to the parent account.');
   });
 
   it('rejects unlisted students and clearly reports duplicate parent email', async () => {

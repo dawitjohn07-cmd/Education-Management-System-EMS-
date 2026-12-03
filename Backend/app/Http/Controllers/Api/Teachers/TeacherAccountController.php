@@ -112,7 +112,7 @@ class TeacherAccountController extends Controller
                 ],
             ]);
 
-            $passwordDelivery->send($user, $temporaryPassword);
+            $passwordDelivery->send($user, 'teacher', $temporaryPassword);
 
             return $user;
         });

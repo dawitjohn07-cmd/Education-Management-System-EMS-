@@ -175,6 +175,7 @@ export class AttendanceWorkspaceComponent {
   readonly children = signal<Array<{ id: number; registration_number: string; first_name: string; last_name: string }>>([]);
   readonly history = signal<AttendanceHistoryRecord[]>([]);
   readonly historyStudentId = signal<number | null>(null);
+  private readonly ownStudentId = signal<number | null>(null);
   readonly busy = signal(false);
   readonly reportLoading = signal(false);
   readonly schoolReport = signal<SchoolAttendanceReport | null>(null);
@@ -202,20 +203,7 @@ export class AttendanceWorkspaceComponent {
 
   constructor() {
     this.refresh();
-    if (this.isStudent()) {
-      this.assessmentsApi.myResults().subscribe({
-        next: (response) => this.loadHistory(response.data.student.id),
-        error: (error: unknown) => this.fail(error),
-      });
-    } else if (this.isParent()) {
-      this.assessmentsApi.children().subscribe({
-        next: (response) => {
-          this.children.set(response.data);
-          if (response.data[0]) this.loadHistory(response.data[0].id);
-        },
-        error: (error: unknown) => this.fail(error),
-      });
-    } else if (this.isTeacher()) {
+    if (this.isTeacher()) {
       this.assessmentsApi.options().subscribe({
         next: (response) => {
           this.assignments.set(response.data.assignments);
@@ -226,7 +214,7 @@ export class AttendanceWorkspaceComponent {
         },
         error: (error: unknown) => this.fail(error),
       });
-    } else {
+    } else if (!this.historyOnly()) {
       this.loadOptions();
       if (this.isRecordOfficer()) {
         this.loadTeacherAttendance();
@@ -237,8 +225,34 @@ export class AttendanceWorkspaceComponent {
   assignedSchoolName(): string { return this.schools()[0]?.name ?? 'Not assigned'; }
 
   refresh(): void {
-    this.busy.set(true);
     this.error.set(null);
+    if (this.isStudent()) {
+      this.busy.set(true);
+      this.assessmentsApi.myResults().subscribe({
+        next: (response) => {
+          const studentId = response.data.student.id;
+          this.ownStudentId.set(studentId);
+          this.loadHistory(studentId);
+        },
+        error: (error: unknown) => this.fail(error),
+      });
+      return;
+    }
+
+    if (this.isParent()) {
+      this.busy.set(true);
+      this.assessmentsApi.children().subscribe({
+        next: (response) => {
+          this.children.set(response.data);
+          const selectedChild = response.data.find((child) => child.id === this.historyStudentId()) ?? response.data[0];
+          this.loadHistory(selectedChild?.id ?? null);
+        },
+        error: (error: unknown) => this.fail(error),
+      });
+      return;
+    }
+
+    this.busy.set(true);
     this.http.get<{ data: AttendanceSessionView[] }>(this.api, { params: new HttpParams().set('per_page', 50) }).subscribe({
       next: (response) => { this.sessions.set(response.data); this.busy.set(false); },
       error: (error: unknown) => this.fail(error),
@@ -326,9 +340,29 @@ export class AttendanceWorkspaceComponent {
   key(assignment: AssessmentAssignment): string { return `${assignment.section_id}:${assignment.subject_id}`; }
 
   loadHistory(studentId: number | null): void {
-    if (!studentId) { this.historyStudentId.set(null); this.history.set([]); return; }
+    if (studentId === null) {
+      this.historyStudentId.set(null);
+      this.history.set([]);
+      this.busy.set(false);
+      this.error.set(null);
+      return;
+    }
+
+    if (this.isStudent() && studentId !== this.ownStudentId()) {
+      return;
+    }
+
+    if (this.isParent() && !this.children().some((child) => child.id === studentId)) {
+      this.historyStudentId.set(null);
+      this.history.set([]);
+      this.busy.set(false);
+      this.error.set('Choose a child linked to your parent account.');
+      return;
+    }
+
     this.historyStudentId.set(studentId);
     this.busy.set(true);
+    this.error.set(null);
     this.http.get<{ data: AttendanceHistoryRecord[] }>(`${environment.apiUrl}/attendance/students/${studentId}/records`).subscribe({
       next: (response) => { this.history.set(response.data); this.busy.set(false); },
       error: (error: unknown) => this.fail(error),
