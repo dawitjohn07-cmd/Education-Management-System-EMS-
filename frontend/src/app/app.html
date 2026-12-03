@@ -5,8 +5,11 @@
         <span class="drawer-brand-mark" aria-hidden="true">E</span>
         <span><strong>EMS</strong><small>Education Management System</small></span>
       </a>
+      <button class="drawer-toggle" type="button" [attr.aria-expanded]="mobileNavigationOpen()" aria-controls="ems-main-navigation" (click)="toggleMobileNavigation()">
+        <span aria-hidden="true">{{ mobileNavigationOpen() ? 'Close' : 'Menu' }}</span>
+      </button>
       <div class="drawer-caption"><span></span> YOUR WORKSPACE</div>
-      <nav class="drawer-navigation" aria-label="Main navigation">
+      <nav id="ems-main-navigation" class="drawer-navigation" [class.mobile-open]="mobileNavigationOpen()" aria-label="Main navigation">
         @for (group of menuGroups(); track group.label) {
           <section class="drawer-group">
             <h2>{{ group.label }}</h2>
@@ -23,10 +26,21 @@
       <div class="drawer-account">
         <span class="account-avatar" aria-hidden="true">{{ initials(user.name) }}</span>
         <span class="account-details"><strong>{{ user.name }}</strong><small>{{ roleLabel(user.roles[0] ?? 'EMS member') }}</small></span>
-        <button class="signout" type="button" aria-label="Sign out" title="Sign out" (click)="signOut()">↗</button>
       </div>
     </aside>
-    <main class="app-content"><router-outlet /></main>
+    <main class="app-content">
+      <header class="workspace-topbar">
+        <div class="topbar-context"><span class="topbar-kicker">EMS WORKSPACE</span><strong>{{ pageTitle() }}</strong></div>
+        <div class="topbar-identity">
+          @if (user.roles.includes('record_officer') && user.schools?.[0]?.name; as schoolName) {
+            <span class="assigned-school-badge"><span class="school-badge-icon" aria-hidden="true">▦</span><span><small>Assigned school</small><strong>{{ schoolName }}</strong></span></span>
+          }
+          <span class="topbar-user"><span class="account-avatar" aria-hidden="true">{{ initials(user.name) }}</span><span><strong>{{ user.name }}</strong><small>{{ roleLabel(user.roles[0] ?? 'EMS member') }}</small></span></span>
+          <button class="topbar-signout" type="button" (click)="signOut()" aria-label="Sign out" title="Sign out">Sign out <span aria-hidden="true">↗</span></button>
+        </div>
+      </header>
+      <router-outlet />
+    </main>
   </div>
 } @else {
   <router-outlet />

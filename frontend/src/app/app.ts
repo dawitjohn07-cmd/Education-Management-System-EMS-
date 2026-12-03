@@ -47,6 +47,13 @@ export class App {
   private readonly router = inject(Router);
   private readonly currentPath = signal(this.router.url);
   readonly currentUser = this.auth.currentUser;
+  readonly mobileNavigationOpen = signal(false);
+  readonly pageTitle = computed(() => {
+    const path = this.currentPath().split('?')[0].replace(/\/$/, '') || '/';
+    const item = [...appMenuItems].sort((left, right) => right.path.length - left.path.length)
+      .find((candidate) => path === candidate.path || path.startsWith(`${candidate.path}/`));
+    return path === '/workspace' || path === '/' ? 'Overview' : item?.title ?? 'Your workspace';
+  });
   readonly showNavigation = computed(() => {
     const path = this.currentPath().split('?')[0];
     const user = this.currentUser();
@@ -67,6 +74,10 @@ export class App {
 
   initials(name: string): string {
     return name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase();
+  }
+
+  toggleMobileNavigation(): void {
+    this.mobileNavigationOpen.update((open) => !open);
   }
 
   roleLabel(role: string): string {

@@ -29,7 +29,6 @@ interface AttendanceSummaryPage {
     @if (authService.currentUser(); as user) {
       <main class="workspace-shell">
         <section class="workspace-main">
-          <header class="topbar"><div><span class="breadcrumb">Workspace</span><span class="breadcrumb-separator">/</span><strong>Overview</strong></div><div class="topbar-actions"><span class="today-label">{{ today | date:'EEEE, d MMMM' }}</span><a routerLink="/account/profile" class="profile-shortcut"><span class="user-avatar small-avatar">{{ initials(user.name) }}</span><span>My profile</span></a></div></header>
           <div class="dashboard-content">
             <section class="welcome-banner">
               <div class="welcome-copy"><p class="eyebrow">{{ primaryRole(user.roles) }} workspace</p><h1>Good to see you, {{ firstName(user.name) }}.</h1><p>Your school tools and updates, organized in one place.</p>@if (user.roles.includes('record_officer')) { <p class="assigned-school">Assigned school: <strong>{{ user.schools?.[0]?.name ?? 'No school assigned' }}</strong></p> }<div class="role-list" aria-label="Assigned roles">@for (role of user.roles; track role) { <span>{{ roleLabel(role) }}</span> }</div></div>
