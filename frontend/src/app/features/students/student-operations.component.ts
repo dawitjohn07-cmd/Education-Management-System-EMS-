@@ -17,16 +17,50 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   imports: [FormsModule, RouterLink],
   template: `
     <main class="page">
-      <header><div><p class="eyebrow">EMS school operations</p><h1>Students and classes</h1></div><button class="secondary" type="button" (click)="loadStudents()">Refresh</button></header>
+      <header><div><p class="eyebrow">School records and accounts</p><h1>Students, classes &amp; accounts</h1><p class="page-description">Manage student enrollment, class setup, and school accounts for your assigned school.</p></div><button class="secondary" type="button" (click)="loadStudents()">Refresh</button></header>
       @if (canRegister()) {
         <nav class="student-quick-actions" aria-label="Student account actions">
-          <a class="secondary" href="#student-registration">Register student</a>
-          <a class="secondary" href="#teacher-accounts">Create teacher</a>
-          <a class="secondary" routerLink="/parent-registration">Register or manage parents</a>
+          <button class="secondary" type="button" (click)="scrollToRegistration('student-registration')">Register student</button>
+          <button class="secondary" type="button" (click)="scrollToRegistration('teacher-account-form')">Create teacher</button>
+          <a class="secondary" routerLink="/parent-registration">Register parent</a>
         </nav>
       }
       @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
       @if (notice()) { <div class="notice success" role="status">{{ notice() }}</div> }
+      @if (studentPendingDelete(); as student) {
+        <div class="dialog-backdrop">
+          <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="student-delete-title" aria-describedby="student-delete-description">
+            <p class="eyebrow">Confirm deletion</p>
+            <h2 id="student-delete-title">Delete {{ student.first_name }} {{ student.last_name }}?</h2>
+            <p id="student-delete-description">The student profile, login credentials, and linked student records will be permanently deleted. This cannot be undone.</p>
+            <label>Choose the action to confirm
+              <select name="student_delete_confirmation" [(ngModel)]="studentDeleteChoice" required>
+                <option value="">Choose an action</option>
+                <option value="delete">Permanently delete the student and all linked data</option>
+              </select>
+            </label>
+            @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+            <div class="dialog-actions"><button class="secondary" type="button" (click)="cancelStudentDelete()" [disabled]="busy()">Cancel</button><button class="danger" type="button" (click)="confirmStudentDelete()" [disabled]="busy() || studentDeleteChoice !== 'delete'">{{ busy() ? 'Deleting…' : 'Delete student account' }}</button></div>
+          </section>
+        </div>
+      }
+      @if (teacherPendingDelete(); as teacher) {
+        <div class="dialog-backdrop">
+          <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="teacher-delete-title" aria-describedby="teacher-delete-description">
+            <p class="eyebrow">Confirm deletion</p>
+            <h2 id="teacher-delete-title">Delete {{ teacher.name }}?</h2>
+            <p id="teacher-delete-description">The teacher profile, login credentials, and linked teacher records will be permanently deleted. This cannot be undone.</p>
+            <label>Choose the action to confirm
+              <select name="teacher_delete_confirmation" [(ngModel)]="teacherDeleteChoice" required>
+                <option value="">Choose an action</option>
+                <option value="delete">Permanently delete the teacher and all linked data</option>
+              </select>
+            </label>
+            @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+            <div class="dialog-actions"><button class="secondary" type="button" (click)="cancelTeacherDelete()" [disabled]="busy()">Cancel</button><button class="danger" type="button" (click)="confirmTeacherDelete()" [disabled]="busy() || teacherDeleteChoice !== 'delete'">{{ busy() ? 'Deleting…' : 'Delete teacher account' }}</button></div>
+          </section>
+        </div>
+      }
       @if (busy()) { <p role="status">Loading…</p> }
 
       @if (isTeacher()) {
@@ -46,7 +80,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
       @if (canRegister()) {
         <section class="panel" id="teacher-accounts"><p class="eyebrow">School staff</p><h2>Create teacher account</h2>
-          <form class="form-grid" #teacherForm="ngForm" (ngSubmit)="saveTeacher()">
+          <form class="form-grid" id="teacher-account-form" tabindex="-1" #teacherForm="ngForm" (ngSubmit)="saveTeacher()">
             <label>Full name<input name="teacher_name" [(ngModel)]="teacherDraft.name" maxlength="255" required></label>
             <label>Email<input name="teacher_email" type="email" [(ngModel)]="teacherDraft.email" maxlength="255" required></label>
             <label>First name<input name="teacher_first_name" [(ngModel)]="teacherDraft.first_name" maxlength="120" required></label>
@@ -87,7 +121,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
       }
 
       @if (editingStudent(); as student) {
-        <section class="panel">
+        <section class="panel" id="student-edit-panel" tabindex="-1">
           <div class="panel-heading"><div><p class="eyebrow">Record officer</p><h2>Edit {{ student.first_name }} {{ student.last_name }}</h2></div></div>
           <form class="form-grid" (ngSubmit)="saveStudentEdit()">
             <label>First name<input name="edit_student_first_name" [(ngModel)]="studentEditDraft.first_name" maxlength="120" required></label>
@@ -159,10 +193,14 @@ export class StudentOperationsComponent {
   readonly enrollmentStudent = signal<StudentView | null>(null);
   readonly editingStudent = signal<StudentView | null>(null);
   readonly teachers = signal<ManagedTeacherAccount[]>([]);
+  readonly studentPendingDelete = signal<StudentView | null>(null);
+  readonly teacherPendingDelete = signal<ManagedTeacherAccount | null>(null);
   readonly editingTeacherId = signal<number | null>(null);
 
   selectedSchoolId: number | null = null;
   assignmentKey = '';
+  studentDeleteChoice = '';
+  teacherDeleteChoice = '';
   filters = { academic_year_id: null as number | null, section_id: null as number | null, search: '' };
   registration = {
     registration_number: '', first_name: '', middle_name: '', last_name: '', date_of_birth: '',
@@ -229,6 +267,14 @@ export class StudentOperationsComponent {
     this.registration.section_id = this.options()?.classes.find((schoolClass) => schoolClass.id === classId)?.sections[0]?.id ?? null;
   }
 
+  scrollToRegistration(elementId: string): void {
+    const target = document.getElementById(elementId);
+    if (!target) return;
+
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    target.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled])')?.focus();
+  }
+
   selectedSection(): AcademicOptions['classes'][number]['sections'][number] | undefined {
     return this.selectedClass()?.sections.find((section) => section.id === this.registration.section_id);
   }
@@ -276,6 +322,7 @@ export class StudentOperationsComponent {
       gender: student.gender === 'female' || student.gender === 'male' || student.gender === 'other' ? student.gender : '',
       status: student.status === 'inactive' || student.status === 'graduated' || student.status === 'transferred' ? student.status : 'active',
     };
+    this.scrollToEditor('student-edit-panel');
   }
 
   cancelStudentEdit(): void {
@@ -308,9 +355,20 @@ export class StudentOperationsComponent {
   }
 
   deleteStudent(student: StudentView): void {
-    if (!window.confirm(`Remove ${student.first_name} ${student.last_name} (${student.registration_number}) from active student records? Academic history will be retained and any student login will be disabled.`)) {
-      return;
-    }
+    this.studentPendingDelete.set(student);
+    this.studentDeleteChoice = '';
+    this.error.set(null);
+    this.notice.set(null);
+  }
+
+  cancelStudentDelete(): void {
+    this.studentPendingDelete.set(null);
+    this.studentDeleteChoice = '';
+  }
+
+  confirmStudentDelete(): void {
+    const student = this.studentPendingDelete();
+    if (!student || this.studentDeleteChoice !== 'delete') return;
 
     this.busy.set(true);
     this.error.set(null);
@@ -318,11 +376,15 @@ export class StudentOperationsComponent {
     this.api.deleteStudent(student.id).subscribe({
       next: (response) => {
         this.busy.set(false);
+        this.cancelStudentDelete();
         this.editingStudent.set(null);
         this.notice.set(response.message);
         this.loadStudents();
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.fail(error);
+      },
     });
   }
 
@@ -491,6 +553,7 @@ export class StudentOperationsComponent {
       employee_number: teacher.employee_number,
       phone: teacher.phone ?? '',
     };
+    this.scrollToEditor('teacher-account-form');
   }
 
   cancelTeacherEdit(): void {
@@ -499,9 +562,20 @@ export class StudentOperationsComponent {
   }
 
   deleteTeacher(teacher: ManagedTeacherAccount): void {
-    if (!window.confirm(`Permanently delete teacher ${teacher.name} (${teacher.email})? Accounts with assignment, attendance, or assessment history cannot be deleted.`)) {
-      return;
-    }
+    this.teacherPendingDelete.set(teacher);
+    this.teacherDeleteChoice = '';
+    this.error.set(null);
+    this.notice.set(null);
+  }
+
+  cancelTeacherDelete(): void {
+    this.teacherPendingDelete.set(null);
+    this.teacherDeleteChoice = '';
+  }
+
+  confirmTeacherDelete(): void {
+    const teacher = this.teacherPendingDelete();
+    if (!teacher || this.teacherDeleteChoice !== 'delete') return;
 
     this.busy.set(true);
     this.error.set(null);
@@ -509,11 +583,15 @@ export class StudentOperationsComponent {
     this.api.deleteTeacherAccount(teacher.id).subscribe({
       next: (response) => {
         this.busy.set(false);
+        this.cancelTeacherDelete();
         this.notice.set(response.message);
         if (this.editingTeacherId() === teacher.id) this.cancelTeacherEdit();
         this.loadTeachers();
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.fail(error);
+      },
     });
   }
 
@@ -554,6 +632,15 @@ export class StudentOperationsComponent {
   private fail(error: unknown): void {
     this.busy.set(false);
     this.error.set(this.requestErrorMessage(error));
+  }
+
+
+  private scrollToEditor(elementId: string): void {
+    window.setTimeout(() => {
+      const editor = document.getElementById(elementId);
+      editor?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      editor?.focus();
+    }, 0);
   }
 
   private requestErrorMessage(error: unknown): string {

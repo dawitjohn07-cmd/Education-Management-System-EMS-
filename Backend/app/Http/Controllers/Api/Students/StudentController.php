@@ -317,7 +317,7 @@ class StudentController extends Controller
         abort_unless($this->parentIsAssignedSchoolOnly($parent, $schoolId), 404);
         $deletion->delete($actor, $parent->user()->firstOrFail());
 
-        return response()->json(['message' => 'Parent account deleted. Linked student records were retained.']);
+        return response()->json(['message' => 'Parent account and all linked parent data were permanently deleted. Student accounts remain.']);
     }
 
     public function storeParentAccount(
@@ -354,8 +354,8 @@ class StudentController extends Controller
             'roles' => ['prohibited'],
         ]);
 
-        $parent = DB::transaction(function () use ($actor, $passwordDelivery, $schoolId, $validated): StudentParent {
-            $studentIds = collect($validated['student_ids'])->map(fn ($id): int => (int) $id)->unique()->sort()->values();
+        $studentIds = collect($validated['student_ids'])->map(fn ($id): int => (int) $id)->unique()->sort()->values();
+        $parent = DB::transaction(function () use ($actor, $passwordDelivery, $schoolId, $validated, $studentIds): StudentParent {
             $students = Student::query()
                 ->whereIn('id', $studentIds)
                 ->where('school_id', $schoolId)
@@ -571,47 +571,16 @@ class StudentController extends Controller
         ]));
     }
 
-    public function destroy(Request $request, Student $student): JsonResponse
+    public function destroy(Request $request, Student $student, UserDeletionService $deletion): JsonResponse
     {
         $actor = $request->user();
         abort_unless($actor instanceof User, 401);
         Gate::authorize('delete', $student);
 
-        DB::transaction(function () use ($actor, $student): void {
-            $lockedStudent = Student::query()->lockForUpdate()->findOrFail($student->id);
-            Gate::authorize('delete', $lockedStudent);
-
-            $studentUser = $lockedStudent->user()->lockForUpdate()->first();
-            $wasActive = $studentUser?->is_active;
-            if ($studentUser instanceof User && $wasActive) {
-                $studentUser->forceFill([
-                    'is_active' => false,
-                    'remember_token' => Str::random(60),
-                ])->save();
-            }
-
-            AccountAuditEvent::query()->create([
-                'actor_user_id' => $actor->id,
-                'actor_label' => $actor->email,
-                'subject_user_id' => $studentUser?->id,
-                'subject_email' => $studentUser?->email ?? $lockedStudent->registration_number,
-                'action' => 'student.archived',
-                'old_values' => [
-                    'student_id' => (int) $lockedStudent->id,
-                    'status' => $lockedStudent->status,
-                    'is_active' => $wasActive,
-                ],
-                'new_values' => [
-                    'deleted_at' => now()->toIso8601String(),
-                    'is_active' => false,
-                ],
-            ]);
-
-            $lockedStudent->delete();
-        });
+        $deletion->deleteStudent($actor, $student);
 
         return response()->json([
-            'message' => 'Student removed from active rosters. Academic history was retained and any student login was disabled.',
+            'message' => 'Student and all linked account data were permanently deleted.',
         ]);
     }
 

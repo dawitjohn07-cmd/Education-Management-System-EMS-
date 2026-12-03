@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import {
@@ -19,11 +19,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   standalone: true,
   imports: [FormsModule],
   template: `
-    <main class="page">
+    <main class="page" id="parent-registration">
       <header>
         <div><p class="eyebrow">Record Officer</p><h1>Register parent account</h1></div>
         <p class="school-scope-label">Assigned school: <strong>{{ assignedSchoolName() }}</strong></p>
       </header>
+
+      @if (pendingParentDelete(); as account) {
+        <div class="dialog-backdrop">
+          <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="parent-delete-title" aria-describedby="parent-delete-description">
+            <p class="eyebrow">Confirm deletion</p>
+            <h2 id="parent-delete-title">Delete {{ account.first_name }} {{ account.last_name }}?</h2>
+            <p id="parent-delete-description">The parent profile, login credentials, messages, and linked parent records will be permanently deleted. Student profiles and accounts will remain.</p>
+            <p class="linked-student-summary"><strong>Linked students:</strong> {{ parentStudentSummary(account) }}</p>
+            <label>Choose the action to confirm
+              <select name="parent_delete_confirmation" [(ngModel)]="parentDeleteChoice" required>
+                <option value="">Choose an action</option>
+                <option value="delete">Permanently delete the parent and linked parent data</option>
+              </select>
+            </label>
+            @if (parentManagementError()) { <div class="notice error" role="alert">{{ parentManagementError() }}</div> }
+            <div class="dialog-actions"><button class="secondary" type="button" (click)="cancelParentDelete()" [disabled]="parentSaving()">Cancel</button><button class="danger" type="button" (click)="confirmParentDelete()" [disabled]="parentSaving() || parentDeleteChoice !== 'delete'">{{ parentSaving() ? 'Deleting…' : 'Delete parent account' }}</button></div>
+          </section>
+        </div>
+      }
 
       <section class="panel">
         <h2>Parent details</h2>
@@ -34,36 +53,68 @@ function isRecord(value: unknown): value is Record<string, unknown> {
           <div class="notice error" role="alert">{{ studentLoadError() }}</div>
           <button type="button" class="secondary" (click)="loadEligibleStudents()">Try again</button>
         }
-        @if (!studentsLoading() && !studentLoadError() && students().length === 0) {
-          <p class="empty" role="status">No active students are registered at your assigned school yet. Register a student first, then return here to add their parent.</p>
-        }
 
-        @if (students().length > 0) {
-          @if (duplicateParent()) { <div class="notice error" role="alert">{{ registrationError() }}</div> }
-          @else if (registrationError()) { <div class="notice error" role="alert">{{ registrationError() }}</div> }
-          @if (registrationNotice()) { <div class="notice success" role="status">{{ registrationNotice() }}</div> }
+        @if (duplicateParent()) { <div class="notice error" role="alert">{{ registrationError() }}</div> }
+        @else if (registrationError()) { <div class="notice error" role="alert">{{ registrationError() }}</div> }
+        @if (registrationNotice()) { <div class="notice success" role="status">{{ registrationNotice() }}</div> }
 
-          <form class="form-grid" (ngSubmit)="registerParent()">
-            <label class="wide">Eligible students
-              <select name="student_ids" [(ngModel)]="studentIds" multiple size="6" required>
-                @for (student of students(); track student.id) {
-                  <option [ngValue]="student.id">{{ studentLabel(student) }}</option>
-                }
-              </select>
-            </label>
-            <label>Parent first name<input name="first_name" [(ngModel)]="parent.first_name" maxlength="120" required></label>
-            <label>Parent last name<input name="last_name" [(ngModel)]="parent.last_name" maxlength="120" required></label>
-            <label>Parent email<input name="email" type="email" [(ngModel)]="parent.email" maxlength="255" (ngModelChange)="clearRegistrationFeedback()" required></label>
-            <label>Phone (optional)<input name="phone" [(ngModel)]="parent.phone" maxlength="40"></label>
-            <label class="wide">Relationship to student<input name="relationship" [(ngModel)]="parent.relationship" maxlength="50" placeholder="Mother, father, guardian"></label>
-            <div class="wide">
-              <button type="submit" [disabled]="saving() || studentsLoading() || studentIds.length === 0">
-                {{ saving() ? 'Registering parent…' : 'Register parent account' }}
-              </button>
+        <form class="form-grid" (ngSubmit)="registerParent()">
+          <label class="wide">Eligible students
+            <div class="student-selector">
+              @if (selectedStudents().length > 0) {
+                <div class="selected-students" aria-label="Selected students">
+                  @for (student of selectedStudents(); track student.id) {
+                    <span class="selected-student">
+                      {{ studentLabel(student) }}
+                      <button type="button" class="remove-student" [attr.aria-label]="'Remove ' + studentLabel(student)" (click)="toggleStudentSelection(student.id)">×</button>
+                    </span>
+                  }
+                </div>
+              }
+              <input
+                name="student_search"
+                type="search"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-controls="eligible-student-options"
+                [attr.aria-expanded]="studentComboOpen()"
+                [attr.aria-label]="'Search and select students'"
+                [(ngModel)]="studentSearch"
+                (focus)="studentComboOpen.set(true)"
+                (ngModelChange)="studentComboOpen.set(true)"
+                placeholder="Search by student name or registration number"
+                autocomplete="off">
+              @if (!studentsLoading() && !studentLoadError() && students().length === 0) {
+                <p class="empty student-options-empty" role="status">No unlinked students currently available. Register a student first.</p>
+              }
+              @if (studentComboOpen()) {
+                <div class="student-options" id="eligible-student-options" role="group" aria-label="Matching eligible students">
+                  @for (student of filteredEligibleStudents(); track student.id) {
+                    <label class="student-option">
+                      <input type="checkbox" [checked]="isStudentSelected(student.id)" (change)="toggleStudentSelection(student.id)">
+                      <span>{{ studentLabel(student) }}</span>
+                    </label>
+                  }
+                  @if (students().length > 0 && filteredEligibleStudents().length === 0) {
+                    <p class="empty student-options-empty" role="status">No unlinked students match that search.</p>
+                  }
+                  <button type="button" class="secondary close-student-options" (click)="studentComboOpen.set(false)">Done</button>
+                </div>
+              }
             </div>
-          </form>
-          <p class="help">The parent receives their initial password by email and must change it at first sign-in. The password is not shown here.</p>
-        }
+          </label>
+          <label>Parent first name<input name="first_name" [(ngModel)]="parent.first_name" maxlength="120" required></label>
+          <label>Parent last name<input name="last_name" [(ngModel)]="parent.last_name" maxlength="120" required></label>
+          <label>Parent email<input name="email" type="email" [(ngModel)]="parent.email" maxlength="255" (ngModelChange)="clearRegistrationFeedback()" required></label>
+          <label>Phone (optional)<input name="phone" [(ngModel)]="parent.phone" maxlength="40"></label>
+          <label class="wide">Relationship to student<input name="relationship" [(ngModel)]="parent.relationship" maxlength="50" placeholder="Mother, father, guardian"></label>
+          <div class="wide">
+            <button type="submit" [disabled]="saving() || studentsLoading() || studentIds.length === 0">
+              {{ saving() ? 'Registering parent…' : 'Register parent account' }}
+            </button>
+          </div>
+        </form>
+        <p class="help">The parent receives their initial password by email and must change it at first sign-in. The password is not shown here.</p>
       </section>
 
       <section class="panel">
@@ -89,6 +140,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
           </tbody></table></div>
         }
         @if (editingParent(); as account) {
+          <section class="panel" id="parent-edit-panel" tabindex="-1">
           <h3>Edit {{ account.first_name }} {{ account.last_name }}</h3>
           <form class="form-grid" (ngSubmit)="saveParent()">
             <label>First name<input name="edit_parent_first_name" [(ngModel)]="parentEditDraft.first_name" maxlength="120" required></label>
@@ -97,13 +149,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
             <label>Phone (optional)<input name="edit_parent_phone" [(ngModel)]="parentEditDraft.phone" maxlength="40"></label>
             <div class="wide"><button type="submit" [disabled]="parentSaving()">Save parent changes</button> <button type="button" class="secondary" (click)="cancelParentEdit()" [disabled]="parentSaving()">Cancel</button></div>
           </form>
-        }
+          </section>
+      }
       </section>
     </main>
   `,
   styleUrl: './student-parent-registration.component.scss',
 })
-export class StudentParentRegistrationComponent {
+export class StudentParentRegistrationComponent implements OnInit {
   private readonly api = inject(StudentApiService);
   private readonly auth = inject(AuthService);
 
@@ -121,12 +174,16 @@ export class StudentParentRegistrationComponent {
   readonly parentManagementError = signal<string | null>(null);
   readonly parentManagementNotice = signal<string | null>(null);
   readonly editingParent = signal<ManagedParentAccount | null>(null);
+  readonly pendingParentDelete = signal<ManagedParentAccount | null>(null);
+  readonly studentComboOpen = signal(false);
 
   studentIds: number[] = [];
+  studentSearch = '';
+  parentDeleteChoice = '';
   parent = { first_name: '', last_name: '', email: '', phone: '', relationship: '' };
   parentEditDraft: ParentAccountUpdateDraft = { first_name: '', last_name: '', email: '', phone: '' };
 
-  constructor() {
+  ngOnInit(): void {
     this.loadEligibleStudents();
     this.loadParentAccounts();
   }
@@ -134,6 +191,35 @@ export class StudentParentRegistrationComponent {
   studentLabel(student: ParentRegistrationStudentOption): string {
     const name = [student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' ');
     return `${name} · ${student.registration_number}`;
+  }
+
+  filteredEligibleStudents(): ParentRegistrationStudentOption[] {
+    const search = this.studentSearch.trim().toLocaleLowerCase();
+    if (search === '') {
+      return this.students();
+    }
+
+    return this.students().filter((student) => this.studentLabel(student).toLocaleLowerCase().includes(search));
+  }
+
+  selectedStudents(): ParentRegistrationStudentOption[] {
+    const selectedIds = new Set(this.studentIds);
+    return this.students().filter((student) => selectedIds.has(student.id));
+  }
+
+  isStudentSelected(studentId: number): boolean {
+    return this.studentIds.includes(studentId);
+  }
+
+  toggleStudentSelection(studentId: number): void {
+    if (!this.students().some((student) => student.id === studentId)) {
+      return;
+    }
+
+    this.studentIds = this.isStudentSelected(studentId)
+      ? this.studentIds.filter((selectedId) => selectedId !== studentId)
+      : [...this.studentIds, studentId];
+    this.clearRegistrationFeedback();
   }
 
   parentStudentSummary(account: ManagedParentAccount): string {
@@ -144,7 +230,11 @@ export class StudentParentRegistrationComponent {
     this.studentsLoading.set(true);
     this.studentLoadError.set(null);
     this.api.parentRegistrationStudents().subscribe({
-      next: (response) => this.students.set(response.data),
+      next: (response) => {
+        this.students.set(response.data);
+        const eligibleIds = new Set(response.data.map((student) => student.id));
+        this.studentIds = this.studentIds.filter((studentId) => eligibleIds.has(studentId));
+      },
       error: (error: unknown) => {
         this.studentsLoading.set(false);
         this.studentLoadError.set(this.requestErrorMessage(error));
@@ -222,6 +312,11 @@ export class StudentParentRegistrationComponent {
     };
     this.parentManagementError.set(null);
     this.parentManagementNotice.set(null);
+    window.setTimeout(() => {
+      const editor = document.getElementById('parent-edit-panel');
+      editor?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      editor?.focus();
+    }, 0);
   }
 
   cancelParentEdit(): void {
@@ -257,16 +352,20 @@ export class StudentParentRegistrationComponent {
   }
 
   deleteParent(account: ManagedParentAccount): void {
-    const linkedStudents = account.students.map((student) => this.studentLabel({
-      id: student.id,
-      registration_number: student.registration_number,
-      first_name: student.first_name,
-      middle_name: null,
-      last_name: student.last_name,
-    })).join(', ');
-    if (!window.confirm(`Permanently delete parent ${account.first_name} ${account.last_name} (${account.email}) and unlink ${linkedStudents}? Student records and history will be retained. Accounts referenced by communication history cannot be deleted.`)) {
-      return;
-    }
+    this.pendingParentDelete.set(account);
+    this.parentDeleteChoice = '';
+    this.parentManagementError.set(null);
+    this.parentManagementNotice.set(null);
+  }
+
+  cancelParentDelete(): void {
+    this.pendingParentDelete.set(null);
+    this.parentDeleteChoice = '';
+  }
+
+  confirmParentDelete(): void {
+    const account = this.pendingParentDelete();
+    if (!account || this.parentDeleteChoice !== 'delete') return;
 
     this.parentSaving.set(true);
     this.parentManagementError.set(null);
@@ -274,6 +373,7 @@ export class StudentParentRegistrationComponent {
     this.api.deleteSchoolParent(account.id).subscribe({
       next: (response) => {
         this.parentSaving.set(false);
+        this.cancelParentDelete();
         this.parentManagementNotice.set(response.message);
         if (this.editingParent()?.id === account.id) this.cancelParentEdit();
         this.loadParentAccounts();

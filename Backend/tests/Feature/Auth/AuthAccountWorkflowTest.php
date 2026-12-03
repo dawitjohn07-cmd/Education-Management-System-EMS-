@@ -376,12 +376,25 @@ class AuthAccountWorkflowTest extends TestCase
         $this->assertTrue($director->fresh()->hasRole('director'));
     }
 
-    public function test_system_admin_can_delete_unreferenced_staff_and_audit_the_deletion(): void
+    public function test_system_admin_can_delete_staff_and_purge_linked_data(): void
     {
         $this->seed(EmsAccessControlSeeder::class);
         $admin = $this->createSystemAdmin();
         $staff = User::factory()->create(['email' => 'deletable.staff@example.test']);
         $this->assignRole($staff, 'record_officer', 'Record Officer');
+        DB::table('password_reset_tokens')->insert([
+            'email' => $staff->email,
+            'token' => 'staff-reset-token',
+            'created_at' => now(),
+        ]);
+        DB::table('account_audit_events')->insert([
+            'actor_user_id' => $admin->id,
+            'actor_label' => $admin->email,
+            'subject_user_id' => $staff->id,
+            'subject_email' => $staff->email,
+            'action' => 'account.created',
+            'created_at' => now(),
+        ]);
 
         $this->actingAs($admin, 'sanctum')
             ->deleteJson('/api/admin/accounts/'.$admin->id)
@@ -391,46 +404,38 @@ class AuthAccountWorkflowTest extends TestCase
             ->assertOk();
 
         $this->assertDatabaseMissing('users', ['id' => $staff->id]);
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => $staff->email]);
+        $this->assertDatabaseMissing('account_audit_events', ['subject_email' => $staff->email]);
         $this->assertDatabaseHas('account_audit_events', [
             'actor_user_id' => $admin->id,
             'subject_user_id' => null,
-            'subject_email' => 'deletable.staff@example.test',
-            'action' => 'account.deleted',
+            'subject_email' => '[permanently deleted]',
+            'action' => 'account.purged',
         ]);
     }
 
-    public function test_system_admin_deletion_is_blocked_when_historical_records_reference_the_account(): void
+    public function test_system_admin_deletion_purges_user_referenced_history(): void
     {
         $this->seed(EmsAccessControlSeeder::class);
         $admin = $this->createSystemAdmin();
-        $school = School::factory()->create();
         $staff = User::factory()->create(['email' => 'history.staff@example.test']);
-        $this->assignRole($staff, 'teacher', 'Teacher');
-        $teacher = Teacher::query()->create([
-            'user_id' => $staff->id,
-            'school_id' => $school->id,
-            'employee_number' => 'HISTORY-TEACHER-001',
-            'first_name' => 'History',
-            'last_name' => 'Teacher',
-            'status' => 'active',
-        ]);
-        DB::table('teacher_attendance_records')->insert([
-            'school_id' => $school->id,
-            'teacher_id' => $teacher->id,
-            'recorded_by' => $admin->id,
-            'attendance_date' => now()->toDateString(),
-            'status' => 'present',
+        $this->assignRole($staff, 'director', 'Director');
+        DB::table('account_audit_events')->insert([
+            'actor_user_id' => $staff->id,
+            'actor_label' => $staff->email,
+            'subject_user_id' => $admin->id,
+            'subject_email' => $admin->email,
+            'action' => 'account.profile_updated',
             'created_at' => now(),
-            'updated_at' => now(),
         ]);
 
         $this->actingAs($admin, 'sanctum')
             ->deleteJson('/api/admin/accounts/'.$staff->id)
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('account');
+            ->assertOk()
+            ->assertJsonPath('message', 'Account and all linked data were permanently deleted.');
 
-        $this->assertDatabaseHas('users', ['id' => $staff->id]);
-        $this->assertDatabaseHas('teacher_attendance_records', ['teacher_id' => $teacher->id]);
+        $this->assertDatabaseMissing('users', ['id' => $staff->id]);
+        $this->assertDatabaseMissing('account_audit_events', ['actor_user_id' => $staff->id]);
     }
 
     public function test_public_registration_and_non_admin_account_management_are_denied(): void

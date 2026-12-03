@@ -139,7 +139,10 @@ export class CommunicationWorkspaceComponent {
     this.recipients.set([]);
     this.recipientId = null;
     if (!assignment) return;
-    this.studentApi.list({ school_id: assignment.school_id, section_id: assignment.section_id, per_page: 100 }).subscribe({
+    const filters = this.isRecordOfficer()
+      ? { section_id: assignment.section_id, per_page: 100 }
+      : { school_id: assignment.school_id, section_id: assignment.section_id, per_page: 100 };
+    this.studentApi.list(filters).subscribe({
       next: (response) => this.roster.set(response.data),
       error: (error: unknown) => this.fail(error),
     });

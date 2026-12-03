@@ -16,6 +16,13 @@ interface AttendanceHistoryRecord {
   id: number; attendance_date: string; session_type: string; period_number: number; status: string;
 }
 
+interface TeacherAttendanceRecordView {
+  id: number;
+  attendance_date: string;
+  status: string;
+  teacher: { id: number; employee_number: string; name: string };
+}
+
 interface SchoolAttendanceReport {
   school_id: number;
   from_date: string;
@@ -97,6 +104,39 @@ interface SchoolAttendanceReport {
           } @else { <p class="empty">Choose one of your assigned sections to load its active students.</p> }
         </section>
       }
+      @if (isRecordOfficer()) {
+        <section class="panel">
+          <h2>Teacher daily attendance</h2>
+          <p class="help">Record attendance for a teacher at your assigned school. The school is taken from your account assignment.</p>
+          @if (teacherAttendanceError()) { <p class="notice error" role="alert">{{ teacherAttendanceError() }}</p> }
+          @if (teacherAttendanceNotice()) { <p class="notice success" role="status">{{ teacherAttendanceNotice() }}</p> }
+          <form class="form-grid" (ngSubmit)="recordTeacherAttendance()">
+            <label>Teacher
+              <select name="teacherAttendanceTeacher" [(ngModel)]="teacherAttendanceTeacherId" required>
+                <option [ngValue]="null">Choose a teacher</option>
+                @for (teacher of options()?.teachers ?? []; track teacher.id) {
+                  <option [ngValue]="teacher.id">{{ teacher.first_name }} {{ teacher.last_name }} · {{ teacher.employee_number }}</option>
+                }
+              </select>
+            </label>
+            <label>Date<input type="date" name="teacherAttendanceDate" [(ngModel)]="teacherAttendanceDate" [max]="today" required></label>
+            <label>Status<select name="teacherAttendanceStatus" [(ngModel)]="teacherAttendanceStatus" required>
+              <option value="present">Present</option><option value="absent">Absent</option><option value="late">Late</option><option value="excused">Excused</option>
+            </select></label>
+            <div><button type="submit" [disabled]="teacherAttendanceLoading() || !teacherAttendanceTeacherId">{{ teacherAttendanceLoading() ? 'Saving…' : 'Record teacher attendance' }}</button></div>
+          </form>
+          <h3>Recorded teacher attendance</h3>
+          @if (teacherAttendanceLoading()) { <p role="status">Loading teacher attendance…</p> }
+          @if (!teacherAttendanceRecords().length && !teacherAttendanceLoading()) { <p class="empty">No teacher attendance records are available for this school.</p> }
+          @if (teacherAttendanceRecords().length) {
+            <div class="table-wrap"><table><thead><tr><th>Date</th><th>Teacher</th><th>Employee number</th><th>Status</th></tr></thead><tbody>
+              @for (record of teacherAttendanceRecords(); track record.id) {
+                <tr><td>{{ record.attendance_date }}</td><td>{{ record.teacher.name }}</td><td>{{ record.teacher.employee_number }}</td><td>{{ record.status }}</td></tr>
+              }
+            </tbody></table></div>
+          }
+        </section>
+      }
       <section class="panel"><h2>Attendance sessions</h2>
         @if (!sessions().length && !busy()) { <p class="empty">No attendance sessions are available to your account.</p> }
         <div class="table-wrap"><table><thead><tr><th>Date</th><th>Section</th><th>Type</th><th>Status</th><th>Action</th></tr></thead><tbody>
@@ -139,6 +179,10 @@ export class AttendanceWorkspaceComponent {
   readonly reportLoading = signal(false);
   readonly schoolReport = signal<SchoolAttendanceReport | null>(null);
   readonly reportError = signal<string | null>(null);
+  readonly teacherAttendanceRecords = signal<TeacherAttendanceRecordView[]>([]);
+  readonly teacherAttendanceLoading = signal(false);
+  readonly teacherAttendanceError = signal<string | null>(null);
+  readonly teacherAttendanceNotice = signal<string | null>(null);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   schoolId: number | null = this.user()?.schools?.[0]?.id ?? null;
@@ -147,6 +191,10 @@ export class AttendanceWorkspaceComponent {
   reportToDate = new Date().toISOString().slice(0, 10);
   sectionId: number | null = null;
   attendanceDate = new Date().toISOString().slice(0, 10);
+  readonly today = new Date().toISOString().slice(0, 10);
+  teacherAttendanceTeacherId: number | null = null;
+  teacherAttendanceDate = new Date().toISOString().slice(0, 10);
+  teacherAttendanceStatus: 'present' | 'absent' | 'late' | 'excused' = 'present';
   sessionType: 'daily' | 'periodic' | 'homeroom' = 'daily';
   periodNumber: number | null = null;
   marks: Record<number, 'present' | 'absent' | 'late' | 'excused'> = {};
@@ -180,6 +228,9 @@ export class AttendanceWorkspaceComponent {
       });
     } else {
       this.loadOptions();
+      if (this.isRecordOfficer()) {
+        this.loadTeacherAttendance();
+      }
     }
   }
 
@@ -244,7 +295,10 @@ export class AttendanceWorkspaceComponent {
   loadRoster(): void {
     if (!this.schoolId || !this.sectionId) return;
     this.busy.set(true);
-    this.studentsApi.list({ school_id: this.schoolId, section_id: this.sectionId, per_page: 100 }).subscribe({
+    const filters = this.isRecordOfficer()
+      ? { section_id: this.sectionId, per_page: 100 }
+      : { school_id: this.schoolId, section_id: this.sectionId, per_page: 100 };
+    this.studentsApi.list(filters).subscribe({
       next: (response) => {
         this.students.set(response.data);
         this.marks = Object.fromEntries(response.data.flatMap((student) => student.enrollments.map((enrollment) => [enrollment.id, 'present' as const] as const)));
@@ -291,6 +345,49 @@ export class AttendanceWorkspaceComponent {
     this.http.post(this.api, { section_id: this.sectionId, attendance_date: this.attendanceDate, session_type: this.sessionType, period_number: this.sessionType === 'periodic' ? this.periodNumber : null, records }).subscribe({
       next: () => { this.notice.set('Attendance saved as a draft.'); this.students.set([]); this.refresh(); },
       error: (error: unknown) => this.fail(error),
+    });
+  }
+
+  loadTeacherAttendance(): void {
+    this.teacherAttendanceLoading.set(true);
+    this.teacherAttendanceError.set(null);
+    this.http.get<{ data: TeacherAttendanceRecordView[] }>(`${environment.apiUrl}/attendance/teachers`, {
+      params: new HttpParams().set('per_page', 100),
+    }).subscribe({
+      next: (response) => {
+        this.teacherAttendanceRecords.set(response.data);
+        this.teacherAttendanceLoading.set(false);
+      },
+      error: (error: unknown) => {
+        this.teacherAttendanceLoading.set(false);
+        this.teacherAttendanceError.set(error instanceof Error ? error.message : 'Teacher attendance could not be loaded.');
+      },
+    });
+  }
+
+  recordTeacherAttendance(): void {
+    if (!this.teacherAttendanceTeacherId || !this.teacherAttendanceDate) {
+      this.teacherAttendanceError.set('Choose a teacher and attendance date.');
+      return;
+    }
+
+    this.teacherAttendanceLoading.set(true);
+    this.teacherAttendanceError.set(null);
+    this.teacherAttendanceNotice.set(null);
+    this.http.post(`${environment.apiUrl}/attendance/teachers`, {
+      teacher_id: this.teacherAttendanceTeacherId,
+      attendance_date: this.teacherAttendanceDate,
+      status: this.teacherAttendanceStatus,
+    }).subscribe({
+      next: () => {
+        this.teacherAttendanceLoading.set(false);
+        this.teacherAttendanceNotice.set('Teacher attendance recorded.');
+        this.loadTeacherAttendance();
+      },
+      error: (error: unknown) => {
+        this.teacherAttendanceLoading.set(false);
+        this.teacherAttendanceError.set(error instanceof Error ? error.message : 'Teacher attendance could not be recorded.');
+      },
     });
   }
 

@@ -1,59 +1,20 @@
-# Ems
+# EMS Frontend
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.3.0.
+This folder contains the Angular 22.3 single-page application for EMS. It uses strict TypeScript and calls the Laravel 13 API.
 
-## Development server
+## Roles and navigation
 
-To start a local development server, run:
+Navigation is role-aware for Teacher, Record Officer, Director, Student, Parent, Education Officer, and System Admin. The API remains the security boundary; hiding a menu item is not authorization.
 
-```bash
-ng serve
-```
+The Record Officer is assigned exactly one school. Show the name as a read-only label, not a selector. Keep Student registration separate from Parent registration; only Parent registration links existing unlinked students. System Admin screens must not expose Teacher, Student, or Parent management or academic records.
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
+## Development and verification
 
-## Code scaffolding
+The existing Docker frontend service mounts this source and stores dependencies in its named volume. From PowerShell at D:\EMS:
 
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+    docker compose exec frontend npm test -- --watch=false
+    docker compose exec frontend npm run build
 
-```bash
-ng generate component component-name
-```
+Do not reinstall packages or recreate containers unnecessarily. Record exact output; previous build results may predate current source changes.
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
-
-```bash
-ng generate --help
-```
-
-## Building
-
-To build the project run:
-
-```bash
-ng build
-```
-
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+Read ../EMS_MASTER_PROGRESS.md for the handover and ../EMS_REQUIREMENTS_AUDIT.md for acceptance gaps. NEXT_AGENT_PROMPT.md is the coding-agent task context.

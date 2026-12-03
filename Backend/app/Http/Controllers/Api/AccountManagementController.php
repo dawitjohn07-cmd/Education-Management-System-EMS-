@@ -210,7 +210,7 @@ class AccountManagementController extends Controller
             $deletion->delete($actor, $lockedUser);
         });
 
-        return response()->json(['message' => 'Account deleted. Historical records are preserved; accounts referenced by history cannot be deleted.']);
+        return response()->json(['message' => 'Account and all linked data were permanently deleted.']);
     }
 
     /** @return array<string, mixed> */

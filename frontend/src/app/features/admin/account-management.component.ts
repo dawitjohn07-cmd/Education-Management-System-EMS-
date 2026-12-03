@@ -15,6 +15,22 @@ import { AccountAuditEvent, AccountDraft, AccountOptions, AccountScope, AccountM
       @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
       @if (loading()) { <p role="status">Loading account access…</p> }
+      @if (pendingDelete(); as account) {
+        <div class="dialog-backdrop">
+          <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="account-delete-title" aria-describedby="account-delete-description">
+            <p class="eyebrow">Permanent account deletion</p>
+            <h2 id="account-delete-title">Delete {{ account.name }}?</h2>
+            <p id="account-delete-description">The account, sign-in credentials, and database records linked to this user will be permanently deleted. This cannot be undone.</p>
+            <label>Choose the action to confirm
+              <select name="account_delete_confirmation" [(ngModel)]="deleteChoice" required>
+                <option value="">Choose an action</option>
+                <option value="delete">Permanently delete this account and linked data</option>
+              </select>
+            </label>
+            <div class="dialog-actions"><button class="secondary" type="button" (click)="cancelDelete()" [disabled]="loading()">Cancel</button><button class="danger" type="button" (click)="confirmDelete()" [disabled]="loading() || deleteChoice !== 'delete'">{{ loading() ? 'Deleting…' : 'Permanently delete' }}</button></div>
+          </section>
+        </div>
+      }
 
       @if (options(); as setup) {
         <section class="panel"><h2>Create staff account</h2><form class="form-grid" (ngSubmit)="createAccount()">
@@ -87,11 +103,13 @@ export class AccountManagementComponent {
   readonly accounts = signal<ManagedAccount[]>([]);
   readonly auditEvents = signal<AccountAuditEvent[]>([]);
   readonly selected = signal<ManagedAccount | null>(null);
+  readonly pendingDelete = signal<ManagedAccount | null>(null);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   draft = this.emptyDraft();
   editDraft = this.emptyDraft();
+  deleteChoice = '';
 
   constructor() { this.refresh(); }
 
@@ -178,16 +196,26 @@ export class AccountManagementComponent {
   }
 
   deleteAccount(account: ManagedAccount): void {
-    if (!window.confirm(`Permanently delete ${account.name} (${account.email})? Historical records will be preserved and will prevent deletion when they depend on this account. You can deactivate the account instead.`)) {
-      return;
-    }
+    this.pendingDelete.set(account);
+    this.deleteChoice = '';
+  }
 
+  cancelDelete(): void {
+    this.pendingDelete.set(null);
+    this.deleteChoice = '';
+  }
+
+  confirmDelete(): void {
+    const account = this.pendingDelete();
+    if (!account || this.deleteChoice !== 'delete') return;
     this.loading.set(true);
     this.error.set(null);
     this.notice.set(null);
     this.api.deleteAccount(account.id).subscribe({
       next: (response) => {
         this.notice.set(response.message);
+        this.pendingDelete.set(null);
+        this.deleteChoice = '';
         this.refresh();
       },
       error: (error: unknown) => this.fail(error),
@@ -211,9 +239,11 @@ export class AccountManagementComponent {
       'account.activated': 'Account activated',
       'account.deactivated': 'Account deactivated',
       'account.deleted': 'Account deleted',
+      'account.purged': 'Account and linked data permanently deleted',
       'account.profile_updated': 'Profile updated',
       'student.updated': 'Student updated',
       'student.archived': 'Student removed from active rosters',
+      'student.purged': 'Student and linked data permanently deleted',
     };
 
     return labels[action] ?? 'Account activity';

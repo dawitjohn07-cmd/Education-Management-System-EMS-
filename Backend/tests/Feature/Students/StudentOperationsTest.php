@@ -14,6 +14,7 @@ use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Tests\Support\CreatesAttendanceScenario;
 use Tests\TestCase;
 
@@ -65,7 +66,7 @@ class StudentOperationsTest extends TestCase
         $this->assertSame(0, DB::table('parent_student')->where('student_id', $studentId)->count());
     }
 
-    public function test_record_officer_can_edit_and_archive_student_without_erasing_history(): void
+    public function test_record_officer_can_edit_and_permanently_purge_student_data(): void
     {
         $scenario = $this->createAttendanceScenario();
         $officer = User::factory()->create();
@@ -85,15 +86,113 @@ class StudentOperationsTest extends TestCase
 
         $this->deleteJson('/api/students/'.$scenario['student']->id)
             ->assertOk()
-            ->assertJsonPath('message', 'Student removed from active rosters. Academic history was retained and any student login was disabled.');
+            ->assertJsonPath('message', 'Student and all linked account data were permanently deleted.');
 
-        $this->assertSoftDeleted('students', ['id' => $scenario['student']->id]);
-        $this->assertDatabaseHas('student_enrollments', ['student_id' => $scenario['student']->id]);
-        $this->assertDatabaseHas('users', ['id' => $studentUser->id, 'is_active' => false]);
+        $this->assertDatabaseMissing('students', ['id' => $scenario['student']->id]);
+        $this->assertDatabaseMissing('student_enrollments', ['student_id' => $scenario['student']->id]);
+        $this->assertDatabaseMissing('users', ['id' => $studentUser->id]);
         $this->assertDatabaseHas('account_audit_events', [
             'actor_user_id' => $officer->id,
-            'subject_user_id' => $studentUser->id,
-            'action' => 'student.archived',
+            'subject_email' => '[permanently deleted]',
+            'action' => 'student.purged',
+        ]);
+    }
+
+    public function test_student_deletion_purges_messages_and_personal_account_data(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+        $studentUser = User::factory()->create(['email' => 'student.with.history@example.test']);
+        $this->assignRole($studentUser, 'student', 'Student');
+        $scenario['student']->forceFill(['user_id' => $studentUser->id])->save();
+        $parentUser = User::factory()->create(['email' => 'student.parent.remains@example.test']);
+        $this->assignRole($parentUser, 'parent', 'Parent');
+        $parent = StudentParent::query()->create([
+            'user_id' => $parentUser->id,
+            'first_name' => 'Parent',
+            'last_name' => 'Remains',
+        ]);
+        $parent->students()->attach($scenario['student'], ['relationship' => 'guardian']);
+        if (Schema::hasTable('personal_access_tokens')) {
+            DB::table('personal_access_tokens')->insert([
+                'tokenable_type' => User::class,
+                'tokenable_id' => $studentUser->id,
+                'name' => 'student-test-token',
+                'token' => hash('sha256', 'student-test-token'),
+                'abilities' => json_encode(['*'], JSON_THROW_ON_ERROR),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+        DB::table('password_reset_tokens')->insert([
+            'email' => $studentUser->email,
+            'token' => 'test-reset-token',
+            'created_at' => now(),
+        ]);
+        DB::table('sessions')->insert([
+            'id' => 'student-session-token',
+            'user_id' => $studentUser->id,
+            'payload' => 'test-session',
+            'last_activity' => now()->timestamp,
+        ]);
+        DB::table('student_documents')->insert([
+            'student_id' => $scenario['student']->id,
+            'school_id' => $scenario['school']->id,
+            'uploaded_by' => $officer->id,
+            'document_type' => 'transfer',
+            'original_name' => 'transfer-record.pdf',
+            'storage_path' => 'student-documents/transfer-record.pdf',
+            'mime_type' => 'application/pdf',
+            'size_bytes' => 100,
+            'status' => 'approved',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('student_id_cards')->insert([
+            'student_id' => $scenario['student']->id,
+            'school_id' => $scenario['school']->id,
+            'issued_by' => $officer->id,
+            'card_number' => 'CARD-PURGE-001',
+            'issued_on' => now()->toDateString(),
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('messages')->insert([
+            'school_id' => $scenario['school']->id,
+            'student_id' => $scenario['student']->id,
+            'section_id' => $scenario['section']->id,
+            'sender_id' => $studentUser->id,
+            'recipient_id' => $officer->id,
+            'body' => 'Remove this student message history.',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->actingAs($officer, 'sanctum')
+            ->deleteJson('/api/students/'.$scenario['student']->id)
+            ->assertOk();
+
+        $this->assertDatabaseMissing('users', ['id' => $studentUser->id]);
+        $this->assertDatabaseMissing('students', ['id' => $scenario['student']->id]);
+        $this->assertDatabaseMissing('student_enrollments', ['student_id' => $scenario['student']->id]);
+        $this->assertDatabaseMissing('messages', ['body' => 'Remove this student message history.']);
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => 'student.with.history@example.test']);
+        $this->assertDatabaseMissing('sessions', ['id' => 'student-session-token']);
+        if (Schema::hasTable('personal_access_tokens')) {
+            $this->assertDatabaseMissing('personal_access_tokens', ['tokenable_id' => $studentUser->id]);
+        }
+        $this->assertDatabaseMissing('student_documents', ['original_name' => 'transfer-record.pdf']);
+        $this->assertDatabaseMissing('student_id_cards', ['card_number' => 'CARD-PURGE-001']);
+        $this->assertDatabaseMissing('parent_student', ['student_id' => $scenario['student']->id]);
+        $this->assertDatabaseHas('users', ['id' => $parentUser->id]);
+        $this->assertDatabaseHas('account_audit_events', [
+            'actor_user_id' => $officer->id,
+            'subject_user_id' => null,
+            'subject_email' => '[permanently deleted]',
+            'action' => 'student.purged',
         ]);
     }
 
@@ -301,6 +400,14 @@ class StudentOperationsTest extends TestCase
             'subject_user_id' => $studentUser->id,
             'action' => 'account.created',
         ]);
+        $this->getJson('/api/students/parent-registration-options')
+            ->assertOk()
+            ->assertJsonFragment([
+                'id' => $student->id,
+                'registration_number' => 'REG-ACCOUNTS-001',
+                'first_name' => 'Student',
+                'last_name' => 'Account',
+            ]);
         $this->assertSame(1, $officer->roles()->where('name', 'record_officer')->count());
         $this->assertFalse($officer->hasRole('director'));
     }
@@ -350,11 +457,13 @@ class StudentOperationsTest extends TestCase
             ->assertStatus(423);
         $parentUser->forceFill(['must_change_password' => false])->save();
 
-        $this->actingAs($parentUser, 'sanctum')
-            ->getJson('/api/results/children')
-            ->assertOk()
-            ->assertJsonCount(2, 'data')
-            ->assertJsonPath('data.0.id', $scenario['student']->id);
+        $childrenResponse = $this->actingAs($parentUser, 'sanctum')
+            ->getJson('/api/results/children');
+        $childrenResponse->assertOk()->assertJsonCount(2, 'data');
+        $this->assertEqualsCanonicalizing(
+            [(int) $scenario['student']->id, (int) $secondStudent->id],
+            array_map('intval', array_column($childrenResponse->json('data'), 'id')),
+        );
         $this->getJson('/api/students/'.$scenario['student']->id)->assertOk();
         $this->getJson('/api/students/'.$otherSchool['student']->id)->assertNotFound();
         $this->getJson('/api/results/students/'.$otherSchool['student']->id)->assertNotFound();
@@ -410,11 +519,13 @@ class StudentOperationsTest extends TestCase
 
         $this->deleteJson('/api/students/school-parents/'.$parent->id)->assertOk();
         $this->assertDatabaseMissing('users', ['id' => $parentUser->id]);
+        $this->assertDatabaseMissing('parents', ['id' => $parent->id]);
         $this->assertDatabaseHas('students', ['id' => $scenario['student']->id]);
+        $this->assertDatabaseMissing('parent_student', ['parent_id' => $parent->id]);
         $this->assertDatabaseHas('account_audit_events', [
             'subject_user_id' => null,
-            'subject_email' => 'updated.parent@example.test',
-            'action' => 'account.deleted',
+            'subject_email' => '[permanently deleted]',
+            'action' => 'account.purged',
         ]);
     }
 
@@ -675,7 +786,7 @@ class StudentOperationsTest extends TestCase
         $this->assertDatabaseMissing('teachers', ['id' => $teacher->id]);
     }
 
-    public function test_teacher_deletion_is_blocked_when_it_would_cascade_assignment_history(): void
+    public function test_teacher_deletion_purges_linked_assignment_data_and_account(): void
     {
         $scenario = $this->createAttendanceScenario();
         $officer = User::factory()->create();
@@ -684,12 +795,12 @@ class StudentOperationsTest extends TestCase
 
         $this->actingAs($officer, 'sanctum')
             ->deleteJson('/api/teachers/'.$scenario['teacher']->id)
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('account');
+            ->assertOk();
 
-        $this->assertDatabaseHas('teacher_assignments', [
+        $this->assertDatabaseMissing('teacher_assignments', [
             'teacher_id' => $scenario['teacher']->id,
         ]);
-        $this->assertDatabaseHas('users', ['id' => $scenario['teacher_user']->id]);
+        $this->assertDatabaseMissing('teachers', ['id' => $scenario['teacher']->id]);
+        $this->assertDatabaseMissing('users', ['id' => $scenario['teacher_user']->id]);
     }
 }

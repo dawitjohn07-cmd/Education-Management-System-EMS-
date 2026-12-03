@@ -25,7 +25,7 @@ const appMenuItems: AppMenuItem[] = [
   { title: 'Assignments', path: '/assignments', group: 'Learning', hint: 'Class work and submissions', mark: 'W', roles: ['teacher', 'record_officer', 'director', 'student', 'parent'] },
   { title: 'Timetable', path: '/timetable', group: 'School life', hint: 'Class schedules and periods', mark: 'S', roles: ['teacher', 'record_officer', 'director', 'education_officer', 'student', 'parent'] },
   { title: 'Exam schedules', path: '/exam-schedules', group: 'School life', hint: 'Upcoming exam sessions', mark: 'E', roles: ['teacher', 'record_officer', 'director', 'student', 'parent'] },
-  { title: 'Students & classes', path: '/students', group: 'Students', hint: 'Student records and enrollment; Record Officers also manage student and teacher accounts', mark: 'C', roles: ['teacher', 'director', 'record_officer'] },
+  { title: 'Students, classes & accounts', path: '/students', group: 'Students', hint: 'Enrollment, class setup, and teacher accounts', mark: 'C', roles: ['teacher', 'director', 'record_officer'] },
   { title: 'Parent accounts', path: '/parent-registration', group: 'Students', hint: 'Register and manage parents; link eligible students', mark: 'P', roles: ['record_officer'] },
   { title: 'Promotions & transfers', path: '/student-mobility', group: 'Students', hint: 'Student progression and mobility', mark: 'M', roles: ['record_officer', 'director'] },
   { title: 'Documents & ID cards', path: '/student-records', group: 'Students', hint: 'Protected records and identification', mark: 'D', roles: ['record_officer', 'director', 'student', 'parent'] },

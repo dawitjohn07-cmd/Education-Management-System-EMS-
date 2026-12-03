@@ -231,7 +231,7 @@ class TeacherAccountController extends Controller
 
         $deletion->delete($actor, $user);
 
-        return response()->json(['message' => 'Teacher account deleted.']);
+        return response()->json(['message' => 'Teacher account and all linked data were permanently deleted.']);
     }
 
     private function assignedSchoolId(User $actor): int
