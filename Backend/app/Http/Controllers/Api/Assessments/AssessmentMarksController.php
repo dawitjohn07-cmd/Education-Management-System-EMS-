@@ -55,7 +55,7 @@ class AssessmentMarksController extends Controller
         Gate::authorize('manageMarks', $assessment);
 
         $enrollments = StudentEnrollment::query()
-            ->where('school_id', $assessment->school_id)
+            ->whereHas('student', fn ($query) => $query->where('school_id', $assessment->school_id))
             ->where('academic_year_id', $assessment->academic_year_id)
             ->where('school_class_id', $assessment->school_class_id)
             ->where('section_id', $assessment->section_id)

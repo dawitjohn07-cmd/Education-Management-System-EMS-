@@ -7,9 +7,8 @@ use App\Models\AccountAuditEvent;
 use App\Models\EducationOfficer;
 use App\Models\Role;
 use App\Models\School;
+use App\Models\Teacher;
 use App\Models\User;
-use App\Services\InitialAccountPasswordDelivery;
-use App\Services\UserDeletionService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,7 +25,7 @@ class AccountManagementController extends Controller
 
         return response()->json(['data' => [
             'roles' => Role::query()->whereIn('name', $this->manageableRoles())->orderBy('name')->get(['name', 'label']),
-            'create_roles' => Role::query()->whereIn('name', $this->assignableRoles())->orderBy('name')->get(['name', 'label']),
+            'roles' => Role::query()->whereIn('name', $this->assignableRoles())->orderBy('name')->get(['name', 'label']),
             'schools' => School::query()->orderBy('name')->get(['id', 'name', 'region_id']),
             'regions' => DB::table('regions')->orderBy('name')->get(['id', 'name']),
             'allow_peer_system_admin_creation' => (bool) config('services.ems.allow_peer_system_admin_creation', false),
@@ -39,7 +38,6 @@ class AccountManagementController extends Controller
         $staffRoles = $this->manageableRoles();
         $users = User::query()
             ->whereHas('roles', fn (Builder $query) => $query->whereIn('name', $staffRoles))
-            ->whereDoesntHave('roles', fn (Builder $query) => $query->whereIn('name', ['teacher', 'student', 'parent']))
             ->with(['roles:id,name,label', 'schools' => fn ($query) => $query->wherePivot('status', 'active')])
             ->orderBy('name')
             ->get()
@@ -73,18 +71,17 @@ class AccountManagementController extends Controller
         return response()->json(['data' => $events]);
     }
 
-    public function store(Request $request, InitialAccountPasswordDelivery $passwordDelivery): JsonResponse
+    public function store(Request $request): JsonResponse
     {
         $actor = $this->authorizeAdmin($request->user());
         $validated = $this->validateAccountAccess($request, creating: true);
         $temporaryPassword = Str::password(32);
 
-        $user = DB::transaction(function () use ($validated, $temporaryPassword, $actor, $passwordDelivery): User {
+        $user = DB::transaction(function () use ($validated, $temporaryPassword, $actor): User {
             $user = User::query()->create([
                 'name' => $validated['name'],
                 'email' => mb_strtolower($validated['email']),
                 'password' => $temporaryPassword,
-                'temporary_password' => null,
                 'is_active' => true,
                 'must_change_password' => true,
             ]);
@@ -95,14 +92,13 @@ class AccountManagementController extends Controller
                 'scope' => $scope,
             ]);
 
-            $passwordDelivery->send($user, $validated['role'], $temporaryPassword);
-
             return $user;
         });
 
         return response()->json([
             'data' => $this->accountPayload($user),
-            'message' => 'Account created. The initial password was emailed directly to the account holder.',
+            'temporary_password' => $temporaryPassword,
+            'message' => 'Account created. Share this one-time password with the user through a private channel; it must be changed at first login.',
         ], 201);
     }
 
@@ -110,7 +106,7 @@ class AccountManagementController extends Controller
     {
         $actor = $this->authorizeAdmin($request->user());
         abort_if($actor->is($user), 403, 'You cannot change your own role or access scope.');
-        abort_unless($this->isManageableStaffAccount($user), 404);
+        abort_unless($user->roles()->whereIn('name', $this->manageableRoles())->exists(), 404);
 
         $oldRoleNames = $user->roles()->orderBy('name')->pluck('name')->all();
         $oldScope = $this->scopeSnapshot($user);
@@ -143,7 +139,7 @@ class AccountManagementController extends Controller
     {
         $actor = $this->authorizeAdmin($request->user());
         abort_if($actor->is($user), 403, 'You cannot change your own account status.');
-        abort_unless($this->isManageableStaffAccount($user), 404);
+        abort_unless($user->roles()->whereIn('name', $this->manageableRoles())->exists(), 404);
 
         $validated = $request->validate([
             'is_active' => ['required', 'boolean'],
@@ -185,47 +181,25 @@ class AccountManagementController extends Controller
         ]);
     }
 
-    public function destroy(Request $request, User $user, UserDeletionService $deletion): JsonResponse
-    {
-        $actor = $this->authorizeAdmin($request->user());
-        abort_if($actor->is($user), 403, 'You cannot delete your own account.');
-        abort_unless(
-            $user->roles()->count() === 1 && $this->isManageableStaffAccount($user),
-            404,
-        );
-
-        DB::transaction(function () use ($user, $actor, $deletion): void {
-            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
-            if ($lockedUser->hasRole('system_admin')) {
-                $adminRole = Role::query()->where('name', 'system_admin')->lockForUpdate()->firstOrFail();
-                $adminCount = $adminRole->users()->count();
-                $activeAdminCount = $adminRole->users()->where('users.is_active', true)->count();
-                if ($adminCount <= 1 || ($lockedUser->is_active && $activeAdminCount <= 1)) {
-                    throw ValidationException::withMessages([
-                        'account' => ['The last System Admin cannot be deleted.'],
-                    ]);
-                }
-            }
-
-            $deletion->delete($actor, $lockedUser);
-        });
-
-        return response()->json(['message' => 'Account and all linked data were permanently deleted.']);
-    }
-
     /** @return array<string, mixed> */
     private function validateAccountAccess(Request $request, bool $creating): array
     {
         $role = (string) $request->input('role');
-        $requiresSchool = in_array($role, ['record_officer', 'director'], true);
-        $requiresEmployeeNumber = $role === 'education_officer';
-        $employeeNumberRule = Rule::unique('education_officers', 'employee_number');
+        $requiresSchool = in_array($role, ['teacher', 'record_officer', 'director'], true);
+        $requiresEmployeeNumber = in_array($role, ['teacher', 'education_officer'], true);
+        $employeeNumberRule = Rule::unique(
+            $role === 'teacher' ? 'teachers' : 'education_officers',
+            'employee_number',
+        );
         $target = $request->route('user');
         if ($target instanceof User) {
-            $profileId = $role === 'education_officer' ? $target->educationOfficerProfile?->id : null;
+            $profileId = $role === 'teacher' ? $target->teacherProfile?->id : $target->educationOfficerProfile?->id;
             if ($profileId !== null) {
                 $employeeNumberRule->ignore($profileId);
             }
+        }
+        if ($role === 'teacher' && $request->filled('school_id')) {
+            $employeeNumberRule->where('school_id', $request->integer('school_id'));
         }
 
         if ($role === 'system_admin' && ($request->filled('school_id') || $request->filled('region_id') || $request->filled('access_level'))) {
@@ -235,9 +209,10 @@ class AccountManagementController extends Controller
         return $request->validate([
             'name' => [$creating ? 'required' : 'sometimes', 'string', 'max:255'],
             'email' => [$creating ? 'required' : 'sometimes', 'email', 'max:255', Rule::unique('users', 'email')->ignore($request->route('user')?->id)],
+            'role' => ['required', Rule::in($this->manageableRoles())],
             'role' => ['required', Rule::in($this->allowedRolesForTarget($target instanceof User ? $target : null))],
-            'first_name' => ['nullable', 'string', 'max:120'],
-            'last_name' => ['nullable', 'string', 'max:120'],
+            'first_name' => [Rule::requiredIf($role === 'teacher'), 'nullable', 'string', 'max:120'],
+            'last_name' => [Rule::requiredIf($role === 'teacher'), 'nullable', 'string', 'max:120'],
             'school_id' => [Rule::requiredIf($requiresSchool || ($role === 'education_officer' && $request->input('access_level') === 'school')), 'nullable', 'integer', 'exists:schools,id'],
             'region_id' => [Rule::requiredIf($role === 'education_officer' && $request->input('access_level') === 'regional'), 'nullable', 'integer', 'exists:regions,id'],
             'access_level' => [Rule::requiredIf($role === 'education_officer'), 'nullable', Rule::in(['global', 'regional', 'school'])],
@@ -255,7 +230,7 @@ class AccountManagementController extends Controller
         $user->schools()->newPivotStatement()->where('user_id', $user->id)->update(['status' => 'inactive', 'updated_at' => now()]);
 
         $schoolId = null;
-        if (in_array($data['role'], ['record_officer', 'director'], true)) {
+        if (in_array($data['role'], ['teacher', 'record_officer', 'director'], true)) {
             $schoolId = (int) $data['school_id'];
         } elseif ($data['role'] === 'education_officer' && ($data['access_level'] ?? null) === 'school') {
             $schoolId = (int) $data['school_id'];
@@ -278,6 +253,16 @@ class AccountManagementController extends Controller
             }
         }
 
+        if ($data['role'] === 'teacher') {
+            Teacher::query()->updateOrCreate(['user_id' => $user->id], [
+                'school_id' => $schoolId,
+                'employee_number' => $data['employee_number'],
+                'first_name' => $data['first_name'],
+                'last_name' => $data['last_name'],
+                'status' => 'active',
+            ]);
+        }
+
         if ($data['role'] === 'education_officer') {
             EducationOfficer::query()->updateOrCreate(['user_id' => $user->id], [
                 'region_id' => $data['access_level'] === 'regional' ? $data['region_id'] : null,
@@ -295,13 +280,14 @@ class AccountManagementController extends Controller
     {
         $role = $user->roles()->orderBy('name')->value('name');
         $schoolIds = $user->schools()->wherePivot('status', 'active')->orderBy('schools.id')->pluck('schools.id')->map(fn ($id): int => (int) $id)->all();
+        $teacher = $role === 'teacher' ? $user->teacherProfile : null;
         $officer = $role === 'education_officer' ? $user->educationOfficerProfile : null;
 
         return [
             'school_ids' => $schoolIds,
             'education_access_level' => $officer?->access_level,
             'region_id' => $officer?->region_id,
-            'school_id' => $officer?->school_id ?? ($schoolIds[0] ?? null),
+            'school_id' => $officer?->school_id ?? $teacher?->school_id ?? ($schoolIds[0] ?? null),
         ];
     }
 
@@ -324,12 +310,13 @@ class AccountManagementController extends Controller
     private function profilePayload(User $user): array
     {
         $role = $user->roles()->orderBy('name')->value('name');
+        $teacher = $role === 'teacher' ? $user->teacherProfile : null;
         $officer = $role === 'education_officer' ? $user->educationOfficerProfile : null;
 
         return [
-            'first_name' => null,
-            'last_name' => null,
-            'employee_number' => $officer?->employee_number,
+            'first_name' => $teacher?->first_name,
+            'last_name' => $teacher?->last_name,
+            'employee_number' => $teacher?->employee_number ?? $officer?->employee_number,
         ];
     }
 
@@ -357,22 +344,16 @@ class AccountManagementController extends Controller
         return $candidate;
     }
 
-    private function isManageableStaffAccount(User $user): bool
-    {
-        return $user->roles()->whereIn('name', $this->manageableRoles())->exists()
-            && ! $user->roles()->whereIn('name', ['teacher', 'student', 'parent'])->exists();
-    }
-
     /** @return list<string> */
     private function manageableRoles(): array
     {
-        return ['system_admin', 'record_officer', 'director', 'education_officer'];
+        return ['system_admin', 'teacher', 'record_officer', 'director', 'education_officer'];
     }
 
     /** @return list<string> */
     private function assignableRoles(): array
     {
-        $roles = ['record_officer', 'director', 'education_officer'];
+        $roles = ['teacher', 'record_officer', 'director', 'education_officer'];
         if ((bool) config('services.ems.allow_peer_system_admin_creation', false)) {
             array_unshift($roles, 'system_admin');
         }

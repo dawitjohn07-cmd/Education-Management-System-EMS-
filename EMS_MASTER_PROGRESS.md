@@ -432,3 +432,92 @@ Strengthened the Angular workflow test to click all three quick-action buttons, 
   - Full Backend PHPUnit suite against `ems_test_database`: **118 passed (1,114 assertions)**.
   - Frontend Vitest (`npm test`): **3 test files, 22 passed (22)**.
   - Angular production build (`npm run build`): **passed** (`D:\EMS\frontend\dist\ems`, initial total `314.32 kB`).
+
+## Complete connected multi-role demo dataset — 2026-12-04
+
+- **Files added / fixed**:
+  - `Backend/database/seeders/FullEmsDemoDatasetSeeder.php`: Idempotent seeder targeting `ems_database` (`ems_test_database` under `testing`), calling `RecordOfficerDemoDatasetSeeder` first and adding connected Attendance, Assessment workflow history, Assignments & submissions, student-scoped Messages & database Notifications, and Regional Reporting data using `Mail::fake()` (zero real emails sent, existing users untouched).
+  - `Backend/tests/Feature/FullEmsDemoDatasetSeederTest.php`: Verifies idempotent double-seeding, `Mail::assertNothingSent()`, and authorized + unauthorized (`403`) endpoints across Director, Teacher, Student, Parent, Record Officer, Education Officer, and System Admin on `ems_test_database`.
+  - `Backend/app/Http/Controllers/Api/Assessments/AssessmentOptionsController.php`: Fixed `TypeError` (`HasMany` vs `Builder` type-hint on eager-load closure for `academicYear.terms`) that previously caused HTTP `500` on `GET /api/assessments/options` for Teachers.
+- **Additional connected records populated in `ems_database` (preserving existing 30 demo students, 5 demo teachers, 10 demo parents, and all 7 non-demo accounts)**:
+  - **Attendance (`attendance_sessions`: 6, `attendance_records`: 60)**: 3 `approved` sessions (`2026-11-30`, `2026-12-01`, `2026-12-02` across `daily`/`periodic`), 1 `submitted` session awaiting Director review, 1 `draft` session, and 1 `rejected` session with review note; 10 student marks (`present`, `absent`, `late`, `excused`) per session.
+  - **Assessment workflow events (`assessment_workflow_events`: 21)**: `submitted`, `approved`, and `published` audit trail entries for the seeded DEMO result batches.
+  - **Assignments & submissions (`assignments`: 6, `assignment_submissions`: 9)**: 4 `published` assignments across `Class 7/A`, `Class 8/A`, and `Class 9/A` + 2 `draft` assignments; 5 `graded` submissions (scores + feedback) and 4 `submitted` submissions awaiting grading.
+  - **Messages & notifications (`messages`: 7, `notifications`: 42 -> 49)**: Student-scoped `Teacher <-> Parent` and `Teacher <-> Student` conversations (read & unread) plus 7 `EmsMessageNotification` database notifications.
+  - **Regional reporting (`regional_reporting_periods`: 3, `regional_subjects`: 5, `school_term_reporting_periods`: 1, `school_subject_regional_subjects`: 4, `regional_reporting_audit_events`: 1)**: `2026-2027 Term 1` & `Term 2` (`active`) + `2025-2026 Term 3` (`archived`) in `Addis Ababa`; 4 active regional subjects mapped (`DEMO-MATH`, `DEMO-ENG`, `DEMO-BIO`, `DEMO-CHEM`) + 1 `inactive` regional subject (`REG-CIV`); `2026-2027 Term 1` mapped while `Term 2` and `DEMO-HIST` remain unmapped to demonstrate exclusion transparency.
+- **Role visibility & authorization boundaries verified on `ems_database`**:
+  - **System Admin (`admin@ems.local`)**: `200` on `/api/admin/accounts` & `/api/admin/accounts/audit`; `403` on `/api/students`, `/api/communication/announcements`, `/api/regional-reporting/periods`.
+  - **Record Officer (`dawitjohn07@gmail.com`)**: `200` on Students, Teachers, Timetables, Exam schedules; `403` on `/api/attendance/sessions` and `/api/assignments`.
+  - **Director (`dawityohans2026@gmail.com`)**: `200` on `/api/attendance/sessions` (`6`), `/api/attendance/reports/school-summary`, `/api/assessments/review?status=submitted` (`1`), `/api/assessments/review?status=approved` (`1`), and `/api/regional-reporting/schools/5/term-mappings`.
+  - **Education Officer (`dawit.-4173-16@aau.edu.et`)**: `200` on `/api/regional-reporting/periods`, `summary`, `attendance-summary`, and `/api/communication/announcements`; `403` on `/api/students`.
+  - **Teacher (`demo.teacher.math@ems-demo.test`)**: `200` on `/api/assessments/options` (`3` assignments), `/api/attendance/sessions` (`6`), `/api/assignments` (`2`), `/api/communication/messages` (`3`), `/api/communication/announcements` (`3`).
+  - **Student (`demo.student.001@ems-demo.test`)**: `200` on `/api/results/me`, `/api/assignments` (`2`), `/api/timetables` (`2`), `/api/exam-schedules` (`1`), `/api/communication/announcements` (`2`), `/api/communication/messages` (`1`).
+  - **Parent (`demo.parent.01@ems-demo.test`)**: `200` on `/api/results/children` (`2`), `/api/assignments` (`2`), `/api/timetables` (`2`), `/api/communication/announcements` (`2`), `/api/communication/messages` (`3`).
+- **Omitted / incomplete workflows**:
+  - Cross-school transfers remain `0` because `ems_database` contains one school (`Menelik`).
+  - `teacher_attendance_records`, `assessment_mark_corrections`, and `assessment_mark_changes` remain `0` (unused / optional post-publish correction workflow).
+  - Live Chrome visual UI inspection was not run (Chrome remote debugging unavailable).
+- **Verification**:
+  - `FullEmsDemoDatasetSeeder` ran twice against `ems_database` (`1,285 ms` then `1,365 ms`) with identical table counts and `0` emails in Mailpit (`http://localhost:8025/api/v1/messages`).
+  - Backend Pint (`vendor/bin/pint --test` on `AssessmentOptionsController.php`, `FullEmsDemoDatasetSeeder.php`, `FullEmsDemoDatasetSeederTest.php`): **PASS** (3 files).
+  - Full Backend PHPUnit suite against `ems_test_database`: **119 passed (1,144 assertions)**.
+  - Frontend Angular production build (`npm run build`): **PASS** (`319.76 kB` initial total).
+  - Frontend Vitest (`npm test -- --watch=false`): **3 test files, 22 passed (22)**.
+
+
+## Cross-user workflow audit and confirmed defect fixes — 2026-12-04
+
+- **Scope**: End-to-end audit of all 12 existing cross-user workflows (`UI -> API service -> routes -> controller/request/policy -> DB/notifications -> recipient UI/API + unauthorized denials`). No new features, workflows, roles, permissions, or delivery channels were added.
+- **Confirmed defects fixed**:
+  1. **`Backend/app/Http/Controllers/Api/Assessments/AssessmentMarksController.php` (`roster()`)**: Replaced invalid `where('school_id', $assessment->school_id)` on `student_enrollments` with `whereHas('student', fn ($query) => $query->where('school_id', $assessment->school_id))` to eliminate the HTTP 500 PostgreSQL `Undefined column` crash when Teachers click **Enter marks**.
+  2. **`Backend/app/Http/Controllers/Api/Assignments/AssignmentController.php`, `Backend/app/Http/Resources/Assignments/AssignmentResource.php`, and new `Backend/app/Http/Resources/Assignments/AssignmentSubmissionResource.php`**: Shaped `submit()`, `submissions()`, and `grade()` responses to return `{ id, student_enrollment_id, student: { id, registration_number, name }, answer, status, submitted_at, score, feedback, graded_at }` matching Angular `AssignmentWorkspaceComponent` (`submission.student.name`), fixing the Teacher submission grading crash while preserving `'9.00'` score formatting.
+  3. **`Backend/app/Http/Controllers/Api/Assessments/AssessmentReviewController.php` (`index()`)**: Added `'marks.studentEnrollment.student'` to eager loading so the Director review queue displays actual submitted mark counts instead of `0 student marks`.
+  4. **`Backend/app/Http/Controllers/Api/CommunicationController.php` (`announcements()`, `accessibleSchoolIds()`, `notifySchoolAudience()`)**: Included `created_by = $user->id` within the caller's active school scope on `announcements()` so publishing Directors/Record Officers see their own announcements; restricted `school_user` announcement scoping to staff roles (`teacher`, `record_officer`, `director`) and matched `notifySchoolAudience()` by role so Parents only see and receive notifications for schools with their currently linked children (preventing old-school leakage after transfers).
+  5. **`frontend/src/app/features/communication/communication-api.service.ts`**: Normalized raw Laravel paginator payloads (`total`, `current_page`, `last_page`) into `meta` in `announcements()` and `messages()`, preventing `TypeError` on `data.announcements.meta.total` on the Education Officer dashboard (`WorkspacePageComponent`).
+  6. **`frontend/src/app/features/students/student-mobility.component.ts`**: Added `canReviewTransfer(item)` so Approve/Reject transfer buttons render only for source-school Directors (`from_school_id`), hiding dead 404 buttons from destination-school Directors.
+  7. **`frontend/src/app/features/attendance/attendance-workspace.component.ts`**: Added `sectionEnrollments(student)` filtering `enrollments` to `section_id === this.sectionId` across template rendering, `loadRoster()`, and `createSession()`, preventing duplicate rows and HTTP 422 errors for students with multiple active enrollments.
+- **Tests added**:
+  - `Backend/tests/Feature/CrossUserWorkflowsAuditTest.php`
+  - `frontend/src/app/features/communication/cross-user-workflows.spec.ts`
+- **Verification**:
+  - Verified test DB identity: `ems_test_database`. `ems_database` and Docker volumes were not altered or reset.
+  - Backend Pint (`vendor/bin/pint --test` on all 7 modified/added PHP files): **PASS (7 files)**.
+  - Backend `CrossUserWorkflowsAuditTest` on `ems_test_database`: **4 passed (130 assertions)**.
+  - Full Backend PHPUnit suite on `ems_test_database`: **118 passed, 5 failed (1,221 assertions)** — all 5 failures are in `Tests\Feature\Auth\AuthAccountWorkflowTest` due to pre-existing uncommitted local modifications in `Backend/app/Http/Controllers/Api/AccountManagementController.php` (timestamped `2026-12-04 14:49:35`, outside audit scope and left untouched pending user confirmation).
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **4 test files, 25 passed (25)**.
+  - Frontend production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (`319.76 kB` initial total).
+- **Unverified**: Live interactive browser walkthrough across all 7 roles and live external SMTP delivery.
+
+
+## Timetable visibility, Student/Parent weekly planner, and Dawit Yohans demo section — 2026-12-04
+
+- **Root causes found**:
+  - **Student/Parent/Teacher identity & data gap in `ems_database`**: Confirmed a single match for **Dawit Yohans Gebre** (`students.id = 257`, `UGR/4343/19`, `users.id = 528`, `dawityohansgebre@gmail.com`, `Menelik` `school_id = 5`, active enrollment `id = 261` in `Grade 6 / Class 6 / Section B` `section_id = 71`, `2026-2027` `academic_year_id = 53`), linked exclusively to Parent **john Gebre** (`parents.id = 28`, `users.id = 531`, `dawityohansg@gmail.com`). Prior demo seeders populated only `Class 7 / A`, `Class 8 / A`, and `Class 9 / A` (`DEMO-T-001..005`), leaving `section_id = 71` and existing `Teacher physics` (`teachers.id = 260`, `ydawit147@gmail.com`) with `0` `class_subjects`, `0` `teacher_assignments`, `0` `timetables`, `0` `assignments`, `0` `assessments`, and `0` `attendance_sessions`.
+  - **Timetable visibility & pagination**: `TimetableController::visibleTo()` previously required `academics.manage` for both Record Officer and Director list queries even though `options()`, `authorizeManage()`, and `authorizeReview()` accept `timetables.manage` / `timetables.review`. `TimetableWorkspaceComponent::load()` also omitted `per_page: 100` (defaulting to 50) and rendered a flat staff table for Students and Parents.
+  - **Parent results UX**: `AssessmentWorkspaceComponent::refresh()` did not auto-select the first linked child on initial load (unlike `AttendanceWorkspaceComponent`), leaving Parent results empty until manually picked in the dropdown.
+- **Code changes**:
+  - `Backend/app/Http/Controllers/Api/Timetables/TimetableController.php`: aligned `visibleTo()` so Record Officers with `timetables.manage || academics.manage` and Directors with `timetables.review || academics.manage` list their active school's timetables while preserving all Teacher, Student, Parent, and Education Officer approval/scope restrictions and Mon–Sat validation.
+  - `frontend/src/app/features/timetables/timetable-workspace.component.ts` and new `frontend/src/app/features/timetables/timetable-workspace.component.scss`: added `per_page: 100` on `load()`, added a concise manager note clarifying that entries appear to Teachers/Students/Parents after Director approval, and upgraded the Student and Parent view into a responsive Mon–Sat weekly planner with work days across the top, times along the right side of the grid, light distinct accessible subject color tones with consistent subject-to-color mapping and legend, readable cards (subject, start–end time, class/section, teacher), and a mobile day-by-day agenda view (Sunday excluded).
+  - `frontend/src/app/features/assessments/assessment-workspace.component.ts`: auto-selected and loaded the first linked child's published results when a Parent opens `/assessments`.
+- **Clearly identifiable local demo data added to `ems_database` (preserving all existing records)**:
+  - Added idempotent seeder `Backend/database/seeders/DawitYohansDemoSectionSeeder.php` (verified `current_database() === 'ems_database'`, `Mail::fake()`, zero edits to existing user/student/parent/enrollment rows, verified identical counts across two consecutive runs):
+    - `5` `class_subjects` & `5` `teacher_assignments` in `Grade 6 / Class 6 / B` (`section_id = 71`), including `Physics` (`DEMO-PHY`) assigned to `Teacher physics` (`teacher_id = 260`) plus `Mathematics`, `English`, `Biology`, and `History`.
+    - `15` conflict-free Mon–Sat timetables (`14` `approved` + `1` `pending`, `0` Sunday).
+    - `4` `[Demo]` assignments (`3` `published` + `1` `draft`) and `2` submissions (`1` `graded`, `1` `submitted`).
+    - `4` `[Demo]` Term 1 assessments (`3` `published` with `87%` overall across Physics/Mathematics/English + `1` `submitted` awaiting publication) with workflow history and `Demo sample:` mark feedback.
+    - `6` `[Demo]` attendance sessions & records (`4` `approved`, `1` `submitted`, `1` `draft`).
+- **Tests & verification**:
+  - Added `Backend/tests/Feature/TimetableAndStudentScopeVisibilityTest.php` and expanded `frontend/src/app/features/timetables/timetable-workspace.spec.ts` and `frontend/src/app/features/communication/cross-user-workflows.spec.ts`.
+  - Backend Pint (`vendor/bin/pint --test` on `TimetableController.php`, `DawitYohansDemoSectionSeeder.php`, `TimetableAndStudentScopeVisibilityTest.php`): **PASS (3 files)**.
+  - Backend PHPUnit against verified `ems_test_database` (`TimetableAndStudentScopeVisibilityTest.php`, `Timetables`, `CrossUserWorkflowsAuditTest.php`, `Assignments`, `Assessments`, `Attendance`): **50 passed (538 assertions)**.
+  - Live read-only API role check against `ems_database`:
+    - `dawitjohn07@gmail.com` (`record_officer`): `27` timetables (`200`), `403` on assignments/attendance.
+    - `dawityohans2026@gmail.com` (`director`): `27` timetables, `10` assignments, `12` attendance sessions, `5` attendance records for Dawit.
+    - `ydawit147@gmail.com` (`teacher` — Teacher physics): `4` approved timetables, `2` assignments, `1` teaching assignment, `6` attendance sessions.
+    - `dawityohansgebre@gmail.com` (`student` — Dawit Yohans Gebre): `14` approved Mon–Sat timetables, `3` published assignments, `3` published assessments/subjects (`87%` overall) on results & transcript, `5` submitted/approved attendance records.
+    - `dawityohansg@gmail.com` (`parent` — john Gebre): `14` approved timetables, `3` published assignments, `1` linked child (`257`), `3` published assessments/subjects (`87%` overall) on results & transcript, `5` attendance records.
+    - `dawit.-4173-16@aau.edu.et` (`education_officer`): `20` approved timetables.
+    - Unrelated `demo.student.001@ems-demo.test` and `demo.parent.01@ems-demo.test`: `404` on `/api/results/students/257`, `/api/results/students/257/transcript`, and `/api/attendance/students/257/records`, and `0` visibility into `section_id = 71` timetables/assignments.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **4 test files, 27 passed (27)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (`320.02 kB` initial total).
+- **Not tested**: Live interactive browser walkthrough across logged-in role sessions (automated Vitest DOM/component assertions and live backend kernel API checks were run instead).

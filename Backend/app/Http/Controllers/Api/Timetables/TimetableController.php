@@ -201,7 +201,12 @@ class TimetableController extends Controller
         $query = Timetable::query();
         $staffStatuses = ['draft', 'pending', 'approved', 'rejected'];
 
-        if (($user->hasRole('record_officer') || $user->hasRole('director')) && $user->hasPermissionTo('academics.manage')) {
+        $canViewAsRecordOfficer = $user->hasRole('record_officer')
+            && ($user->hasPermissionTo('timetables.manage') || $user->hasPermissionTo('academics.manage'));
+        $canViewAsDirector = $user->hasRole('director')
+            && ($user->hasPermissionTo('timetables.review') || $user->hasPermissionTo('academics.manage'));
+
+        if ($canViewAsRecordOfficer || $canViewAsDirector) {
             $schoolIds = $user->schools()->wherePivot('status', 'active')->select('schools.id');
 
             return $query->whereIn('school_id', $schoolIds)->whereIn('status', $staffStatuses);

@@ -89,7 +89,7 @@ interface SchoolAttendanceReport {
           </div>
           @if (students().length) {
             <div class="table-wrap"><table><thead><tr><th>Student</th><th>Registration</th><th>Attendance</th></tr></thead><tbody>
-              @for (student of students(); track student.id) { @for (enrollment of student.enrollments; track enrollment.id) {
+              @for (student of students(); track student.id) { @for (enrollment of sectionEnrollments(student); track enrollment.id) {
                 <tr><td>{{ student.first_name }} {{ student.last_name }}</td><td>{{ student.registration_number }}</td><td><select [name]="'status-' + enrollment.id" [(ngModel)]="marks[enrollment.id]"><option value="present">Present</option><option value="absent">Absent</option><option value="late">Late</option><option value="excused">Excused</option></select></td></tr>
               } }
             </tbody></table></div>
@@ -269,11 +269,15 @@ export class AttendanceWorkspaceComponent {
     this.studentsApi.list(filters).subscribe({
       next: (response) => {
         this.students.set(response.data);
-        this.marks = Object.fromEntries(response.data.flatMap((student) => student.enrollments.map((enrollment) => [enrollment.id, 'present' as const] as const)));
+        this.marks = Object.fromEntries(response.data.flatMap((student) => this.sectionEnrollments(student).map((enrollment) => [enrollment.id, 'present' as const] as const)));
         this.busy.set(false);
       },
       error: (error: unknown) => this.fail(error),
     });
+  }
+
+  sectionEnrollments(student: StudentView): StudentView['enrollments'] {
+    return student.enrollments.filter((enrollment) => this.sectionId === null || enrollment.section_id === this.sectionId);
   }
 
   loadOptions(): void {
@@ -324,7 +328,7 @@ export class AttendanceWorkspaceComponent {
   }
 
   createSession(): void {
-    const records = this.students().flatMap((student) => student.enrollments.map((enrollment) => ({
+    const records = this.students().flatMap((student) => this.sectionEnrollments(student).map((enrollment) => ({
       student_enrollment_id: enrollment.id,
       status: this.marks[enrollment.id] ?? 'present',
     })));

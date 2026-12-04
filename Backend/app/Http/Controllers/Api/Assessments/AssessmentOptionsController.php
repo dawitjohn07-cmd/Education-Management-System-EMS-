@@ -7,6 +7,7 @@ use App\Models\Assessment;
 use App\Models\TeacherAssignment;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -46,7 +47,7 @@ class AssessmentOptionsController extends Controller
                 ->where('school_id', $teacher->school_id))
             ->with([
                 'classSubject.section.schoolClass.gradeLevel',
-                'classSubject.section.schoolClass.academicYear.terms' => fn (Builder $query) => $query
+                'classSubject.section.schoolClass.academicYear.terms' => fn (HasMany $query) => $query
                     ->orderBy('sequence'),
                 'classSubject.subject',
             ])

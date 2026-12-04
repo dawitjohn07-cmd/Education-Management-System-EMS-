@@ -300,7 +300,18 @@ export class AssessmentWorkspaceComponent {
       this.api.reviewQueue().subscribe({ next: (response) => { this.reviewQueue.set(response.data); done(); }, error: (error: unknown) => this.fail(error) });
       this.api.reviewQueue('approved').subscribe({ next: (response) => { this.approvedQueue.set(response.data); done(); }, error: (error: unknown) => this.fail(error) });
     } else if (this.isParent()) {
-      this.api.children().subscribe({ next: (response) => { this.children.set(response.data); this.busy.set(false); }, error: (error: unknown) => this.fail(error) });
+      this.api.children().subscribe({
+        next: (response) => {
+          this.children.set(response.data);
+          const preferredChildId = this.selectedChildId() ?? response.data[0]?.id ?? null;
+          if (preferredChildId !== null) {
+            this.loadChildResults(preferredChildId);
+          } else {
+            this.busy.set(false);
+          }
+        },
+        error: (error: unknown) => this.fail(error),
+      });
     } else if (this.isStudent()) {
       this.api.myResults().subscribe({ next: (response) => { this.results.set(response.data); this.busy.set(false); }, error: (error: unknown) => this.fail(error) });
     } else { this.busy.set(false); }

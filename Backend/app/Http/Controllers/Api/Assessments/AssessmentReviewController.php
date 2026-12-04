@@ -7,8 +7,8 @@ use App\Http\Requests\Assessments\RequestMarkCorrectionRequest;
 use App\Http\Requests\Assessments\ReviewAssessmentResultsRequest;
 use App\Http\Resources\Assessments\AssessmentResource;
 use App\Models\Assessment;
-use App\Models\AssessmentMarkCorrection;
 use App\Models\AssessmentMark;
+use App\Models\AssessmentMarkCorrection;
 use App\Models\AssessmentResultBatch;
 use App\Models\User;
 use App\Services\Assessments\AssessmentWorkflowService;
@@ -86,7 +86,7 @@ class AssessmentReviewController extends Controller
             ->when(isset($filters['section_id']), fn ($query) => $query->where('section_id', $filters['section_id']))
             ->when(isset($filters['subject_id']), fn ($query) => $query->where('subject_id', $filters['subject_id']))
             ->when(isset($filters['teacher_id']), fn ($query) => $query->where('teacher_id', $filters['teacher_id']))
-            ->with(['academicYear', 'term', 'schoolClass.gradeLevel', 'section', 'subject', 'teacher', 'resultBatch'])
+            ->with(['academicYear', 'term', 'schoolClass.gradeLevel', 'section', 'subject', 'teacher', 'resultBatch', 'marks.studentEnrollment.student'])
             ->latest('assessment_date')
             ->paginate($filters['per_page'] ?? 25);
 

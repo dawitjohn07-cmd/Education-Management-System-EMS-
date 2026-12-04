@@ -30,6 +30,7 @@ export interface CommunicationRecipient { id: number; name: string; role: string
 export interface EmsNotification { id: string; data: Record<string, unknown>; read_at: string | null; created_at: string; }
 export interface CommunicationEnvelope<T> { data: T; }
 export interface CommunicationPage<T> { data: T[]; meta: { total: number; current_page: number; last_page: number }; }
+interface RawCommunicationPage<T> { data: T[]; meta?: { total: number; current_page: number; last_page: number }; total?: number; current_page?: number; last_page?: number; }
 export interface CommunicationNotificationPage<T> { data: T[]; }
 
 @Injectable({ providedIn: 'root' })
@@ -38,7 +39,8 @@ export class CommunicationApiService {
   private readonly api = `${environment.apiUrl}/communication`;
 
   announcements(): Observable<CommunicationPage<EmsAnnouncement>> {
-    return this.http.get<CommunicationPage<EmsAnnouncement>>(`${this.api}/announcements`);
+    return this.http.get<RawCommunicationPage<EmsAnnouncement>>(`${this.api}/announcements`)
+      .pipe(map((response) => this.normalizePage(response)));
   }
 
   publishAnnouncement(payload: { school_id: number; title: string; body: string; audience_roles: string[] }): Observable<CommunicationEnvelope<EmsAnnouncement>> {
@@ -50,7 +52,8 @@ export class CommunicationApiService {
   }
 
   messages(): Observable<CommunicationPage<EmsMessage>> {
-    return this.http.get<CommunicationPage<EmsMessage>>(`${this.api}/messages`);
+    return this.http.get<RawCommunicationPage<EmsMessage>>(`${this.api}/messages`)
+      .pipe(map((response) => this.normalizePage(response)));
   }
 
   sendMessage(studentId: number, recipientId: number, body: string): Observable<CommunicationEnvelope<EmsMessage>> {
@@ -68,5 +71,16 @@ export class CommunicationApiService {
 
   markNotificationRead(id: string): Observable<{ message: string }> {
     return this.http.post<{ message: string }>(`${environment.apiUrl}/notifications/${id}/read`, {});
+  }
+
+  private normalizePage<T>(response: RawCommunicationPage<T>): CommunicationPage<T> {
+    return {
+      data: response.data,
+      meta: response.meta ?? {
+        total: response.total ?? response.data.length,
+        current_page: response.current_page ?? 1,
+        last_page: response.last_page ?? 1,
+      },
+    };
   }
 }

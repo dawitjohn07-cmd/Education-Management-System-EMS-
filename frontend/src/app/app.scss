@@ -4,20 +4,25 @@
 }
 
 .app-layout {
-  display: grid;
+  display: block;
   min-height: 100dvh;
-  grid-template-columns: 276px minmax(0, 1fr);
+  padding-left: 276px;
   background: var(--bg);
 }
 
 .app-drawer {
-  position: sticky;
+  position: fixed;
   top: 0;
+  bottom: 0;
+  left: 0;
   z-index: 30;
   display: flex;
+  width: 276px;
+  height: 100vh;
   height: 100dvh;
-  min-height: 32rem;
+  min-height: 0;
   flex-direction: column;
+  overflow: hidden;
   padding: 18px 14px;
   background: var(--side);
   color: var(--side-ink);
@@ -25,6 +30,7 @@
 
 .drawer-header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
@@ -76,8 +82,11 @@
 }
 
 .drawer-navigation {
-  flex: 1;
-  overflow: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 2px 2px 12px;
   scrollbar-color: rgba(213, 229, 224, 0.25) transparent;
   scrollbar-width: thin;
@@ -128,7 +137,7 @@
 .drawer-link.active::before {
   content: '';
   position: absolute;
-  left: -14px;
+  left: 0;
   top: 9px;
   bottom: 9px;
   width: 4px;
@@ -186,9 +195,10 @@
 
 .drawer-account {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 10px;
-  margin-top: auto;
+  margin-top: 10px;
   padding: 10px;
   border-radius: 12px;
   background: var(--side-2);
@@ -398,13 +408,18 @@
 @media (max-width: 960px) {
   .app-layout {
     display: block;
+    padding-left: 0;
   }
 
   .app-drawer {
     position: sticky;
     top: 0;
+    bottom: auto;
+    left: auto;
+    width: 100%;
     height: auto;
     min-height: 0;
+    overflow: visible;
     padding: 10px 14px;
   }
 

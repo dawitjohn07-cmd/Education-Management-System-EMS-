@@ -14,6 +14,15 @@ const WEEKDAYS = [
   { value: 6, label: 'Saturday' },
 ];
 
+const SUBJECT_TONES = ['teal', 'sky', 'amber', 'violet', 'rose', 'emerald'] as const;
+type SubjectTone = (typeof SUBJECT_TONES)[number];
+
+interface PlannerTimeSlot {
+  key: string;
+  starts_at: string;
+  ends_at: string;
+}
+
 @Component({
   selector: 'app-timetable-workspace',
   standalone: true,
@@ -109,19 +118,105 @@ const WEEKDAYS = [
         <section class="panel filters"><label>School<select name="directorSchool" [(ngModel)]="schoolId" (ngModelChange)="load()"><option [ngValue]="null">All authorized schools</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label></section>
       }
 
-      <section class="panel"><div class="panel-heading"><div><p class="eyebrow">Authorized schedule</p><h2>Weekly entries <small>{{ entries().length }}</small></h2></div></div>
-        @if (!entries().length && !busy()) { <p class="empty">No timetable entries are available for this view.</p> }
-        <div class="table-wrap"><table><thead><tr><th>Day / Period</th><th>Time</th><th>Grade / Class</th><th>Section</th><th>Subject</th><th>Teacher</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-          @for (entry of entries(); track entry.id) { <tr><td>{{ dayName(entry.weekday) }} · {{ entry.period_number }}</td><td>{{ entry.starts_at }}–{{ entry.ends_at }}</td><td>{{ entry.grade }} / {{ entry.school_class }}</td><td>{{ entry.section }}</td><td>{{ entry.subject }}</td><td>{{ entry.teacher.name }}</td><td><span class="badge" [attr.data-tone]="entry.status === 'approved' ? 'ok' : entry.status === 'rejected' ? 'bad' : entry.status === 'pending' ? 'warn' : ''">{{ entry.status }}</span>@if (entry.review_note) { <small>{{ entry.review_note }}</small> }</td><td>
-            @if (isRecordOfficer() && ['draft', 'rejected'].includes(entry.status)) { <div class="table-actions"><button type="button" class="secondary" (click)="edit(entry)">Edit</button><button type="button" (click)="submit(entry)">Submit</button></div> }
-            @else if (isDirector() && entry.status === 'pending') { <div class="table-actions"><button type="button" (click)="review(entry, 'approved')">Approve</button><button type="button" class="danger" (click)="review(entry, 'rejected')">Reject</button></div> }
-            @else { <span>—</span> }
-          </td></tr> }
-        </tbody></table></div>
-      </section>
+      @if (isWeeklyPlannerView()) {
+        <section class="panel" aria-labelledby="weekly-planner-heading">
+          <div class="planner-header">
+            <div>
+              <p class="eyebrow">Approved class schedule</p>
+              <h2 id="weekly-planner-heading">Weekly planner <small>{{ plannerEntries().length }}</small></h2>
+            </div>
+            <p class="help">Monday–Saturday approved classes · Times are shown along the right side.</p>
+          </div>
+
+          @if (plannerSubjects().length) {
+            <div class="planner-legend" aria-label="Subject color legend">
+              @for (item of plannerSubjects(); track item.subject) {
+                <span class="legend-chip" [attr.data-subject-tone]="item.tone">
+                  <span class="legend-dot" aria-hidden="true"></span>
+                  <span>{{ item.subject }}</span>
+                </span>
+              }
+            </div>
+          }
+
+          @if (!plannerEntries().length && !busy()) {
+            <p class="empty">No approved timetable entries are available for your authorized schedule yet.</p>
+          } @else if (plannerTimeSlots().length) {
+            <div class="planner-scroll">
+              <div class="planner-grid" role="table" aria-label="Weekly timetable grid">
+                @for (day of weekdays; track day.value) {
+                  <div class="planner-day-head" role="columnheader">{{ day.label }}</div>
+                }
+                <div class="planner-time-head" role="columnheader">Time</div>
+
+                @for (slot of plannerTimeSlots(); track slot.key) {
+                  @for (day of weekdays; track day.value) {
+                    @let cellEntries = entriesForCell(day.value, slot.key);
+                    <div class="planner-cell" [class.is-empty]="!cellEntries.length" role="cell">
+                      @for (entry of cellEntries; track entry.id) {
+                        <article class="planner-card" [attr.data-subject-tone]="subjectTone(entry.subject)">
+                          <strong class="planner-card-subject">{{ entry.subject }}</strong>
+                          <span class="planner-card-time">{{ entry.starts_at }}–{{ entry.ends_at }}</span>
+                          <span class="planner-card-meta">{{ classSectionLabel(entry) }}</span>
+                          @if (entry.teacher?.name) {
+                            <span class="planner-card-teacher">{{ entry.teacher.name }}</span>
+                          }
+                        </article>
+                      }
+                    </div>
+                  }
+                  <div class="planner-time-cell" role="rowheader">
+                    <span class="planner-time-start">{{ slot.starts_at }}</span>
+                    <span class="planner-time-end">{{ slot.ends_at }}</span>
+                  </div>
+                }
+              </div>
+            </div>
+
+            <div class="planner-mobile" aria-label="Weekly timetable agenda">
+              @for (day of weekdays; track day.value) {
+                @let dayEntries = entriesForDay(day.value);
+                <section class="planner-mobile-day">
+                  <h3>{{ day.label }}</h3>
+                  @if (!dayEntries.length) {
+                    <p class="help">No scheduled classes.</p>
+                  } @else {
+                    <div class="planner-mobile-list">
+                      @for (entry of dayEntries; track entry.id) {
+                        <article class="planner-card planner-mobile-card" [attr.data-subject-tone]="subjectTone(entry.subject)">
+                          <div class="planner-mobile-card-main">
+                            <strong class="planner-card-subject">{{ entry.subject }}</strong>
+                            <span class="planner-card-meta">{{ classSectionLabel(entry) }}</span>
+                            @if (entry.teacher?.name) {
+                              <span class="planner-card-teacher">{{ entry.teacher.name }}</span>
+                            }
+                          </div>
+                          <span class="planner-mobile-card-time">{{ entry.starts_at }}–{{ entry.ends_at }}</span>
+                        </article>
+                      }
+                    </div>
+                  }
+                </section>
+              }
+            </div>
+          }
+        </section>
+      } @else {
+        <section class="panel"><div class="panel-heading"><div><p class="eyebrow">Authorized schedule</p><h2>Weekly entries <small>{{ entries().length }}</small></h2></div></div>
+          @if (isManager()) { <p class="help">Draft and pending entries are visible only to Record Officers and Directors. Entries appear to Teachers, Students, and Parents after Director approval.</p> }
+          @if (!entries().length && !busy()) { <p class="empty">No timetable entries are available for this view.</p> }
+          <div class="table-wrap"><table><thead><tr><th>Day / Period</th><th>Time</th><th>Grade / Class</th><th>Section</th><th>Subject</th><th>Teacher</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+            @for (entry of entries(); track entry.id) { <tr><td>{{ dayName(entry.weekday) }} · {{ entry.period_number }}</td><td>{{ entry.starts_at }}–{{ entry.ends_at }}</td><td>{{ entry.grade }} / {{ entry.school_class }}</td><td>{{ entry.section }}</td><td>{{ entry.subject }}</td><td>{{ entry.teacher.name }}</td><td><span class="badge" [attr.data-tone]="entry.status === 'approved' ? 'ok' : entry.status === 'rejected' ? 'bad' : entry.status === 'pending' ? 'warn' : ''">{{ entry.status }}</span>@if (entry.review_note) { <small>{{ entry.review_note }}</small> }</td><td>
+              @if (isRecordOfficer() && ['draft', 'rejected'].includes(entry.status)) { <div class="table-actions"><button type="button" class="secondary" (click)="edit(entry)">Edit</button><button type="button" (click)="submit(entry)">Submit</button></div> }
+              @else if (isDirector() && entry.status === 'pending') { <div class="table-actions"><button type="button" (click)="review(entry, 'approved')">Approve</button><button type="button" class="danger" (click)="review(entry, 'rejected')">Reject</button></div> }
+              @else { <span>—</span> }
+            </td></tr> }
+          </tbody></table></div>
+        </section>
+      }
     </main>
   `,
-  styleUrl: '../students/student-operations.component.scss',
+  styleUrls: ['../students/student-operations.component.scss', './timetable-workspace.component.scss'],
 })
 export class TimetableWorkspaceComponent {
   private readonly auth = inject(AuthService);
@@ -131,8 +226,31 @@ export class TimetableWorkspaceComponent {
   readonly assignedSchool = computed(() => this.schools()[0] ?? null);
   readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
   readonly isDirector = computed(() => this.hasRole('director'));
+  readonly isStudent = computed(() => this.hasRole('student'));
+  readonly isParent = computed(() => this.hasRole('parent'));
   readonly isManager = computed(() => this.isRecordOfficer() || this.isDirector());
+  readonly isWeeklyPlannerView = computed(() => (this.isStudent() || this.isParent()) && !this.isManager());
   readonly entries = signal<TimetableView[]>([]);
+  readonly plannerEntries = computed(() => this.entries().filter((entry) => entry.weekday >= 1 && entry.weekday <= 6));
+  readonly plannerTimeSlots = computed<PlannerTimeSlot[]>(() => {
+    const byKey = new Map<string, PlannerTimeSlot>();
+    for (const entry of this.plannerEntries()) {
+      const key = `${entry.starts_at}-${entry.ends_at}`;
+      if (!byKey.has(key)) {
+        byKey.set(key, { key, starts_at: entry.starts_at, ends_at: entry.ends_at });
+      }
+    }
+    return [...byKey.values()].sort((a, b) => a.starts_at.localeCompare(b.starts_at) || a.ends_at.localeCompare(b.ends_at));
+  });
+  readonly plannerSubjects = computed<Array<{ subject: string; tone: SubjectTone }>>(() => {
+    const unique = [...new Set(this.plannerEntries().map((entry) => entry.subject).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b));
+    return unique.map((subject, index) => ({
+      subject,
+      tone: SUBJECT_TONES[index % SUBJECT_TONES.length],
+    }));
+  });
+  private readonly subjectToneMap = computed(() => new Map(this.plannerSubjects().map((item) => [item.subject, item.tone])));
   readonly options = signal<AcademicOptions | null>(null);
   readonly optionsLoading = signal(false);
   readonly optionsError = signal<string | null>(null);
@@ -200,6 +318,7 @@ export class TimetableWorkspaceComponent {
       school_id: this.isRecordOfficer() ? undefined : (this.isDirector() ? this.schoolId ?? undefined : undefined),
       academic_year_id: this.academicYearId ?? undefined,
       weekday: this.weekdayFilter ?? undefined,
+      per_page: 100,
     }).subscribe({
       next: (response) => { this.entries.set(response.data); this.busy.set(false); },
       error: (error: unknown) => this.fail(error),
@@ -344,6 +463,27 @@ export class TimetableWorkspaceComponent {
 
   dayName(day: number): string {
     return this.weekdays.find((item) => item.value === day)?.label ?? (day === 7 ? 'Sunday' : '');
+  }
+
+  subjectTone(subject: string): SubjectTone {
+    return this.subjectToneMap().get(subject) ?? 'teal';
+  }
+
+  entriesForCell(weekday: number, slotKey: string): TimetableView[] {
+    return this.plannerEntries()
+      .filter((entry) => entry.weekday === weekday && `${entry.starts_at}-${entry.ends_at}` === slotKey)
+      .sort((a, b) => a.period_number - b.period_number || a.subject.localeCompare(b.subject));
+  }
+
+  entriesForDay(weekday: number): TimetableView[] {
+    return this.plannerEntries()
+      .filter((entry) => entry.weekday === weekday)
+      .sort((a, b) => a.starts_at.localeCompare(b.starts_at) || a.period_number - b.period_number);
+  }
+
+  classSectionLabel(entry: TimetableView): string {
+    const parts = [entry.grade, entry.school_class].filter(Boolean).join(' · ');
+    return entry.section ? `${parts} / ${entry.section}` : parts;
   }
 
   private applyLoadedOptions(setup: AcademicOptions): void {

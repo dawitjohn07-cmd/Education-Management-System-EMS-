@@ -1,0 +1,260 @@
+.planner-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.planner-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.1rem;
+}
+
+.legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.legend-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.planner-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-2);
+}
+
+.planner-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(145px, 1fr)) 108px;
+  min-width: 980px;
+}
+
+.planner-day-head,
+.planner-time-head {
+  padding: 0.8rem 0.75rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  font-family: var(--font-head);
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.planner-time-head {
+  border-right: 0;
+  border-left: 2px solid var(--line-2);
+  text-align: right;
+  color: var(--brand-ink);
+  background: var(--brand-tint);
+}
+
+.planner-cell {
+  min-height: 108px;
+  padding: 0.55rem;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.planner-cell.is-empty {
+  background: var(--surface-2);
+}
+
+.planner-time-cell {
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  border-left: 2px solid var(--line-2);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 0.15rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.planner-time-start {
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.planner-time-end {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.planner-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.65rem 0.7rem;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  border-left: 4px solid currentColor;
+  box-shadow: 0 1px 2px rgba(15, 31, 28, 0.04);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.planner-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px -4px rgba(15, 31, 28, 0.12);
+}
+
+.planner-card-subject {
+  font-family: var(--font-head);
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.planner-card-time {
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.88;
+}
+
+.planner-card-meta {
+  font-size: 0.78rem;
+  line-height: 1.35;
+  opacity: 0.92;
+}
+
+.planner-card-teacher {
+  font-size: 0.78rem;
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+/* Light, distinct, high-contrast subject tones (WCAG AAA contrast >= 7:1) */
+[data-subject-tone='teal'] {
+  background: #E6F4F1;
+  border-color: #B4DDD4;
+  color: #0B3D36;
+}
+
+[data-subject-tone='sky'] {
+  background: #E8F2FC;
+  border-color: #B7D4F3;
+  color: #133B6B;
+}
+
+[data-subject-tone='amber'] {
+  background: #FDF3DC;
+  border-color: #EED18B;
+  color: #5C3B00;
+}
+
+[data-subject-tone='violet'] {
+  background: #F3ECFA;
+  border-color: #D4BFEF;
+  color: #3E1F6B;
+}
+
+[data-subject-tone='rose'] {
+  background: #FCEBE8;
+  border-color: #F0C0B8;
+  color: #6E1F16;
+}
+
+[data-subject-tone='emerald'] {
+  background: #E9F5E8;
+  border-color: #B9DFB6;
+  color: #164A2C;
+}
+
+/* Mobile / narrow screens: clean day-by-day stacked agenda */
+.planner-mobile {
+  display: none;
+}
+
+.planner-mobile-day {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-2);
+}
+
+.planner-mobile-day h3 {
+  margin: 0 0 0.65rem;
+  font-size: 0.95rem;
+  color: var(--brand-ink);
+}
+
+.planner-mobile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.planner-mobile-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.planner-mobile-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.planner-mobile-card-time {
+  text-align: right;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 820px) {
+  .planner-scroll {
+    display: none;
+  }
+
+  .planner-mobile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .planner-card {
+    transition: none;
+  }
+
+  .planner-card:hover {
+    transform: none;
+  }
+}

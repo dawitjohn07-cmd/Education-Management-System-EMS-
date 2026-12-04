@@ -49,7 +49,7 @@ import { AcademicOptions, MobilityRequestView, StudentApiService, StudentView, T
         @if (!requests().length && !busy()) { <p class="empty">No promotions or transfers were found.</p> }
         <div class="table-wrap"><table><thead><tr><th>Student</th><th>Type</th><th>From school</th><th>To school</th><th>Effective</th><th>Status</th><th>Action</th></tr></thead><tbody>
           @for (item of requests(); track item.id) { <tr><td>{{ item.student.registration_number }} · {{ item.student.first_name }} {{ item.student.last_name }}</td><td><span class="badge" data-tone="info">{{ item.type }}</span></td><td>{{ item.from_school.name }}</td><td>{{ item.to_school.name }}</td><td>{{ item.effective_on || '—' }}</td><td><span class="badge" [attr.data-tone]="item.status === 'approved' ? 'ok' : item.status === 'rejected' ? 'bad' : 'warn'">{{ item.status }}</span>@if (item.review_note) { <small>{{ item.review_note }}</small> }</td><td>
-            @if (isDirector() && item.type === 'transfer' && item.status === 'pending') { <div class="table-actions"><button type="button" (click)="review(item, 'approved')">Approve</button><button type="button" class="danger" (click)="review(item, 'rejected')">Reject</button></div> } @else { <span>—</span> }
+            @if (canReviewTransfer(item)) { <div class="table-actions"><button type="button" (click)="review(item, 'approved')">Approve</button><button type="button" class="danger" (click)="review(item, 'rejected')">Reject</button></div> } @else { <span>—</span> }
           </td></tr> }
         </tbody></table></div>
       </section>
@@ -162,6 +162,13 @@ export class StudentMobilityComponent {
     const studentId = this.studentId;
     if (!studentId || !this.sourceEnrollmentId || !this.transferDraft.to_school_id || !this.transferDraft.academic_year_id || !this.transferDraft.school_class_id || !this.transferDraft.section_id) return;
     this.run(this.api.requestTransfer(studentId, { from_enrollment_id: this.sourceEnrollmentId, ...this.transferDraft }), 'Transfer request submitted for director approval.');
+  }
+
+  canReviewTransfer(item: MobilityRequestView): boolean {
+    return this.isDirector()
+      && item.type === 'transfer'
+      && item.status === 'pending'
+      && this.schools().some((school) => school.id === item.from_school_id);
   }
 
   review(item: MobilityRequestView, decision: 'approved' | 'rejected'): void {

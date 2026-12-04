@@ -2,7 +2,6 @@
 
 namespace App\Http\Resources\Assignments;
 
-use App\Models\AssignmentSubmission;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -35,23 +34,7 @@ class AssignmentResource extends JsonResource
             'maximum_score' => $this->maximum_score,
             'status' => $this->status,
             'published_at' => $this->published_at?->toIso8601String(),
-            'submissions' => $this->whenLoaded('submissions', fn (): array => $this->submissions->map(
-                fn (AssignmentSubmission $submission): array => [
-                    'id' => $submission->id,
-                    'student_enrollment_id' => $submission->student_enrollment_id,
-                    'student' => [
-                        'id' => $submission->studentEnrollment->student->id,
-                        'registration_number' => $submission->studentEnrollment->student->registration_number,
-                        'name' => trim($submission->studentEnrollment->student->first_name.' '.$submission->studentEnrollment->student->last_name),
-                    ],
-                    'answer' => $submission->answer,
-                    'status' => $submission->status,
-                    'submitted_at' => $submission->submitted_at?->toIso8601String(),
-                    'score' => $submission->score,
-                    'feedback' => $submission->feedback,
-                    'graded_at' => $submission->graded_at?->toIso8601String(),
-                ],
-            )->all()),
+            'submissions' => $this->whenLoaded('submissions', fn (): array => AssignmentSubmissionResource::collection($this->submissions)->resolve($request)),
         ];
     }
 }

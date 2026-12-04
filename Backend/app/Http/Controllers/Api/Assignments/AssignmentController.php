@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Assignments;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Assignments\AssignmentResource;
+use App\Http\Resources\Assignments\AssignmentSubmissionResource;
 use App\Models\AcademicYear;
 use App\Models\Assignment;
 use App\Models\AssignmentSubmission;
@@ -194,10 +195,12 @@ class AssignmentController extends Controller
             ));
         }
 
-        return response()->json(['data' => $submission->load('studentEnrollment.student')], 201);
+        return (new AssignmentSubmissionResource($submission->load('studentEnrollment.student')))
+            ->response()
+            ->setStatusCode(201);
     }
 
-    public function submissions(Request $request, Assignment $assignment): JsonResponse
+    public function submissions(Request $request, Assignment $assignment): AnonymousResourceCollection
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
@@ -205,7 +208,7 @@ class AssignmentController extends Controller
         $this->authorizeTeacherOwner($user, $assignment);
         $submissions = $assignment->submissions()->with('studentEnrollment.student')->orderBy('submitted_at')->paginate(50);
 
-        return response()->json($submissions);
+        return AssignmentSubmissionResource::collection($submissions);
     }
 
     public function grade(Request $request, Assignment $assignment, AssignmentSubmission $submission): JsonResponse
@@ -240,7 +243,7 @@ class AssignmentController extends Controller
             (int) $assignment->id,
         ));
 
-        return response()->json(['data' => $submission->fresh()->load('studentEnrollment.student')]);
+        return (new AssignmentSubmissionResource($submission->fresh()->load('studentEnrollment.student')))->response();
     }
 
     private function visibleTo(User $user): Builder

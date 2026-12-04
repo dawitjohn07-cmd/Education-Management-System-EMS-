@@ -111,6 +111,7 @@ describe('Record Officer Timetable page', () => {
       school_id: undefined,
       academic_year_id: undefined,
       weekday: undefined,
+      per_page: 100,
     });
     expect(fixture.nativeElement.textContent).toContain('Assigned school: Menelik');
     expect(fixture.nativeElement.querySelector('select[name="school"]')).toBeNull();
@@ -214,5 +215,131 @@ describe('Record Officer Timetable page', () => {
     fixture.componentInstance.loadOptions();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('No class, section, and subject assignments exist for the selected academic year');
+  });
+
+  it('renders Student and Parent timetables as a Mon-Sat weekly planner with times on the right and consistent subject colors', async () => {
+    const entries: TimetableView[] = [
+      {
+        id: 1,
+        school_id: 5,
+        academic_year_id: 53,
+        academic_year: '2026-2027',
+        term_id: 2,
+        term: 'Term 1',
+        section_id: 71,
+        section: 'B',
+        school_class: 'Class 6',
+        grade: 'Grade 6',
+        class_subject_id: 10,
+        teacher_assignment_id: 20,
+        subject: 'Physics',
+        teacher: { id: 260, name: 'Teacher physics' },
+        weekday: 1,
+        period_number: 1,
+        starts_at: '08:00',
+        ends_at: '08:45',
+        status: 'approved',
+        review_note: null,
+      },
+      {
+        id: 2,
+        school_id: 5,
+        academic_year_id: 53,
+        academic_year: '2026-2027',
+        term_id: 2,
+        term: 'Term 1',
+        section_id: 71,
+        section: 'B',
+        school_class: 'Class 6',
+        grade: 'Grade 6',
+        class_subject_id: 11,
+        teacher_assignment_id: 21,
+        subject: 'Mathematics',
+        teacher: { id: 261, name: 'Hanna Tesfaye' },
+        weekday: 3,
+        period_number: 1,
+        starts_at: '08:00',
+        ends_at: '08:45',
+        status: 'approved',
+        review_note: null,
+      },
+      {
+        id: 3,
+        school_id: 5,
+        academic_year_id: 53,
+        academic_year: '2026-2027',
+        term_id: 2,
+        term: 'Term 1',
+        section_id: 71,
+        section: 'B',
+        school_class: 'Class 6',
+        grade: 'Grade 6',
+        class_subject_id: 10,
+        teacher_assignment_id: 20,
+        subject: 'Physics',
+        teacher: { id: 260, name: 'Teacher physics' },
+        weekday: 6,
+        period_number: 2,
+        starts_at: '08:50',
+        ends_at: '09:35',
+        status: 'approved',
+        review_note: null,
+      },
+    ];
+
+    for (const role of ['student', 'parent']) {
+      TestBed.resetTestingModule();
+      const api = {
+        index: vi.fn(() => of({ data: entries, meta: { total: entries.length, current_page: 1, last_page: 1 } })),
+      };
+
+      await TestBed.configureTestingModule({
+        imports: [TimetableWorkspaceComponent],
+        providers: [
+          {
+            provide: AuthService,
+            useValue: {
+              currentUser: signal({
+                id: 528,
+                name: 'Dawit Yohans Gebre',
+                email: 'dawityohansgebre@gmail.com',
+                email_verified: true,
+                must_change_password: false,
+                roles: [role],
+                schools: [],
+              }),
+            },
+          },
+          { provide: TimetableApiService, useValue: api },
+        ],
+      }).compileComponents();
+
+      const fixture = TestBed.createComponent(TimetableWorkspaceComponent);
+      fixture.detectChanges();
+
+      expect(api.index).toHaveBeenCalledWith(expect.objectContaining({ per_page: 100 }));
+
+      const headers = Array.from(fixture.nativeElement.querySelectorAll('.planner-grid [role="columnheader"]'))
+        .map((el) => (el as HTMLElement).textContent?.trim());
+      expect(headers).toEqual(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Time']);
+      expect(headers).not.toContain('Sunday');
+
+      const timeCells = Array.from(fixture.nativeElement.querySelectorAll('.planner-time-cell'))
+        .map((el) => Array.from((el as HTMLElement).querySelectorAll('span')).map((span) => span.textContent?.trim()).join('–'));
+      expect(timeCells).toEqual(['08:00–08:45', '08:50–09:35']);
+
+      const physicsTone = fixture.componentInstance.subjectTone('Physics');
+      const mathTone = fixture.componentInstance.subjectTone('Mathematics');
+      expect(physicsTone).not.toBe(mathTone);
+
+      const desktopCards = Array.from(fixture.nativeElement.querySelectorAll('.planner-grid .planner-card')) as HTMLElement[];
+      expect(desktopCards.length).toBe(3);
+      expect(desktopCards[0].textContent).toContain('Physics');
+      expect(desktopCards[0].textContent).toContain('08:00–08:45');
+      expect(desktopCards[0].textContent).toContain('Grade 6 · Class 6 / B');
+      expect(desktopCards[0].textContent).toContain('Teacher physics');
+      expect(desktopCards[0].getAttribute('data-subject-tone')).toBe(physicsTone);
+      expect(desktopCards[2].getAttribute('data-subject-tone')).toBe(physicsTone);
+    }
   });
 });

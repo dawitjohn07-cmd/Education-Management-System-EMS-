@@ -30,7 +30,8 @@ class CommunicationController extends Controller
         $roleNames = $user->roles()->whereIn('name', self::ROLES)->pluck('name');
         $announcements = Announcement::query()
             ->whereIn('school_id', $schoolIds)
-            ->where(function (Builder $query) use ($roleNames): void {
+            ->where(function (Builder $query) use ($roleNames, $user): void {
+                $query->where('created_by', $user->id);
                 foreach ($roleNames as $roleName) {
                     $query->orWhereJsonContains('audience_roles', $roleName);
                 }
@@ -173,7 +174,10 @@ class CommunicationController extends Controller
     /** @return list<int> */
     private function accessibleSchoolIds(User $user): array
     {
-        $schoolIds = $user->schools()->wherePivot('status', 'active')->pluck('schools.id')->all();
+        $schoolIds = [];
+        if ($user->roles()->whereIn('name', ['teacher', 'record_officer', 'director'])->exists()) {
+            $schoolIds = $user->schools()->wherePivot('status', 'active')->pluck('schools.id')->all();
+        }
         if ($user->hasRole('student') && $user->studentProfile !== null) {
             $schoolIds[] = (int) $user->studentProfile->school_id;
         }
@@ -240,14 +244,22 @@ class CommunicationController extends Controller
     private function notifySchoolAudience(Announcement $announcement): void
     {
         $schoolId = (int) $announcement->school_id;
+        $regionId = School::query()->whereKey($schoolId)->value('region_id');
         $recipientIds = collect();
         foreach ($announcement->audience_roles as $roleName) {
             $query = User::query()->whereHas('roles', fn (Builder $role) => $role->where('name', $roleName));
-            $query->where(function (Builder $scope) use ($schoolId): void {
-                $scope->whereHas('schools', fn (Builder $schools) => $schools->where('schools.id', $schoolId)->where('school_user.status', 'active'))
-                    ->orWhereHas('studentProfile', fn (Builder $student) => $student->where('school_id', $schoolId))
-                    ->orWhereHas('parentProfile.students', fn (Builder $student) => $student->where('students.school_id', $schoolId));
-            });
+            match ($roleName) {
+                'student' => $query->whereHas('studentProfile', fn (Builder $student) => $student->where('school_id', $schoolId)),
+                'parent' => $query->whereHas('parentProfile.students', fn (Builder $student) => $student->where('students.school_id', $schoolId)),
+                'education_officer' => $query->whereHas('educationOfficerProfile', function (Builder $officer) use ($schoolId, $regionId): void {
+                    $officer->where('access_level', 'global')
+                        ->orWhere(fn (Builder $schoolScope) => $schoolScope->where('access_level', 'school')->where('school_id', $schoolId));
+                    if ($regionId !== null) {
+                        $officer->orWhere(fn (Builder $regionalScope) => $regionalScope->where('access_level', 'regional')->where('region_id', $regionId));
+                    }
+                }),
+                default => $query->whereHas('schools', fn (Builder $schools) => $schools->where('schools.id', $schoolId)->where('school_user.status', 'active')),
+            };
             $recipientIds = $recipientIds->merge($query->pluck('users.id'));
         }
 
