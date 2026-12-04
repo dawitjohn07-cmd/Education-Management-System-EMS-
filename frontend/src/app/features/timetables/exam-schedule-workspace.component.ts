@@ -27,16 +27,16 @@ import { ExamScheduleApiService, ExamSchedulePayload, ExamScheduleView } from '.
             <label>Starts at<input name="starts_at" type="time" [(ngModel)]="draft.starts_at" required></label>
             <label>Ends at<input name="ends_at" type="time" [(ngModel)]="draft.ends_at" required></label>
             <label>Room<input name="room" [(ngModel)]="draft.room" maxlength="100"></label>
-            <div class="wide"><button type="submit" [disabled]="busy() || !schoolId">{{ editingId() ? 'Save changes' : 'Save draft' }}</button>@if (editingId()) { <button type="button" class="secondary" (click)="cancelEdit()">Cancel</button> }</div>
+            <div class="wide form-actions"><button type="submit" [disabled]="busy() || !schoolId">{{ editingId() ? 'Save changes' : 'Save draft' }}</button>@if (editingId()) { <button type="button" class="secondary" (click)="cancelEdit()">Cancel</button> }</div>
           </form>
         }
       </section> }
       <section class="panel"><h2>Authorized exams <small>{{ entries().length }}</small></h2>
         @if (!entries().length && !busy()) { <p class="empty">No exams are available for your authorized classes or schools.</p> }
         <div class="table-wrap"><table><thead><tr><th>Exam</th><th>Date / time</th><th>Grade / class / section</th><th>Subject</th><th>Teacher</th><th>Room</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-          @for (entry of entries(); track entry.id) { <tr><td>{{ entry.title }}<small>{{ entry.term ?? entry.academic_year }}</small></td><td>{{ entry.exam_date }} · {{ entry.starts_at }}–{{ entry.ends_at }}</td><td>{{ entry.grade }} / {{ entry.school_class }} / {{ entry.section }}</td><td>{{ entry.subject }}</td><td>{{ entry.teacher?.name ?? '—' }}</td><td>{{ entry.room ?? '—' }}</td><td>{{ entry.status }}{{ entry.review_note ? ' · ' + entry.review_note : '' }}</td><td>
-            @if (canManage() && ['draft', 'rejected'].includes(entry.status)) { <button type="button" class="secondary" (click)="edit(entry)">Edit</button><button type="button" (click)="submit(entry)">Submit</button> }
-            @else if (canReview() && entry.status === 'pending') { <button type="button" (click)="review(entry, 'approved')">Approve</button><button type="button" class="secondary" (click)="review(entry, 'rejected')">Reject</button> }
+          @for (entry of entries(); track entry.id) { <tr><td>{{ entry.title }}<small>{{ entry.term ?? entry.academic_year }}</small></td><td>{{ entry.exam_date }} · {{ entry.starts_at }}–{{ entry.ends_at }}</td><td>{{ entry.grade }} / {{ entry.school_class }} / {{ entry.section }}</td><td>{{ entry.subject }}</td><td>{{ entry.teacher?.name ?? '—' }}</td><td>{{ entry.room ?? '—' }}</td><td><span class="badge" [attr.data-tone]="entry.status === 'approved' ? 'ok' : entry.status === 'rejected' ? 'bad' : entry.status === 'pending' ? 'warn' : ''">{{ entry.status }}</span>@if (entry.review_note) { <small>{{ entry.review_note }}</small> }</td><td>
+            @if (canManage() && ['draft', 'rejected'].includes(entry.status)) { <div class="table-actions"><button type="button" class="secondary" (click)="edit(entry)">Edit</button><button type="button" (click)="submit(entry)">Submit</button></div> }
+            @else if (canReview() && entry.status === 'pending') { <div class="table-actions"><button type="button" (click)="review(entry, 'approved')">Approve</button><button type="button" class="danger" (click)="review(entry, 'rejected')">Reject</button></div> }
             @else { <span>—</span> }
           </td></tr> }
         </tbody></table></div>

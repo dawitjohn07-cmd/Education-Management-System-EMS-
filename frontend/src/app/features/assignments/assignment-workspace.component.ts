@@ -27,7 +27,7 @@ import { AssignmentApiService, AssignmentPayload, AssignmentSubmissionView, Assi
             <label>Due date and time<input name="due_at" type="datetime-local" [(ngModel)]="draft.due_at" required></label>
             <label>Maximum score (optional)<input name="maximum_score" type="number" min="0.01" step="0.01" [(ngModel)]="draft.maximum_score"></label>
             <label class="wide">Instructions<textarea name="instructions" rows="4" maxlength="20000" [(ngModel)]="draft.instructions" required></textarea></label>
-            <div class="wide"><button type="submit" [disabled]="busy()">{{ editingId() ? 'Save draft' : 'Create draft' }}</button>@if (editingId()) { <button type="button" class="secondary" (click)="cancelEdit()">Cancel</button> }</div>
+            <div class="wide form-actions"><button type="submit" [disabled]="busy()">{{ editingId() ? 'Save draft' : 'Create draft' }}</button>@if (editingId()) { <button type="button" class="secondary" (click)="cancelEdit()">Cancel</button> }</div>
           </form>
           <p class="help">Assignment answers are submitted as text. Drafts are not visible to students until published.</p>
         </section>
@@ -39,11 +39,13 @@ import { AssignmentApiService, AssignmentPayload, AssignmentSubmissionView, Assi
         @if (!assignments().length && !busy()) { <p class="empty">No assignments are available for your account.</p> }
         @for (item of assignments(); track item.id) {
           <article class="panel assignment-card">
-            <div class="panel-heading"><div><p class="eyebrow">{{ item.grade || item.school_class }} · {{ item.section }} · {{ item.subject }}</p><h3>{{ item.title }}</h3></div><span class="status">{{ item.status }}</span></div>
+            <div class="panel-heading"><div><p class="eyebrow">{{ item.grade || item.school_class }} · {{ item.section }} · {{ item.subject }}</p><h3>{{ item.title }}</h3></div><span class="status" [attr.data-tone]="item.status === 'published' ? 'ok' : ''">{{ item.status }}</span></div>
             <p>{{ item.instructions }}</p><p class="help">Due {{ item.due_at | date:'medium' }}@if (item.maximum_score) { · Maximum {{ item.maximum_score }} }</p>
             @if (isTeacher()) {
-              @if (item.status === 'draft') { <button type="button" class="secondary" (click)="edit(item)">Edit</button><button type="button" class="secondary" (click)="remove(item)">Delete</button><button type="button" (click)="publish(item)">Publish</button> }
-              @if (item.status === 'published') { <button type="button" class="secondary" (click)="loadSubmissions(item)">View submissions</button> }
+              <div class="card-actions">
+                @if (item.status === 'draft') { <button type="button" class="secondary" (click)="edit(item)">Edit</button><button type="button" class="danger" (click)="remove(item)">Delete</button><button type="button" (click)="publish(item)">Publish</button> }
+                @if (item.status === 'published') { <button type="button" class="secondary" (click)="loadSubmissions(item)">View submissions</button> }
+              </div>
             }
             @if (isStudent()) {
               @if (ownSubmission(item); as submission) { <p class="notice success">{{ submission.status }}@if (submission.score !== null) { · Score {{ submission.score }} }@if (submission.feedback) { · {{ submission.feedback }} }</p> }
@@ -87,6 +89,10 @@ export class AssignmentWorkspaceComponent {
   draft = this.emptyDraft();
 
   constructor() {
+    if (this.isDeniedRecordOfficer()) {
+      this.error.set('Assignments are not available for the Record Officer role.');
+      return;
+    }
     this.load();
     if (this.isTeacher()) {
       this.assessmentsApi.options().subscribe({
@@ -97,6 +103,10 @@ export class AssignmentWorkspaceComponent {
   }
 
   load(): void {
+    if (this.isDeniedRecordOfficer()) {
+      this.error.set('Assignments are not available for the Record Officer role.');
+      return;
+    }
     this.busy.set(true);
     this.api.index({ search: this.search || undefined }).subscribe({
       next: (response) => { this.assignments.set(response.data); this.busy.set(false); },
@@ -199,6 +209,13 @@ export class AssignmentWorkspaceComponent {
     return { assignmentKey: '', term_id: null, title: '', instructions: '', due_at: date, maximum_score: '' };
   }
 
+  private isDeniedRecordOfficer(): boolean {
+    return this.hasRole('record_officer')
+      && !this.isTeacher()
+      && !this.hasRole('director')
+      && !this.isStudent()
+      && !this.isParent();
+  }
   private hasRole(role: string): boolean { return this.user()?.roles.includes(role) ?? false; }
 
   private fail(error: unknown): void {

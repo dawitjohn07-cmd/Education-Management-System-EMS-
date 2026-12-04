@@ -2,6 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { AcademicOptions } from '../students/student-api.service';
 
 export interface TimetableView {
   id: number;
@@ -27,7 +28,7 @@ export interface TimetableView {
 }
 
 export interface TimetablePayload {
-  school_id: number;
+  school_id?: number;
   academic_year_id: number;
   term_id: number | null;
   section_id: number;
@@ -46,6 +47,13 @@ export interface TimetablePage<T> { data: T[]; meta: { total: number; current_pa
 export class TimetableApiService {
   private readonly http = inject(HttpClient);
   private readonly endpoint = `${environment.apiUrl}/timetables`;
+
+  options(schoolId?: number | null): Observable<TimetableApiEnvelope<AcademicOptions>> {
+    let params = new HttpParams();
+    if (schoolId !== undefined && schoolId !== null) params = params.set('school_id', schoolId);
+
+    return this.http.get<TimetableApiEnvelope<AcademicOptions>>(`${this.endpoint}/options`, { params });
+  }
 
   index(filters: { school_id?: number; academic_year_id?: number; weekday?: number; per_page?: number }): Observable<TimetablePage<TimetableView>> {
     let params = new HttpParams();

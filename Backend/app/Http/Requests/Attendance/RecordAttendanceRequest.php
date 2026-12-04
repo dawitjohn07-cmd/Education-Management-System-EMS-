@@ -23,7 +23,7 @@ class RecordAttendanceRequest extends FormRequest
             return false;
         }
 
-        $canRecordAttendance = $user->hasRole('record_officer') || $user->hasRole('teacher');
+        $canRecordAttendance = $user->hasRole('teacher');
 
         if (! $canRecordAttendance) {
             return false;

@@ -1,20 +1,27 @@
 @if (showNavigation() && currentUser(); as user) {
   <div class="app-layout">
     <aside class="app-drawer" aria-label="EMS main menu">
-      <a class="drawer-brand" routerLink="/workspace" aria-label="Go to EMS overview">
-        <span class="drawer-brand-mark" aria-hidden="true">E</span>
-        <span><strong>EMS</strong><small>Education Management System</small></span>
-      </a>
-      <button class="drawer-toggle" type="button" [attr.aria-expanded]="mobileNavigationOpen()" aria-controls="ems-main-navigation" (click)="toggleMobileNavigation()">
-        <span aria-hidden="true">{{ mobileNavigationOpen() ? 'Close' : 'Menu' }}</span>
-      </button>
-      <div class="drawer-caption"><span></span> YOUR WORKSPACE</div>
+      <div class="drawer-header">
+        <a class="drawer-brand" routerLink="/workspace" aria-label="Go to EMS overview">
+          <span class="drawer-brand-mark" aria-hidden="true">E</span>
+          <span><strong>EMS</strong><small>Education Management System</small></span>
+        </a>
+        <button class="drawer-toggle" type="button" [attr.aria-expanded]="mobileNavigationOpen()" aria-controls="ems-main-navigation" (click)="toggleMobileNavigation()">
+          <span aria-hidden="true">{{ mobileNavigationOpen() ? 'Close' : 'Menu' }}</span>
+        </button>
+      </div>
       <nav id="ems-main-navigation" class="drawer-navigation" [class.mobile-open]="mobileNavigationOpen()" aria-label="Main navigation">
+        <section class="drawer-group">
+          <a class="drawer-link" routerLink="/workspace" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="mobileNavigationOpen.set(false)" aria-label="Overview: Workspace summary">
+            <span class="drawer-link-mark" aria-hidden="true">H</span>
+            <span class="drawer-link-copy"><strong>Overview</strong><small>Your current workspace</small></span>
+          </a>
+        </section>
         @for (group of menuGroups(); track group.label) {
           <section class="drawer-group">
             <h2>{{ group.label }}</h2>
             @for (item of group.items; track item.path) {
-              <a class="drawer-link" [routerLink]="item.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" [attr.aria-label]="item.title + ': ' + item.hint">
+              <a class="drawer-link" [routerLink]="item.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="mobileNavigationOpen.set(false)" [attr.aria-label]="item.title + ': ' + item.hint">
                 <span class="drawer-link-mark" aria-hidden="true">{{ item.mark }}</span>
                 <span class="drawer-link-copy"><strong>{{ item.title }}</strong><small>{{ item.hint }}</small></span>
                 <span class="drawer-chevron" aria-hidden="true">›</span>
@@ -30,12 +37,15 @@
     </aside>
     <main class="app-content">
       <header class="workspace-topbar">
-        <div class="topbar-context"><span class="topbar-kicker">EMS WORKSPACE</span><strong>{{ pageTitle() }}</strong></div>
+        <div class="topbar-context"><span class="topbar-kicker">EMS workspace</span><strong>{{ pageTitle() }}</strong></div>
         <div class="topbar-identity">
           @if (user.roles.includes('record_officer') && user.schools?.[0]?.name; as schoolName) {
-            <span class="assigned-school-badge"><span class="school-badge-icon" aria-hidden="true">▦</span><span><small>Assigned school</small><strong>{{ schoolName }}</strong></span></span>
+            <span class="assigned-school-badge"><span class="school-badge-icon" aria-hidden="true">S</span><span><small>Assigned school</small> <strong>{{ schoolName }}</strong></span></span>
           }
-          <span class="topbar-user"><span class="account-avatar" aria-hidden="true">{{ initials(user.name) }}</span><span><strong>{{ user.name }}</strong><small>{{ roleLabel(user.roles[0] ?? 'EMS member') }}</small></span></span>
+          <a class="topbar-user" routerLink="/account/profile" aria-label="Open profile settings">
+            <span class="account-avatar" aria-hidden="true">{{ initials(user.name) }}</span>
+            <span><strong>{{ user.name }}</strong><small>{{ roleLabel(user.roles[0] ?? 'EMS member') }}</small></span>
+          </a>
           <button class="topbar-signout" type="button" (click)="signOut()" aria-label="Sign out" title="Sign out">Sign out <span aria-hidden="true">↗</span></button>
         </div>
       </header>

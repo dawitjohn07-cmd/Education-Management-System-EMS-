@@ -2,9 +2,14 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Observable, Subject, of, throwError } from 'rxjs';
-import { provideRouter } from '@angular/router';
+import { ActivatedRouteSnapshot, Router, RouterStateSnapshot, UrlTree, provideRouter } from '@angular/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../../app';
+import { routes } from '../../app.routes';
 import { AuthService } from '../../core/auth/auth.service';
+import { roleGuard } from '../../core/auth/role.guard';
+import { AssignmentApiService } from '../assignments/assignment-api.service';
+import { AssignmentWorkspaceComponent } from '../assignments/assignment-workspace.component';
 import { AttendanceWorkspaceComponent } from '../attendance/attendance-workspace.component';
 import { CommunicationWorkspaceComponent } from '../communication/communication-workspace.component';
 import { CommunicationApiService } from '../communication/communication-api.service';
@@ -146,43 +151,142 @@ describe('Record Officer school-scoped workspaces', () => {
     expect(http.get).toHaveBeenLastCalledWith(expect.stringMatching(/\/attendance\/students\/52\/records$/));
   });
 
-  it('loads the attendance roster without a client-supplied school and records teacher attendance in the assigned school', async () => {
-    const schoolOptions = {
-      teachers: [{ id: 6, employee_number: 'T-006', first_name: 'Saba', last_name: 'Alemu' }],
-      classes: [],
-    } as unknown as AcademicOptions;
-    const studentApi = {
-      academicOptions: vi.fn(() => of({ data: schoolOptions })),
-      list: vi.fn(() => of({ data: [], meta: { current_page: 1, last_page: 1, total: 0 } })),
+  it('removes Attendance from Record Officer navigation and denies direct /attendance route access while keeping authorized roles', async () => {
+    const authMock = {
+      ...recordOfficerAuth(),
+      loadCurrentUser: vi.fn(() => of(recordOfficerAuth().currentUser())),
     };
-    const http = { get: vi.fn((_url: string, _options?: unknown) => of({ data: [] })), post: vi.fn((_url: string, _payload: unknown) => of({ data: {} })) };
     await TestBed.configureTestingModule({
-      imports: [AttendanceWorkspaceComponent],
+      imports: [App, AttendanceWorkspaceComponent],
       providers: [
-        { provide: AuthService, useValue: recordOfficerAuth() },
-        { provide: StudentApiService, useValue: studentApi },
+        { provide: AuthService, useValue: authMock },
+        { provide: StudentApiService, useValue: {} },
         { provide: AssessmentApiService, useValue: {} },
-        { provide: HttpClient, useValue: http },
+        { provide: HttpClient, useValue: { get: vi.fn(), post: vi.fn() } },
+        provideRouter(routes),
       ],
     }).compileComponents();
 
-    const fixture = TestBed.createComponent(AttendanceWorkspaceComponent);
-    fixture.detectChanges();
-    const component = fixture.componentInstance;
-    component.sectionId = 9;
-    component.loadRoster();
-    expect(studentApi.list).toHaveBeenCalledWith({ section_id: 9, per_page: 100 });
-    expect(fixture.nativeElement.textContent).toContain('Assigned school: Menelik');
-    expect(fixture.nativeElement.querySelector('select[name="schoolId"]')).toBeNull();
-    expect(fixture.nativeElement.querySelector('select[name="reportSchool"]')).toBeNull();
+    const appFixture = TestBed.createComponent(App);
+    appFixture.detectChanges();
+    const recordOfficerMenuPaths = appFixture.componentInstance.menuGroups()
+      .flatMap((group) => group.items.map((item) => item.path));
+    expect(recordOfficerMenuPaths).not.toContain('/attendance');
+    expect(recordOfficerMenuPaths).toContain('/students');
+    expect(recordOfficerMenuPaths).toContain('/rankings');
+    expect(recordOfficerMenuPaths).toContain('/timetable');
+    expect(recordOfficerMenuPaths).toContain('/student-records');
 
-    component.teacherAttendanceTeacherId = 6;
-    component.recordTeacherAttendance();
-    expect(http.post).toHaveBeenCalledWith(
-      expect.stringMatching(/\/attendance\/teachers$/),
-      { teacher_id: 6, attendance_date: component.teacherAttendanceDate, status: 'present' },
+    const attendanceRoute = routes.find((route) => route.path === 'attendance');
+    expect(attendanceRoute).toBeDefined();
+    expect(attendanceRoute?.data?.['roles']).not.toContain('record_officer');
+    expect(attendanceRoute?.data?.['roles']).toEqual(
+      expect.arrayContaining(['teacher', 'director', 'education_officer', 'student', 'parent']),
     );
-    expect(http.post.mock.calls[0]?.[1]).not.toHaveProperty('school_id');
+
+    const guardResult = await new Promise<boolean | UrlTree>((resolve) => {
+      const obs = TestBed.runInInjectionContext(() =>
+        roleGuard(
+          { data: attendanceRoute?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+          { url: '/attendance' } as RouterStateSnapshot,
+        ),
+      ) as Observable<boolean | UrlTree>;
+      obs.subscribe((result) => resolve(result));
+    });
+    const router = TestBed.inject(Router);
+    expect(guardResult).toBeInstanceOf(UrlTree);
+    expect(router.serializeUrl(guardResult as UrlTree)).toBe('/workspace');
+
+    const http = TestBed.inject(HttpClient) as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn> };
+    const attendanceFixture = TestBed.createComponent(AttendanceWorkspaceComponent);
+    attendanceFixture.detectChanges();
+    expect(http.get).not.toHaveBeenCalled();
+    expect(http.post).not.toHaveBeenCalled();
+    expect(attendanceFixture.componentInstance.error()).toContain('not available for the Record Officer role');
+
+    // Authorized roles remain permitted by the route guard
+    for (const allowedRole of ['teacher', 'director', 'education_officer', 'student', 'parent']) {
+      authMock.loadCurrentUser.mockReturnValueOnce(of({
+        ...recordOfficerAuth().currentUser(),
+        roles: [allowedRole],
+      }));
+      const allowedResult = await new Promise<boolean | UrlTree>((resolve) => {
+        const obs = TestBed.runInInjectionContext(() =>
+          roleGuard(
+            { data: attendanceRoute?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+            { url: '/attendance' } as RouterStateSnapshot,
+          ),
+        ) as Observable<boolean | UrlTree>;
+        obs.subscribe((result) => resolve(result));
+      });
+      expect(allowedResult).toBe(true);
+    }
+  });
+
+  it('removes Assignments from Record Officer navigation and denies direct /assignments route access while keeping authorized roles', async () => {
+    const authMock = {
+      ...recordOfficerAuth(),
+      loadCurrentUser: vi.fn(() => of(recordOfficerAuth().currentUser())),
+    };
+    const assignmentApi = { index: vi.fn(() => of({ data: [], meta: { total: 0, current_page: 1, last_page: 1 } })) };
+
+    await TestBed.configureTestingModule({
+      imports: [App, AssignmentWorkspaceComponent],
+      providers: [
+        { provide: AuthService, useValue: authMock },
+        { provide: AssessmentApiService, useValue: { options: vi.fn(() => of({ data: { assignments: [] } })) } },
+        { provide: AssignmentApiService, useValue: assignmentApi },
+        provideRouter(routes),
+      ],
+    }).compileComponents();
+
+    const appFixture = TestBed.createComponent(App);
+    appFixture.detectChanges();
+    const recordOfficerMenuPaths = appFixture.componentInstance.menuGroups()
+      .flatMap((group) => group.items.map((item) => item.path));
+    expect(recordOfficerMenuPaths).not.toContain('/assignments');
+
+    const assignmentsRoute = routes.find((route) => route.path === 'assignments');
+    expect(assignmentsRoute).toBeDefined();
+    expect(assignmentsRoute?.data?.['roles']).not.toContain('record_officer');
+    expect(assignmentsRoute?.data?.['roles']).toEqual(
+      expect.arrayContaining(['teacher', 'director', 'student', 'parent']),
+    );
+
+    const guardResult = await new Promise<boolean | UrlTree>((resolve) => {
+      const obs = TestBed.runInInjectionContext(() =>
+        roleGuard(
+          { data: assignmentsRoute?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+          { url: '/assignments' } as RouterStateSnapshot,
+        ),
+      ) as Observable<boolean | UrlTree>;
+      obs.subscribe((result) => resolve(result));
+    });
+    const router = TestBed.inject(Router);
+    expect(guardResult).toBeInstanceOf(UrlTree);
+    expect(router.serializeUrl(guardResult as UrlTree)).toBe('/workspace');
+
+    const assignmentFixture = TestBed.createComponent(AssignmentWorkspaceComponent);
+    assignmentFixture.detectChanges();
+    expect(assignmentApi.index).not.toHaveBeenCalled();
+    expect(assignmentFixture.componentInstance.error()).toContain('not available for the Record Officer role');
+
+    for (const allowedRole of ['teacher', 'director', 'student', 'parent']) {
+      authMock.loadCurrentUser.mockReturnValueOnce(of({
+        ...recordOfficerAuth().currentUser(),
+        roles: [allowedRole],
+      }));
+      const allowedResult = await new Promise<boolean | UrlTree>((resolve) => {
+        const obs = TestBed.runInInjectionContext(() =>
+          roleGuard(
+            { data: assignmentsRoute?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+            { url: '/assignments' } as RouterStateSnapshot,
+          ),
+        ) as Observable<boolean | UrlTree>;
+        obs.subscribe((result) => resolve(result));
+      });
+      expect(allowedResult).toBe(true);
+    }
   });
 
   it('loads teacher-message roster without sending the Record Officer school id', async () => {

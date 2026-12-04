@@ -1,136 +1,724 @@
 :root {
   color-scheme: light;
-  font-family: Inter, "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-synthesis: none;
+  --bg: #F2F5F3;
+  --surface: #FFFFFF;
+  --surface-2: #F7F9F8;
+  --ink: #0F1F1C;
+  --muted: #5B6B67;
+  --faint: #6D7D79;
+  --line: #E1E7E4;
+  --line-2: #CFD8D4;
+
+  --brand: #0D4D43;
+  --brand-2: #14695C;
+  --brand-tint: #E3F0EC;
+  --brand-ink: #0A3A33;
+
+  --gold: #E9A81B;
+  --gold-hover: #F2B731;
+  --gold-ink-on: #3B2800;
+  --gold-tint: #FBF0D3;
+  --gold-ink: #7A5200;
+
+  --red: #C8452F;
+  --red-hover: #B03A26;
+  --red-tint: #FBE6E1;
+  --red-ink: #A6301D;
+  --blue: #2F7FB5;
+  --blue-tint: #E1EFF8;
+  --blue-ink: #1D5F8F;
+  --green: #2E8B57;
+  --green-tint: #E1F2E8;
+  --green-ink: #1E6B42;
+
+  --side: #0B2D28;
+  --side-2: #12403A;
+  --side-ink: #D5E5E0;
+  --side-muted: #8FAEA6;
+
+  --r-sm: 10px;
+  --r: 14px;
+  --r-lg: 20px;
+  --shadow: 0 1px 2px rgba(15, 31, 28, 0.05), 0 6px 20px -8px rgba(15, 31, 28, 0.1);
+  --shadow-pop: 0 18px 50px -12px rgba(15, 31, 28, 0.3);
+
+  --font-head: 'Bricolage Grotesque', 'Figtree', system-ui, sans-serif;
+  --font: 'Figtree', system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  scroll-behavior: smooth;
+  background: var(--bg);
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  --ems-ink: #0f172a;
-  --ems-body: #1e293b;
-  --ems-muted: #64748b;
-  --ems-blue: #2563eb;
-  --ems-blue-hover: #1d4ed8;
-  --ems-blue-soft: #eff6ff;
-  --ems-border: #e2e8f0;
-  --ems-slate-100: #f1f5f9;
-  --ems-surface: #fff;
-  --ems-canvas: #f8fafc;
-  --ems-success: #065f46;
-  --ems-success-bg: #ecfdf5;
-  --ems-warning: #92400e;
-  --ems-warning-bg: #fffbeb;
-  --ems-danger: #991b1b;
-  --ems-danger-bg: #fef2f2;
-  --ems-neutral: #475569;
-  --ems-neutral-bg: #f1f5f9;
-  --ems-shadow-card: 0 1px 3px rgb(15 23 42 / 5%), 0 8px 24px rgb(15 23 42 / 3%);
 }
 
-* { box-sizing: border-box; }
-html { min-width: 320px; scroll-behavior: smooth; background: var(--ems-canvas); }
-body { min-width: 320px; min-height: 100vh; margin: 0; background: var(--ems-canvas); color: var(--ems-body); font-family: inherit; font-size: 14px; line-height: 1.5; }
-button, input, select, textarea { font: inherit; }
-button, a { -webkit-tap-highlight-color: transparent; }
-button { cursor: pointer; }
-button:disabled { cursor: not-allowed !important; }
-a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid rgb(37 99 235 / 22%); outline-offset: 2px; }
-::selection { background: #dbeafe; color: #0f172a; }
-
-/* Consistent page canvas and type scale across all authorized role workspaces. */
-app-root .app-content :is(app-workspace-page, app-assessment-workspace, app-assignment-workspace, app-attendance-workspace, app-communication-workspace, app-regional-reporting, app-student-operations, app-student-records, app-student-mobility, app-student-parent-registration, app-teacher-management, app-class-management, app-exam-schedule-workspace, app-timetable-workspace, app-account-management, app-profile-page) {
-  color: var(--ems-body);
+h1, h2, h3, h4 {
+  font-family: var(--font-head);
+  margin: 0;
+  color: var(--ink);
+  letter-spacing: -0.015em;
+  line-height: 1.15;
 }
-app-root .app-content :is(.page, .account-page, .dashboard-content) { padding-top: clamp(1.15rem, 2.8vw, 2rem); }
-app-root .app-content :is(h1, .page h1) { color: var(--ems-ink); font-size: clamp(1.55rem, 2.6vw, 1.9rem); font-weight: 720; letter-spacing: -.035em; line-height: 1.2; }
-app-root .app-content :is(h2, .page h2) { color: var(--ems-ink); font-weight: 680; letter-spacing: -.02em; }
-app-root .app-content :is(.page-description, .help, .empty, .loading, .loading-state, .intro) { color: var(--ems-muted); }
-app-root .app-content :is(.eyebrow, .page .eyebrow) { color: var(--ems-blue-hover); font-size: .67rem; font-weight: 750; letter-spacing: .1em; }
 
-/* Unified cards and form surfaces. */
-app-root .app-content :is(.panel, .account-card, .updates-card, .metric-card, .assessment-card, .report-school, .confirmation-dialog, .admin-notice) {
-  border-color: var(--ems-border);
-  border-radius: .85rem;
-  background-color: var(--ems-surface);
-  box-shadow: var(--ems-shadow-card);
+p {
+  margin: 0;
 }
-app-root .app-content :is(label, .field-label, legend) { color: #334155; font-size: .82rem; font-weight: 620; }
-app-root .app-content :is(input:not([type='checkbox']):not([type='radio']), select, textarea) {
-  min-height: 2.6rem;
-  padding: .58rem .75rem;
-  border: 1px solid #cbd5e1;
-  border-radius: .55rem;
-  background-color: #fff;
-  color: var(--ems-body);
-  transition: border-color .15s ease, box-shadow .15s ease;
-}
-app-root .app-content :is(input, select, textarea)::placeholder { color: #94a3b8; opacity: 1; }
-app-root .app-content :is(input, select, textarea):focus { outline: 0; border-color: var(--ems-blue); box-shadow: 0 0 0 3px rgb(37 99 235 / 15%); }
-app-root .app-content input[type='checkbox'], app-root .app-content input[type='radio'] { accent-color: var(--ems-blue); }
 
-/* Clear button hierarchy while preserving all existing button classes/actions. */
-app-root .app-content button:not(.secondary):not(.danger):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button) {
-  border-radius: .55rem;
+a {
+  color: var(--brand-2);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button, a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed !important;
+}
+
+:focus-visible {
+  outline: 2.5px solid var(--gold);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+::selection {
+  background: var(--brand-tint);
+  color: var(--ink);
+}
+
+/* Shared workspace tokens across all authenticated pages. */
+app-root .app-content :is(
+  app-workspace-page,
+  app-assessment-workspace,
+  app-assignment-workspace,
+  app-attendance-workspace,
+  app-communication-workspace,
+  app-regional-reporting,
+  app-student-operations,
+  app-student-records,
+  app-student-mobility,
+  app-student-parent-registration,
+  app-teacher-management,
+  app-class-management,
+  app-exam-schedule-workspace,
+  app-timetable-workspace,
+  app-account-management,
+  app-ranking-workspace,
+  app-profile-page
+) {
+  display: block;
+  min-width: 0;
+  color: var(--ink);
+}
+
+app-root .app-content .page {
+  width: min(100% - 2rem, 1280px);
+  min-width: 0;
+  margin: 0 auto;
+  padding: clamp(1.35rem, 2.8vw, 2rem) 0 3.75rem;
+}
+
+app-root .app-content :is(.page > header, .topbar, .page-head) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 1.25rem;
+  margin-bottom: 1.5rem;
+}
+
+app-root .app-content :is(h1, .page h1) {
+  font-family: var(--font-head);
+  color: var(--ink);
+  font-size: clamp(1.6rem, 2.7vw, 1.95rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+app-root .app-content :is(h2, .page h2) {
+  font-family: var(--font-head);
+  color: var(--ink);
+  font-size: 1.1875rem;
   font-weight: 650;
-  transition: color .15s ease, background-color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+  letter-spacing: -0.015em;
 }
-app-root .app-content button:not(:disabled):not(.secondary):not(.danger):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):hover { background-color: var(--ems-blue-hover); }
-app-root .app-content button.secondary, app-root .app-content button.signout, app-root .app-content button.topbar-signout, app-root .app-content .refresh-button {
-  border-color: #cbd5e1;
-  border-radius: .55rem;
-  background: #fff;
-  color: #334155;
+
+app-root .app-content .panel > h2 {
+  margin: 0 0 0.85rem;
+}
+
+app-root .app-content :is(.panel-heading, .section-heading, .panel-head) h2 {
+  margin: 0;
+}
+
+app-root .app-content :is(h3, .page h3) {
+  font-family: var(--font-head);
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+app-root .app-content h2 small {
+  margin-left: 0.45rem;
+  padding: 0.14rem 0.58rem;
+  border-radius: 999px;
+  background: var(--brand-tint);
+  color: var(--brand-ink);
+  font-family: var(--font);
+  font-size: 0.78rem;
+  font-weight: 700;
+  vertical-align: 0.1rem;
+}
+
+app-root .app-content :is(.page-description, .help, .intro) {
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+app-root .app-content .panel > .help:first-of-type {
+  margin-bottom: 0.9rem;
+}
+
+app-root .app-content .panel > .help:last-child {
+  margin-top: 0.85rem;
+  margin-bottom: 0;
+}
+
+app-root .app-content :is(.loading, .loading-state) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+app-root .app-content :is(.eyebrow, .page .eyebrow) {
+  margin: 0 0 0.35rem;
+  color: var(--brand-2);
+  font-family: var(--font);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* White cards, panels, dialogs, and summary containers. */
+app-root .app-content :is(
+  .panel,
+  .account-card,
+  .updates-card,
+  .metric-card,
+  .assessment-card,
+  .report-school,
+  .confirmation-dialog,
+  .admin-notice
+) {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background-color: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+app-root .app-content .panel {
+  margin: 0 0 1.25rem;
+  padding: clamp(1.15rem, 2.5vw, 1.5rem);
+}
+
+app-root .app-content .panel .panel {
+  margin: 0.9rem 0 0;
+  border-radius: var(--r);
   box-shadow: none;
+  background-color: var(--surface);
 }
-app-root .app-content button.secondary:not(:disabled):hover, app-root .app-content button.topbar-signout:not(:disabled):hover, app-root .app-content .refresh-button:not(:disabled):hover { border-color: #94a3b8; background: #f8fafc; color: var(--ems-ink); }
-app-root .app-content button.topbar-signout:not(:disabled):hover { border-color: #fecaca; background: var(--ems-danger-bg); color: var(--ems-danger); }
-app-root .app-content button.danger { border-color: #fecaca; border-radius: .55rem; background: var(--ems-danger-bg); color: #dc2626; box-shadow: none; }
-app-root .app-content button.danger:not(:disabled):hover { border-color: #fca5a5; background: #fee2e2; }
-app-root .app-content button:disabled { opacity: .55; }
 
-/* Tables, status badges and feedback banners remain readable on small screens. */
-app-root .app-content .table-wrap { overflow-x: auto; border: 1px solid var(--ems-border); border-radius: .7rem; background: #fff; }
-app-root .app-content table { width: 100%; border-collapse: separate; border-spacing: 0; color: var(--ems-body); font-size: .83rem; font-variant-numeric: tabular-nums; }
-app-root .app-content th { padding: .75rem .85rem; border-bottom: 1px solid var(--ems-border); background: #f8fafc; color: #475569; font-size: .68rem; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; }
-app-root .app-content td { padding: .78rem .85rem; border-bottom: 1px solid #edf2f7; }
-app-root .app-content tbody tr:last-child td { border-bottom: 0; }
-app-root .app-content tbody tr:hover { background: #f8fafc; }
-app-root .app-content :is(.status, .badge, .audit-badge) { border: 1px solid #bfdbfe; border-radius: 999px; background: var(--ems-blue-soft); color: #1d4ed8; font-size: .72rem; font-weight: 650; }
-app-root .app-content .notice { border-radius: .65rem; border-left-width: 4px; }
-app-root .app-content .notice.success, app-root .app-content .form-success { border-color: #a7f3d0; background: var(--ems-success-bg); color: var(--ems-success); }
-app-root .app-content .notice.error, app-root .app-content .form-error, app-root .app-content [role='alert'] { border-color: #fecaca; background: var(--ems-danger-bg); color: var(--ems-danger); }
-app-root .app-content .notice.warning { border-color: #fde68a; background: var(--ems-warning-bg); color: var(--ems-warning); }
-app-root .app-content :is(.empty, .empty-state) { color: #64748b; }
+app-root .app-content :is(.panel-head, .panel-heading, .section-heading) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1rem;
+  margin-bottom: 1rem;
+}
 
-/* Landing and sign-in screens share the application brand and color system. */
-app-landing-page .landing { --navy: #1e3a8a; --blue: #2563eb; --muted: #64748b; --line: #e2e8f0; background: var(--ems-canvas); }
-app-landing-page .brand-mark { background: linear-gradient(145deg, #2563eb, #1e3a8a); box-shadow: 0 8px 18px rgb(37 99 235 / 18%); }
-app-landing-page .hero h1 { color: #0f172a; }
-app-landing-page .hero h1 span { color: #2563eb; }
-app-landing-page .button.primary { background: #2563eb; }
-app-landing-page .button.primary:hover { background: #1d4ed8; }
-app-landing-page .feature-card { border-color: var(--ems-border); border-radius: .9rem; box-shadow: var(--ems-shadow-card); }
-app-landing-page .login-card, app-login-page .login-card { border-color: var(--ems-border); border-radius: 1rem; box-shadow: 0 22px 60px rgb(15 23 42 / 10%); }
-app-login-page .login-layout { background: radial-gradient(ellipse at 10% 12%, #dbeafe 0, transparent 38%), radial-gradient(ellipse at 90% 88%, #dcfce7 0, transparent 34%), var(--ems-canvas); }
-app-login-page .login-card button { border-radius: .6rem; background: #2563eb; }
-app-login-page .login-card button:not(:disabled):hover { background: #1d4ed8; }
+app-root .app-content .school-scope-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0.42rem 0.82rem;
+  border: 1px dashed var(--line-2);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.82rem;
+  width: fit-content;
+  max-width: 100%;
+}
 
-/* Keep identifiers, marks, dates and counts aligned for quick scanning. */
-app-root .app-content :is(.account-id, .student-id, .registration-number, .metric-card > strong, .date, time, td:nth-child(1)) { font-variant-numeric: tabular-nums; }
+app-root .app-content .school-scope-label strong {
+  color: var(--ink);
+  font-weight: 650;
+}
 
-@media (max-width: 700px) {
-  app-root .app-content :is(.page, .account-page, .dashboard-content) { padding-bottom: 1.5rem; }
-  app-root .app-content :is(.panel, .account-card) { border-radius: .72rem; }
-  app-root .app-content header { gap: .7rem; }
-  app-root .app-content :is(.form-grid, .filters) { gap: .8rem; }
+/* Forms, labels, inputs, and combo boxes. */
+app-root .app-content :is(label, .field-label, legend) {
+  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+app-root .app-content :is(input:not([type='checkbox']):not([type='radio']):not([type='file']), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0.58rem 0.78rem;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-weight: 400;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+app-root .app-content textarea {
+  min-height: 86px;
+  resize: vertical;
+}
+
+app-root .app-content input[type='file'] {
+  width: 100%;
+  min-height: 42px;
+  padding: 0.45rem 0.65rem;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 0.85rem;
+}
+
+app-root .app-content :is(input:not([type='checkbox']):not([type='radio']), select, textarea):hover {
+  border-color: var(--faint);
+}
+
+app-root .app-content :is(input:not([type='checkbox']):not([type='radio']), select, textarea)::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+app-root .app-content :is(input:not([type='checkbox']):not([type='radio']), select, textarea):focus {
+  outline: none;
+  border-color: var(--brand-2);
+  box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--brand-2) 22%, transparent);
+}
+
+app-root .app-content :is(input:disabled, select:disabled, input[readonly]) {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+app-root .app-content input[type='checkbox'],
+app-root .app-content input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--brand-2);
+}
+
+app-root .app-content fieldset {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+}
+
+/* Unified button hierarchy and action spacing. */
+app-root .app-content :is(.form-actions, .actions, .card-actions, .dialog-actions, .report-actions, .parent-link-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+app-root .app-content button:not(.secondary):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button) {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.52rem 0.95rem;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: var(--brand);
+  color: #fff;
+  font-size: 0.875rem;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+app-root .app-content button:not(:disabled):not(.secondary):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):hover {
+  background: var(--brand-2);
+}
+
+app-root .app-content button.gold:not(:disabled) {
+  background: var(--gold);
+  color: var(--gold-ink-on);
+}
+
+app-root .app-content button.gold:not(:disabled):hover {
+  background: var(--gold-hover);
+}
+
+app-root .app-content button.secondary,
+app-root .app-content .refresh-button,
+app-root .app-content .student-quick-actions a,
+app-root .app-content .student-quick-actions button {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.52rem 0.9rem;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: none;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+app-root .app-content button.secondary:not(:disabled):hover,
+app-root .app-content .refresh-button:not(:disabled):hover,
+app-root .app-content .student-quick-actions a:hover,
+app-root .app-content .student-quick-actions button:hover {
+  border-color: var(--faint);
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+app-root .app-content button.danger {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.52rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--red) 28%, transparent);
+  border-radius: var(--r-sm);
+  background: var(--red-tint);
+  color: var(--red-ink);
+  font-size: 0.875rem;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+app-root .app-content button.danger:not(:disabled):hover {
+  border-color: var(--red);
+  background: var(--red);
+  color: #fff;
+}
+
+app-root .app-content .confirmation-dialog button.danger {
+  border-color: transparent;
+  background: var(--red);
+  color: #fff;
+}
+
+app-root .app-content .confirmation-dialog button.danger:not(:disabled):hover {
+  background: var(--red-hover);
+}
+
+app-root .app-content button:disabled {
+  opacity: 0.48;
+}
+
+/* Tables, consistent table action cells, empty states, alerts, and status pills. */
+app-root .app-content .table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+
+app-root .app-content table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+app-root .app-content th {
+  padding: 0.72rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  text-align: left;
+  white-space: nowrap;
+}
+
+app-root .app-content td {
+  padding: 0.72rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  line-height: 1.4;
+}
+
+app-root .app-content td small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+app-root .app-content tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+app-root .app-content tbody tr:hover td {
+  background: color-mix(in srgb, var(--brand-tint) 35%, transparent);
+}
+
+app-root .app-content :is(.table-actions, .record-actions) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+app-root .app-content :is(td button, .table-actions button, .record-actions button, .card-actions button) {
+  min-height: 34px;
+  padding: 0.36rem 0.72rem;
+  border-radius: 9px;
+  font-size: 0.8125rem;
+  line-height: 1.2;
+}
+
+app-root .app-content td > button + button {
+  margin-left: 0.45rem;
+}
+
+app-root .app-content :is(.status, .badge, .audit-badge) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.65rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-transform: capitalize;
+}
+
+app-root .app-content :is(.status, .badge)[data-tone='ok'],
+app-root .app-content .audit-badge {
+  background: var(--green-tint);
+  color: var(--green-ink);
+}
+
+app-root .app-content :is(.status, .badge)[data-tone='warn'] {
+  background: var(--gold-tint);
+  color: var(--gold-ink);
+}
+
+app-root .app-content :is(.status, .badge)[data-tone='bad'] {
+  background: var(--red-tint);
+  color: var(--red-ink);
+}
+
+app-root .app-content :is(.status, .badge)[data-tone='info'] {
+  background: var(--blue-tint);
+  color: var(--blue-ink);
+}
+
+app-root .app-content .notice {
+  margin: 0.9rem 0;
+  padding: 0.78rem 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent);
+  border-radius: var(--r-sm);
+  background: var(--blue-tint);
+  color: var(--ink);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+app-root .app-content .notice.success,
+app-root .app-content .form-success {
+  border-color: color-mix(in srgb, var(--green) 32%, transparent);
+  background: var(--green-tint);
+  color: var(--green-ink);
+}
+
+app-root .app-content .notice.error,
+app-root .app-content .form-error,
+app-root .app-content .notice[role='alert'] {
+  border-color: color-mix(in srgb, var(--red) 32%, transparent);
+  background: var(--red-tint);
+  color: var(--red-ink);
+}
+
+app-root .app-content .notice.warning,
+app-root .app-content .notice[role='note'] {
+  border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+  background: var(--gold-tint);
+  color: var(--ink);
+}
+
+app-root .app-content :is(.empty, .empty-state) {
+  padding: 1.35rem 1rem;
+  border: 1.5px dashed var(--line-2);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  color: var(--muted);
+  text-align: center;
+  font-size: 0.9rem;
+}
+
+app-root .app-content .dialog-backdrop {
+  position: fixed;
+  z-index: 1200;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+  background: rgba(7, 20, 17, 0.55);
+  backdrop-filter: blur(3px);
+}
+
+app-root .app-content .confirmation-dialog {
+  width: min(100%, 33rem);
+  padding: 1.65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+app-root .app-content .dialog-actions {
+  justify-content: flex-end;
+  margin-top: 1.25rem;
+}
+
+/* Tabular alignment for numbers, dates, and identifiers. */
+app-root .app-content :is(.account-id, .student-id, .registration-number, .metric-card > strong, .date, time, td:first-child) {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  app-root .app-content .page {
+    width: min(100% - 1rem, 1280px);
+    padding: 1rem 0 2rem;
+  }
+
+  app-root .app-content .panel {
+    border-radius: var(--r);
+  }
+
+  app-root .app-content th,
+  app-root .app-content td {
+    padding: 0.62rem 0.7rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media print {
-  body.ems-id-card-printing * { visibility: hidden !important; }
+  body.ems-id-card-printing * {
+    visibility: hidden !important;
+  }
   body.ems-id-card-printing .bulk-id-card-print,
-  body.ems-id-card-printing .bulk-id-card-print * { visibility: visible !important; }
-  body.ems-id-card-printing .bulk-id-card-print { position: absolute; inset: 0; width: 100%; border: 0; box-shadow: none; }
+  body.ems-id-card-printing .bulk-id-card-print * {
+    visibility: visible !important;
+  }
+  body.ems-id-card-printing .bulk-id-card-print {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    border: 0;
+    box-shadow: none;
+  }
   body.ems-id-card-printing .bulk-id-card-print .panel-heading,
   body.ems-id-card-printing .bulk-id-card-print button,
   body.ems-id-card-printing .bulk-id-card-print .help,
-  body.ems-id-card-printing .bulk-id-card-print .eyebrow { display: none !important; }
-  body.ems-id-card-printing .bulk-id-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
-  body.ems-id-card-printing .bulk-id-card-grid .id-card { max-width: none; break-inside: avoid; background: #fff; color: #000; }
+  body.ems-id-card-printing .bulk-id-card-print .eyebrow {
+    display: none !important;
+  }
+  body.ems-id-card-printing .bulk-id-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  body.ems-id-card-printing .bulk-id-card-grid .id-card {
+    max-width: none;
+    break-inside: avoid;
+    background: #fff !important;
+    color: #000 !important;
+    border: 1px solid #000 !important;
+  }
+  body.ems-id-card-printing .bulk-id-card-grid .id-card :is(h3, p, .eyebrow, strong) {
+    color: #000 !important;
+  }
 }

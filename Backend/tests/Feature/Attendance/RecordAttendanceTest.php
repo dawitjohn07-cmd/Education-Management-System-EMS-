@@ -3,10 +3,13 @@
 namespace Tests\Feature\Attendance;
 
 use App\Models\AttendanceSession;
+use App\Models\Permission;
+use App\Models\Role;
 use App\Models\Section;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\User;
+use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\Support\CreatesAttendanceScenario;
 use Tests\TestCase;
@@ -261,5 +264,87 @@ class RecordAttendanceTest extends TestCase
         $response->assertOk();
         $response->assertJsonFragment(['id' => $firstSessionId]);
         $response->assertJsonMissing(['id' => $secondSessionId]);
+    }
+
+    public function test_record_officer_has_no_attendance_permissions_and_is_denied_all_attendance_endpoints(): void
+    {
+        $this->seed(EmsAccessControlSeeder::class);
+
+        $recordOfficerRole = Role::query()->where('name', 'record_officer')->firstOrFail();
+        $attendancePermission = Permission::query()->where('name', 'attendance.manage')->firstOrFail();
+        // Even if attendance.manage had been granted earlier, reseeding detaches it while preserving unrelated permissions.
+        $recordOfficerRole->permissions()->syncWithoutDetaching([$attendancePermission->id]);
+        $this->seed(EmsAccessControlSeeder::class);
+
+        $this->assertFalse($recordOfficerRole->permissions()->where('name', 'attendance.manage')->exists());
+        $this->assertFalse($recordOfficerRole->permissions()->where('name', 'attendance.review')->exists());
+        $this->assertTrue($recordOfficerRole->permissions()->where('name', 'students.manage')->exists());
+        $this->assertTrue($recordOfficerRole->permissions()->where('name', 'reports.view_school')->exists());
+
+        $teacherRole = Role::query()->where('name', 'teacher')->firstOrFail();
+        $directorRole = Role::query()->where('name', 'director')->firstOrFail();
+        $this->assertTrue($teacherRole->permissions()->where('name', 'attendance.manage')->exists());
+        $this->assertTrue($directorRole->permissions()->where('name', 'attendance.review')->exists());
+
+        $scenario = $this->createAttendanceScenario();
+        $sessionResponse = $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => now()->toDateString(),
+                'session_type' => 'daily',
+                'records' => [[
+                    'student_enrollment_id' => $scenario['enrollment']->id,
+                    'status' => 'present',
+                ]],
+            ])
+            ->assertCreated();
+        $sessionId = (int) $sessionResponse->json('data.id');
+
+        $recordOfficer = User::factory()->create();
+        $this->assignRole($recordOfficer, 'record_officer', 'Record Officer');
+        $recordOfficer->schools()->attach($scenario['school'], [
+            'position' => 'Record Officer',
+            'status' => 'active',
+        ]);
+
+        $date = now()->toDateString();
+
+        $this->actingAs($recordOfficer, 'sanctum')
+            ->getJson('/api/attendance/sessions')
+            ->assertForbidden();
+
+        $this->postJson('/api/attendance/sessions', [
+            'section_id' => $scenario['section']->id,
+            'attendance_date' => $date,
+            'session_type' => 'homeroom',
+            'records' => [[
+                'student_enrollment_id' => $scenario['enrollment']->id,
+                'status' => 'present',
+            ]],
+        ])->assertForbidden();
+
+        $this->getJson("/api/attendance/sessions/{$sessionId}")->assertForbidden();
+        $this->putJson("/api/attendance/sessions/{$sessionId}", [
+            'records' => [[
+                'student_enrollment_id' => $scenario['enrollment']->id,
+                'status' => 'absent',
+            ]],
+        ])->assertForbidden();
+        $this->postJson("/api/attendance/sessions/{$sessionId}/submit")->assertForbidden();
+        $this->postJson("/api/attendance/sessions/{$sessionId}/review", ['decision' => 'approved'])->assertForbidden();
+        $this->getJson("/api/attendance/students/{$scenario['student']->id}/records")->assertForbidden();
+        $this->getJson("/api/attendance/reports/school-summary?school_id={$scenario['school']->id}&from_date={$date}&to_date={$date}")->assertForbidden();
+        $this->getJson("/api/attendance/reports/school-summary/export?school_id={$scenario['school']->id}&from_date={$date}&to_date={$date}")->assertForbidden();
+        $this->getJson('/api/attendance/teachers')->assertForbidden();
+        $this->postJson('/api/attendance/teachers', [
+            'teacher_id' => $scenario['teacher']->id,
+            'attendance_date' => $date,
+            'status' => 'present',
+        ])->assertForbidden();
+
+        // Teacher still retains full recording/editing access on the same session
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->getJson("/api/attendance/sessions/{$sessionId}")
+            ->assertOk();
     }
 }

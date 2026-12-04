@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\Attendance\StudentAttendanceRecordResource;
 use App\Models\AttendanceRecord;
 use App\Models\Student;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -15,6 +16,9 @@ class StudentAttendanceController extends Controller
 {
     public function index(Request $request, Student $student): AnonymousResourceCollection
     {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Attendance records are not available to record officers.');
         Gate::authorize('view', $student);
 
         $filters = $request->validate([

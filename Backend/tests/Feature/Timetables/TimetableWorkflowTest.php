@@ -2,9 +2,13 @@
 
 namespace Tests\Feature\Timetables;
 
+use App\Models\AcademicYear;
 use App\Models\ClassSubject;
+use App\Models\SchoolClass;
 use App\Models\Section;
+use App\Models\Subject;
 use App\Models\TeacherAssignment;
+use App\Models\Term;
 use App\Models\Timetable;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
@@ -127,5 +131,132 @@ class TimetableWorkflowTest extends TestCase
 
         $this->actingAs($unrelated['teacher_user'], 'sanctum')->getJson('/api/timetables')
             ->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_record_officer_timetable_options_and_writes_derive_school_scope_and_reject_sunday(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $school = $scenario['school'];
+
+        $term = Term::query()->create([
+            'academic_year_id' => $scenario['academic_year']->id,
+            'name' => 'Term 1',
+            'sequence' => 1,
+            'starts_on' => $scenario['academic_year']->starts_on->toDateString(),
+            'ends_on' => $scenario['academic_year']->ends_on->toDateString(),
+            'status' => 'active',
+        ]);
+
+        // Second academic year in the same school to verify dependent year filtering data
+        $secondYear = AcademicYear::factory()->for($school)->create(['name' => '2027-2028', 'is_current' => false]);
+        $secondClass = SchoolClass::factory()
+            ->for($scenario['section']->schoolClass->gradeLevel, 'gradeLevel')
+            ->for($secondYear, 'academicYear')
+            ->create(['name' => 'Future Class']);
+        $secondSection = Section::factory()->for($secondClass, 'schoolClass')->create(['name' => 'F']);
+        $secondSubject = Subject::factory()->for($school)->create(['name' => 'Chemistry', 'code' => 'CHEM']);
+        $secondClassSubject = ClassSubject::factory()->for($secondSection)->for($secondSubject)->create();
+        TeacherAssignment::factory()->for($scenario['teacher'])->for($secondClassSubject)->create();
+
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($school, ['position' => 'Record Officer', 'status' => 'active']);
+
+        $classSubject = ClassSubject::query()->where('section_id', $scenario['section']->id)->firstOrFail();
+        $assignment = $scenario['teacher']->assignments()->where('class_subject_id', $classSubject->id)->firstOrFail();
+
+        // Options endpoint derives school from authenticated Record Officer and returns real school-scoped data
+        $optionsResponse = $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/timetables/options')
+            ->assertOk()
+            ->assertJsonPath('data.school.id', $school->id)
+            ->assertJsonPath('data.teachers.0.id', $scenario['teacher']->id);
+
+        $yearIds = collect($optionsResponse->json('data.academic_years'))->pluck('id')->all();
+        $this->assertEqualsCanonicalizing([$scenario['academic_year']->id, $secondYear->id], $yearIds);
+        $this->assertNotContains($otherSchool['academic_year']->id, $yearIds);
+
+        $classSubjectIds = collect($optionsResponse->json('data.class_subjects'))->pluck('id')->all();
+        $this->assertEqualsCanonicalizing([$classSubject->id, $secondClassSubject->id], $classSubjectIds);
+        $this->assertSame($term->id, $optionsResponse->json('data.academic_years.0.terms.0.id') ?? $optionsResponse->json('data.academic_years.1.terms.0.id'));
+
+        // Out-of-school school_id on options is rejected; Teacher cannot access Record Officer options
+        $this->getJson('/api/timetables/options?school_id='.$otherSchool['school']->id)->assertNotFound();
+        $this->actingAs($scenario['teacher_user'], 'sanctum')->getJson('/api/timetables/options')->assertForbidden();
+
+        // Sunday (weekday = 7) is rejected on create
+        $this->actingAs($officer, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $scenario['academic_year']->id,
+            'term_id' => $term->id,
+            'section_id' => $scenario['section']->id,
+            'class_subject_id' => $classSubject->id,
+            'teacher_assignment_id' => $assignment->id,
+            'weekday' => 7,
+            'period_number' => 1,
+            'starts_at' => '08:00',
+            'ends_at' => '08:45',
+        ])->assertUnprocessable()->assertJsonValidationErrors('weekday');
+
+        // Client-supplied school_id for another school is rejected on create
+        $this->actingAs($officer, 'sanctum')->postJson('/api/timetables', [
+            'school_id' => $otherSchool['school']->id,
+            'academic_year_id' => $scenario['academic_year']->id,
+            'section_id' => $scenario['section']->id,
+            'class_subject_id' => $classSubject->id,
+            'teacher_assignment_id' => $assignment->id,
+            'weekday' => 1,
+            'period_number' => 1,
+            'starts_at' => '08:00',
+            'ends_at' => '08:45',
+        ])->assertNotFound();
+
+        // Create succeeds without sending school_id (derived from Record Officer assignment)
+        $created = $this->actingAs($officer, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $scenario['academic_year']->id,
+            'term_id' => $term->id,
+            'section_id' => $scenario['section']->id,
+            'class_subject_id' => $classSubject->id,
+            'teacher_assignment_id' => $assignment->id,
+            'weekday' => 6, // Saturday remains valid
+            'period_number' => 1,
+            'starts_at' => '08:00',
+            'ends_at' => '08:45',
+        ])->assertCreated()
+            ->assertJsonPath('data.school_id', $school->id)
+            ->assertJsonPath('data.weekday', 6);
+        $timetableId = (int) $created->json('data.id');
+
+        // Sunday (weekday = 7) is rejected on update
+        $this->actingAs($officer, 'sanctum')->putJson("/api/timetables/{$timetableId}", [
+            'academic_year_id' => $scenario['academic_year']->id,
+            'term_id' => $term->id,
+            'section_id' => $scenario['section']->id,
+            'class_subject_id' => $classSubject->id,
+            'teacher_assignment_id' => $assignment->id,
+            'weekday' => 7,
+            'period_number' => 1,
+            'starts_at' => '08:00',
+            'ends_at' => '08:45',
+        ])->assertUnprocessable()->assertJsonValidationErrors('weekday');
+
+        // Existing historical Sunday timetable record remains preserved and readable
+        $historicalSunday = Timetable::query()->create([
+            'school_id' => $school->id,
+            'academic_year_id' => $scenario['academic_year']->id,
+            'section_id' => $scenario['section']->id,
+            'class_subject_id' => $classSubject->id,
+            'teacher_assignment_id' => $assignment->id,
+            'weekday' => 7,
+            'period_number' => 2,
+            'starts_at' => '09:00',
+            'ends_at' => '09:45',
+            'status' => 'approved',
+            'created_by' => $officer->id,
+        ]);
+
+        $this->actingAs($officer, 'sanctum')->getJson('/api/timetables')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $historicalSunday->id, 'weekday' => 7]);
     }
 }

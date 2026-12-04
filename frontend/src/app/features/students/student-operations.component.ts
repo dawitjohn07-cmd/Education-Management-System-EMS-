@@ -94,7 +94,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
             <label>Date of birth<input name="edit_student_date_of_birth" type="date" [(ngModel)]="studentEditDraft.date_of_birth"></label>
             <label>Gender<select name="edit_student_gender" [(ngModel)]="studentEditDraft.gender"><option value="">Not specified</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label>
             <label>Status<select name="edit_student_status" [(ngModel)]="studentEditDraft.status" required><option value="active">Active</option><option value="inactive">Inactive</option><option value="graduated">Graduated</option><option value="transferred">Transferred</option></select></label>
-            <div class="wide"><button type="submit" [disabled]="busy()">Save student</button> <button type="button" class="secondary" (click)="cancelStudentEdit()" [disabled]="busy()">Cancel</button></div>
+            <div class="wide form-actions"><button type="submit" [disabled]="busy()">Save student</button><button type="button" class="secondary" (click)="cancelStudentEdit()" [disabled]="busy()">Cancel</button></div>
           </form>
         </section>
       }
@@ -110,7 +110,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
                 <label>Grade Level<select name="enrollment_class" [(ngModel)]="enrollmentDraft.school_class_id" (ngModelChange)="enrollmentClassChanged()" required><option [ngValue]="null">Choose grade level</option>@for (item of enrollmentClasses(); track item.id) { <option [ngValue]="item.id">{{ item.grade_level.name }}</option> }</select></label>
                 <label>Section<select name="enrollment_section" [(ngModel)]="enrollmentDraft.section_id" required><option [ngValue]="null">Choose section</option>@for (section of enrollmentClass()?.sections ?? []; track section.id) { <option [ngValue]="section.id">{{ section.name }}</option> }</select></label>
                 <label>Enrolled on<input name="enrollment_date" type="date" [(ngModel)]="enrollmentDraft.enrolled_on" required></label>
-                <div class="wide"><button type="submit" [disabled]="busy() || !enrollmentDraft.academic_year_id || !enrollmentDraft.school_class_id || !enrollmentDraft.section_id">Enroll student</button><button class="secondary" type="button" (click)="cancelEnrollment()" [disabled]="busy()">Cancel</button></div>
+                <div class="wide form-actions"><button type="submit" [disabled]="busy() || !enrollmentDraft.academic_year_id || !enrollmentDraft.school_class_id || !enrollmentDraft.section_id">Enroll student</button><button class="secondary" type="button" (click)="cancelEnrollment()" [disabled]="busy()">Cancel</button></div>
               </form>
               <p class="help">The selected year, class, and section must belong to this student's school. A student can have only one enrollment per academic year.</p>
             </section>
@@ -118,11 +118,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
         }
       }
 
-      <section class="panel"><div class="panel-heading"><div><p class="eyebrow">Authorized roster</p><h2>Students <small>{{ studentCount() }}</small></h2></div><div><button class="secondary" type="button" (click)="loadStudents()">Search</button>@if (canManageAcademics()) { <button type="button" (click)="downloadRoster()" [disabled]="busy() || !selectedSchoolId || !isSelectedYearCurrent()">Download current-year roster CSV</button> }</div></div>
+      <section class="panel"><div class="panel-heading"><div><p class="eyebrow">Authorized roster</p><h2>Students <small>{{ studentCount() }}</small></h2></div><div class="card-actions"><button class="secondary" type="button" (click)="loadStudents()">Search</button>@if (canManageAcademics()) { <button type="button" (click)="downloadRoster()" [disabled]="busy() || !selectedSchoolId || !isSelectedYearCurrent()">Download current-year roster CSV</button> }</div></div>
         @if (canManageAcademics() && filters.academic_year_id && !isSelectedYearCurrent()) { <p class="help">Choose the school's active current academic year to export its roster.</p> }
         @if (canManageAcademics() && !filters.academic_year_id) { <p class="help">Select the school's active current academic year to export its roster.</p> }
         @if (students().length === 0 && !busy()) { <p class="empty">No students matched these filters.</p> }
-        <div class="table-wrap"><table><thead><tr><th>Registration</th><th>Student</th><th>Class</th><th>Status</th>@if (canRegister()) { <th>Actions</th> }</tr></thead><tbody>@for (student of students(); track student.id) { <tr><td>{{ student.registration_number }}</td><td>{{ student.first_name }} {{ student.middle_name || '' }} {{ student.last_name }}</td><td>{{ student.enrollments[0]?.class || 'Not enrolled' }}</td><td>{{ student.status }}</td>@if (canRegister()) { <td><button class="secondary" type="button" (click)="editStudent(student)">Edit</button> <button class="secondary" type="button" (click)="deleteStudent(student)" [disabled]="busy()">Delete</button> <button class="secondary" type="button" (click)="openEnrollment(student)">Enroll for another year</button></td> }</tr> }</tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Registration</th><th>Student</th><th>Class</th><th>Status</th>@if (canRegister()) { <th>Actions</th> }</tr></thead><tbody>@for (student of students(); track student.id) { <tr><td>{{ student.registration_number }}</td><td>{{ student.first_name }} {{ student.middle_name || '' }} {{ student.last_name }}</td><td>{{ student.enrollments[0]?.class || 'Not enrolled' }}</td><td><span class="badge" [attr.data-tone]="student.status === 'active' ? 'ok' : student.status === 'inactive' ? 'bad' : 'info'">{{ student.status }}</span></td>@if (canRegister()) { <td><div class="table-actions"><button class="secondary" type="button" (click)="editStudent(student)">Edit</button><button class="secondary" type="button" (click)="openEnrollment(student)">Enroll for another year</button><button class="danger" type="button" (click)="deleteStudent(student)" [disabled]="busy()">Delete</button></div></td> }</tr> }</tbody></table></div>
       </section>
     </main>
   `,

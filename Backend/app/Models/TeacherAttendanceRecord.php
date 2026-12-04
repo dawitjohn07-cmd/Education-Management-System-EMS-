@@ -34,7 +34,7 @@ class TeacherAttendanceRecord extends Model
                 $hasVisibilityScope = true;
             }
 
-            if ($user->roles()->whereIn('name', ['record_officer', 'director'])->exists()) {
+            if ($user->hasRole('director')) {
                 $schoolIds = $user->schools()->wherePivot('status', 'active')->select('schools.id');
                 $recordQuery->orWhereIn('school_id', $schoolIds);
                 $hasVisibilityScope = true;

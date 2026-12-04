@@ -82,10 +82,26 @@ export class AssessmentApiService {
     return this.http.get<ApiEnvelope<StudentTranscript>>(`${this.api}/results/students/${studentId}/transcript`);
   }
 
-  exportClassResults(schoolId: number, academicYearId: number, termId?: number, sectionId?: number): Observable<Blob> {
-    let params = new HttpParams().set('school_id', schoolId).set('academic_year_id', academicYearId);
-    if (termId) params = params.set('term_id', termId);
-    if (sectionId) params = params.set('section_id', sectionId);
+  exportClassResults(filters: {
+    schoolId?: number | null;
+    academicYearId: number;
+    termId?: number | null;
+    gradeLevelId?: number | null;
+    sectionId?: number | null;
+  }): Observable<Blob> {
+    let params = new HttpParams().set('academic_year_id', filters.academicYearId);
+    if (filters.schoolId !== undefined && filters.schoolId !== null) {
+      params = params.set('school_id', filters.schoolId);
+    }
+    if (filters.termId !== undefined && filters.termId !== null) {
+      params = params.set('term_id', filters.termId);
+    }
+    if (filters.gradeLevelId !== undefined && filters.gradeLevelId !== null) {
+      params = params.set('grade_level_id', filters.gradeLevelId);
+    }
+    if (filters.sectionId !== undefined && filters.sectionId !== null) {
+      params = params.set('section_id', filters.sectionId);
+    }
     return this.http.get(`${this.api}/assessments/reports/class-results`, { params, responseType: 'blob' });
   }
 

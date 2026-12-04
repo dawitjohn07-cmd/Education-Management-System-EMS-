@@ -13,7 +13,6 @@ class TeacherAttendanceRecordPolicy
     {
         return $user->roles()->whereIn('name', [
             'teacher',
-            'record_officer',
             'director',
             'education_officer',
         ])->exists();
@@ -25,7 +24,7 @@ class TeacherAttendanceRecordPolicy
             return Response::allow();
         }
 
-        if ($user->roles()->whereIn('name', ['record_officer', 'director'])->exists()) {
+        if ($user->hasRole('director')) {
             $isSchoolMember = $user->schools()
                 ->where('schools.id', $record->school_id)
                 ->wherePivot('status', 'active')
@@ -35,7 +34,7 @@ class TeacherAttendanceRecordPolicy
         }
 
         if (! $user->hasRole('education_officer')) {
-            return Response::denyAsNotFound();
+            return $user->hasRole('record_officer') ? Response::deny() : Response::denyAsNotFound();
         }
 
         return ($user->educationOfficerProfile?->canAccessSchool($record->school) ?? false)
@@ -45,15 +44,6 @@ class TeacherAttendanceRecordPolicy
 
     public function create(User $user, Teacher $teacher): Response
     {
-        if (! $user->hasRole('record_officer')) {
-            return Response::deny();
-        }
-
-        $isSchoolMember = $user->schools()
-            ->where('schools.id', $teacher->school_id)
-            ->wherePivot('status', 'active')
-            ->exists();
-
-        return $isSchoolMember ? Response::allow() : Response::denyAsNotFound();
+        return Response::deny();
     }
 }

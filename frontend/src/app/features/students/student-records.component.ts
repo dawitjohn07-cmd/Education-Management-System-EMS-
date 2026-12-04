@@ -77,7 +77,7 @@ import {
                 <article class="id-card"><p class="eyebrow">{{ card.student.school || 'Education Management System' }}</p><h3>{{ card.student.first_name }} {{ card.student.middle_name || '' }} {{ card.student.last_name }}</h3><p>{{ card.student.registration_number }}</p><p>Card number: <strong>{{ card.card_number }}</strong></p><p>Issued {{ card.issued_on | date:'mediumDate' }}</p>@if (card.expires_on) { <p>Expires {{ card.expires_on | date:'mediumDate' }}</p> }</article>
               }</div>
               <p class="help">Page {{ bulkCardPage() }} of {{ bulkCardLastPage() }} · {{ bulkCardTotal() }} active cards. Only issued cards are printed; this action does not issue or replace cards.</p>
-              @if (bulkCardLastPage() > 1) { <div class="wide"><button type="button" class="secondary" (click)="loadBulkCards(bulkCardPage() - 1)" [disabled]="bulkCardPage() <= 1 || bulkCardLoading()">Previous</button><button type="button" class="secondary" (click)="loadBulkCards(bulkCardPage() + 1)" [disabled]="bulkCardPage() >= bulkCardLastPage() || bulkCardLoading()">Next</button></div> }
+              @if (bulkCardLastPage() > 1) { <div class="wide form-actions"><button type="button" class="secondary" (click)="loadBulkCards(bulkCardPage() - 1)" [disabled]="bulkCardPage() <= 1 || bulkCardLoading()">Previous</button><button type="button" class="secondary" (click)="loadBulkCards(bulkCardPage() + 1)" [disabled]="bulkCardPage() >= bulkCardLastPage() || bulkCardLoading()">Next</button></div> }
             }
           </section>
         }
@@ -111,10 +111,10 @@ import {
           @if (documents().length) {
             <div class="table-wrap"><table><thead><tr><th>Type</th><th>File</th><th>Status</th><th>Review note</th><th>Added</th><th>Actions</th></tr></thead><tbody>
               @for (document of documents(); track document.id) {
-              <tr><td>{{ document.document_type.replaceAll('_', ' ') }}</td><td>{{ document.original_name }}</td><td><span class="status">{{ document.status }}</span></td><td>{{ document.review_note || '—' }}</td><td>{{ document.created_at | date:'mediumDate' }}</td>
-                  <td class="record-actions"><button type="button" class="secondary" (click)="download(document)" [disabled]="busy()">Download</button>
+              <tr><td>{{ document.document_type.replaceAll('_', ' ') }}</td><td>{{ document.original_name }}</td><td><span class="status" [attr.data-tone]="document.status === 'verified' ? 'ok' : document.status === 'rejected' ? 'bad' : 'warn'">{{ document.status }}</span></td><td>{{ document.review_note || '—' }}</td><td>{{ document.created_at | date:'mediumDate' }}</td>
+                  <td><div class="table-actions"><button type="button" class="secondary" (click)="download(document)" [disabled]="busy()">Download</button>
                     @if (canReview() && document.status === 'pending') { <button type="button" (click)="review(document, 'verified')" [disabled]="busy()">Verify</button><button type="button" class="danger" (click)="review(document, 'rejected')" [disabled]="busy()">Reject</button> }
-                  </td>
+                  </div></td>
                 </tr>
               }
             </tbody></table></div>

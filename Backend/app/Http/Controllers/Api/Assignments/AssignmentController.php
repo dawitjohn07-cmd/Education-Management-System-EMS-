@@ -25,6 +25,7 @@ class AssignmentController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
         $filters = $request->validate([
             'school_id' => ['sometimes', 'integer', 'exists:schools,id'],
             'academic_year_id' => ['sometimes', 'integer', 'exists:academic_years,id'],
@@ -59,6 +60,7 @@ class AssignmentController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
         $data = $this->validateAssignment($request);
         $this->assertTeacherAssignment($user, $data);
         $classSubject = ClassSubject::query()->with(['section.schoolClass.gradeLevel', 'subject'])->findOrFail($data['class_subject_id']);
@@ -78,6 +80,7 @@ class AssignmentController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
         $this->authorizeTeacherOwner($user, $assignment);
         abort_unless($assignment->status === 'draft' && ! $assignment->submissions()->exists(), 409);
         $data = $this->validateAssignment($request);
@@ -98,6 +101,7 @@ class AssignmentController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
         $this->authorizeTeacherOwner($user, $assignment);
         abort_unless($assignment->status === 'draft' && ! $assignment->submissions()->exists(), 409);
         $assignment->delete();
@@ -109,6 +113,7 @@ class AssignmentController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
         $this->authorizeTeacherOwner($user, $assignment);
         abort_unless($assignment->status === 'draft', 409);
         $assignment->forceFill(['status' => 'published', 'published_at' => now()])->save();
@@ -196,6 +201,7 @@ class AssignmentController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
         $this->authorizeTeacherOwner($user, $assignment);
         $submissions = $assignment->submissions()->with('studentEnrollment.student')->orderBy('submitted_at')->paginate(50);
 
@@ -206,6 +212,7 @@ class AssignmentController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
         $this->authorizeTeacherOwner($user, $assignment);
         abort_unless((int) $submission->assignment_id === (int) $assignment->id, 404);
         $scoreRules = ['nullable', 'numeric', 'min:0'];
@@ -250,7 +257,7 @@ class AssignmentController extends Controller
                 ->whereIn('school_id', $user->schools()->wherePivot('status', 'active')->select('schools.id'));
         }
 
-        if (($user->hasRole('record_officer') || $user->hasRole('director')) && $user->hasPermissionTo('assignments.view_school')) {
+        if ($user->hasRole('director') && $user->hasPermissionTo('assignments.view_school')) {
             return $query->whereIn('school_id', $user->schools()->wherePivot('status', 'active')->select('schools.id'));
         }
 

@@ -13,34 +13,55 @@ import { AuthService } from '../../core/auth/auth.service';
       <header><a routerLink="/workspace">← Workspace</a><p class="eyebrow">Account settings</p><h1>Your profile</h1><p>Update your own account details and password. Your role and school access are managed separately.</p></header>
       @if (profileNotice()) { <p class="notice success" role="status">{{ profileNotice() }}</p> }
       @if (profileError()) { <p class="notice error" role="alert">{{ profileError() }}</p> }
-      <section class="account-card">
-        <h2>Profile information</h2>
-        @if (auth.currentUser()?.email_verified) {
-          <p class="notice success">Email address verified</p>
-        } @else {
-          <p class="notice">Email address not verified yet.</p>
-          @if (verificationNotice()) { <p class="notice success" role="status">{{ verificationNotice() }}</p> }
-          @if (verificationError()) { <p class="notice error" role="alert">{{ verificationError() }}</p> }
-          <button type="button" (click)="resendVerification()" [disabled]="resendingVerification()">{{ resendingVerification() ? 'Sending…' : 'Resend verification email' }}</button>
+      <div class="account-grid">
+        <div class="account-stack">
+          <section class="account-card">
+            <h2>Profile information</h2>
+            @if (auth.currentUser()?.email_verified) {
+              <p class="notice success">Email address verified</p>
+            } @else {
+              <p class="notice">Email address not verified yet.</p>
+              @if (verificationNotice()) { <p class="notice success" role="status">{{ verificationNotice() }}</p> }
+              @if (verificationError()) { <p class="notice error" role="alert">{{ verificationError() }}</p> }
+              <button type="button" (click)="resendVerification()" [disabled]="resendingVerification()">{{ resendingVerification() ? 'Sending…' : 'Resend verification email' }}</button>
+            }
+            <form [formGroup]="profileForm" (ngSubmit)="saveProfile()">
+              <label for="profile-name">Name</label><input id="profile-name" formControlName="name" autocomplete="name" maxlength="255" required>
+              <label for="profile-email">Email</label><input id="profile-email" type="email" formControlName="email" autocomplete="email" maxlength="255" required>
+              <label for="profile-current-password">Current password to confirm changes</label><input id="profile-current-password" type="password" formControlName="current_password" autocomplete="current-password" required>
+              <button type="submit" [disabled]="profileForm.invalid || savingProfile()">{{ savingProfile() ? 'Saving…' : 'Save profile' }}</button>
+            </form>
+          </section>
+          <section class="account-card">
+            <h2>Change password</h2><p>Use at least 12 characters and confirm the new password.</p>
+            @if (passwordNotice()) { <p class="notice success" role="status">{{ passwordNotice() }}</p> }
+            @if (passwordError()) { <p class="notice error" role="alert">{{ passwordError() }}</p> }
+            <form [formGroup]="passwordForm" (ngSubmit)="changePassword()">
+              <label for="current-password">Current password</label><input id="current-password" type="password" formControlName="current_password" autocomplete="current-password" required>
+              <label for="new-password">New password</label><input id="new-password" type="password" formControlName="password" autocomplete="new-password" minlength="12" required>
+              <label for="confirm-password">Confirm new password</label><input id="confirm-password" type="password" formControlName="password_confirmation" autocomplete="new-password" minlength="12" required>
+              <button type="submit" [disabled]="passwordForm.invalid || savingPassword()">{{ savingPassword() ? 'Updating…' : 'Change password' }}</button>
+            </form>
+          </section>
+        </div>
+
+        @if (auth.currentUser(); as user) {
+          <aside class="account-card">
+            <h2>Your access</h2>
+            <div class="access-person">
+              <span class="access-avatar" aria-hidden="true">{{ user.name.trim().charAt(0).toUpperCase() }}</span>
+              <div><strong>{{ user.name }}</strong><small>{{ user.email }}</small></div>
+            </div>
+            <div class="access-meta">
+              <div class="access-row"><span>Roles</span><strong>{{ user.roles.join(', ').replaceAll('_', ' ') }}</strong></div>
+              @if (user.schools?.length) {
+                <div class="access-row"><span>School</span><strong>{{ user.schools?.[0]?.name }}</strong></div>
+              }
+            </div>
+            <p class="notice">Role and scope can only be changed by an authorized administrator, and every change is audited.</p>
+          </aside>
         }
-        <form [formGroup]="profileForm" (ngSubmit)="saveProfile()">
-          <label for="profile-name">Name</label><input id="profile-name" formControlName="name" autocomplete="name" maxlength="255" required>
-          <label for="profile-email">Email</label><input id="profile-email" type="email" formControlName="email" autocomplete="email" maxlength="255" required>
-          <label for="profile-current-password">Current password to confirm changes</label><input id="profile-current-password" type="password" formControlName="current_password" autocomplete="current-password" required>
-          <button type="submit" [disabled]="profileForm.invalid || savingProfile()">{{ savingProfile() ? 'Saving…' : 'Save profile' }}</button>
-        </form>
-      </section>
-      <section class="account-card">
-        <h2>Change password</h2><p>Use at least 12 characters and confirm the new password.</p>
-        @if (passwordNotice()) { <p class="notice success" role="status">{{ passwordNotice() }}</p> }
-        @if (passwordError()) { <p class="notice error" role="alert">{{ passwordError() }}</p> }
-        <form [formGroup]="passwordForm" (ngSubmit)="changePassword()">
-          <label for="current-password">Current password</label><input id="current-password" type="password" formControlName="current_password" autocomplete="current-password" required>
-          <label for="new-password">New password</label><input id="new-password" type="password" formControlName="password" autocomplete="new-password" minlength="12" required>
-          <label for="confirm-password">Confirm new password</label><input id="confirm-password" type="password" formControlName="password_confirmation" autocomplete="new-password" minlength="12" required>
-          <button type="submit" [disabled]="passwordForm.invalid || savingPassword()">{{ savingPassword() ? 'Updating…' : 'Change password' }}</button>
-        </form>
-      </section>
+      </div>
     </main>
   `,
   styleUrl: './account-workflows.component.scss',

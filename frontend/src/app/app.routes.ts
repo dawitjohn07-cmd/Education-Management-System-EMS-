@@ -92,7 +92,7 @@ export const routes: Routes = [
   {
     path: 'attendance',
     canActivate: [authenticatedGuard, roleGuard],
-    data: { roles: ['teacher', 'record_officer', 'director', 'education_officer', 'student', 'parent'] },
+    data: { roles: ['teacher', 'director', 'education_officer', 'student', 'parent'] },
     loadComponent: () => import('./features/attendance/attendance-workspace.component').then((module) => module.AttendanceWorkspaceComponent),
   },
   {
@@ -116,7 +116,7 @@ export const routes: Routes = [
   {
     path: 'assignments',
     canActivate: [authenticatedGuard, roleGuard],
-    data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent'] },
+    data: { roles: ['teacher', 'director', 'student', 'parent'] },
     loadComponent: () => import('./features/assignments/assignment-workspace.component').then((module) => module.AssignmentWorkspaceComponent),
   },
   {

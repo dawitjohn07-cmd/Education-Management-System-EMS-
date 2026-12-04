@@ -158,6 +158,7 @@ Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->nam
 });
 
 Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->prefix('timetables')->name('timetables.')->group(function (): void {
+    Route::get('/options', [TimetableController::class, 'options'])->name('options');
     Route::get('/', [TimetableController::class, 'index'])->name('index');
     Route::post('/', [TimetableController::class, 'store'])->name('store');
     Route::put('/{timetable}', [TimetableController::class, 'update'])->name('update');

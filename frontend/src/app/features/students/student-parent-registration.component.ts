@@ -133,22 +133,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
                 <td>{{ account.first_name }} {{ account.last_name }}</td>
                 <td>{{ account.email }}</td>
                 <td>{{ parentStudentSummary(account) }}</td>
-                <td>{{ account.is_active ? 'Active' : 'Inactive' }}</td>
-                <td><button type="button" class="secondary" (click)="editParent(account)">Edit</button> <button type="button" class="secondary" (click)="startLinkingStudent(account)" [disabled]="parentSaving() || !account.is_active">Link student</button> <button type="button" class="secondary" (click)="deleteParent(account)" [disabled]="parentSaving()">Delete</button></td>
+                <td><span class="badge" [attr.data-tone]="account.is_active ? 'ok' : 'bad'">{{ account.is_active ? 'Active' : 'Inactive' }}</span></td>
+                <td><div class="table-actions"><button type="button" class="secondary" (click)="editParent(account)">Edit</button><button type="button" class="secondary" (click)="startLinkingStudent(account)" [disabled]="parentSaving() || !account.is_active">Link student</button><button type="button" class="danger" (click)="deleteParent(account)" [disabled]="parentSaving()">Delete</button></div></td>
               </tr>
               @if (linkingStudentToParent()?.id === account.id) {
                 <tr class="parent-link-row">
                   <td colspan="5">
-                    <label>Choose an unlinked student
-                      <select [name]="'link_student_' + account.id" [(ngModel)]="parentLinkStudentId" required>
-                        <option [ngValue]="null">Choose a student</option>
-                        @for (student of students(); track student.id) {
-                          <option [ngValue]="student.id">{{ studentLabel(student) }}</option>
-                        }
-                      </select>
-                    </label>
-                    <button type="button" (click)="linkSelectedStudent(account)" [disabled]="parentSaving() || studentsLoading() || parentLinkStudentId === null">{{ parentSaving() ? 'Linking…' : 'Link student to parent' }}</button>
-                    <button type="button" class="secondary" (click)="cancelLinkingStudent()" [disabled]="parentSaving()">Cancel</button>
+                    <div class="parent-link-controls">
+                      <label>Choose an unlinked student
+                        <select [name]="'link_student_' + account.id" [(ngModel)]="parentLinkStudentId" required>
+                          <option [ngValue]="null">Choose a student</option>
+                          @for (student of students(); track student.id) {
+                            <option [ngValue]="student.id">{{ studentLabel(student) }}</option>
+                          }
+                        </select>
+                      </label>
+                      <div class="parent-link-actions">
+                        <button type="button" (click)="linkSelectedStudent(account)" [disabled]="parentSaving() || studentsLoading() || parentLinkStudentId === null">{{ parentSaving() ? 'Linking…' : 'Link student to parent' }}</button>
+                        <button type="button" class="secondary" (click)="cancelLinkingStudent()" [disabled]="parentSaving()">Cancel</button>
+                      </div>
+                    </div>
                   </td>
                 </tr>
               }
@@ -163,7 +167,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
             <label>Last name<input name="edit_parent_last_name" [(ngModel)]="parentEditDraft.last_name" maxlength="120" required></label>
             <label>Email<input name="edit_parent_email" type="email" [(ngModel)]="parentEditDraft.email" maxlength="255" required></label>
             <label>Phone (optional)<input name="edit_parent_phone" [(ngModel)]="parentEditDraft.phone" maxlength="40"></label>
-            <div class="wide"><button type="submit" [disabled]="parentSaving()">Save parent changes</button> <button type="button" class="secondary" (click)="cancelParentEdit()" [disabled]="parentSaving()">Cancel</button></div>
+            <div class="wide form-actions"><button type="submit" [disabled]="parentSaving()">Save parent changes</button><button type="button" class="secondary" (click)="cancelParentEdit()" [disabled]="parentSaving()">Cancel</button></div>
           </form>
           </section>
       }

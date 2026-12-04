@@ -1,80 +1,472 @@
-:host { display: block; min-height: 100dvh; }
-
-.app-layout { display: grid; min-height: 100dvh; grid-template-columns: 16.25rem minmax(0, 1fr); background: var(--ems-canvas); }
-.app-drawer { position: sticky; top: 0; z-index: 30; display: flex; height: 100dvh; min-height: 34rem; flex-direction: column; padding: 1rem .8rem .75rem; border-right: 1px solid var(--ems-border); background: var(--ems-surface); }
-.drawer-brand { display: flex; align-items: center; gap: .75rem; padding: .35rem .45rem 1.25rem; color: var(--ems-ink); text-decoration: none; }
-.drawer-brand-mark { display: grid; flex: 0 0 2.6rem; width: 2.6rem; height: 2.6rem; place-items: center; border-radius: .85rem; background: linear-gradient(145deg, #315fe9, #1e3a8a); box-shadow: 0 7px 16px #1e3a8a24; color: #fff; font-size: 1.05rem; font-weight: 800; }
-.drawer-brand > span:last-child { display: grid; gap: .15rem; }
-.drawer-brand strong { font-size: .98rem; letter-spacing: -.025em; }
-.drawer-brand small { color: var(--ems-muted); font-size: .67rem; }
-.drawer-caption { display: flex; align-items: center; gap: .5rem; margin: 0 .55rem .75rem; color: #94a3b8; font-size: .62rem; font-weight: 750; letter-spacing: .1em; }
-.drawer-caption span { width: .45rem; height: .45rem; border-radius: 50%; background: #10a875; box-shadow: 0 0 0 .2rem #10a87518; }
-.drawer-navigation { flex: 1; overflow: auto; padding: 0 .15rem .75rem; scrollbar-color: #d4dce8 transparent; scrollbar-width: thin; }
-.drawer-group { margin-bottom: 1.1rem; }
-.drawer-group h2 { margin: 0 .6rem .35rem; color: #94a3b8; font-size: .62rem; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
-.drawer-link { position: relative; display: flex; min-height: 2.85rem; align-items: center; gap: .65rem; margin: .12rem 0; padding: .48rem .55rem; border: 1px solid transparent; border-radius: .7rem; color: #475569; text-decoration: none; transition: background .16s ease, border-color .16s ease, color .16s ease, transform .16s ease; }
-.drawer-link:hover { border-color: #e8eef9; background: #f8faff; color: var(--ems-blue-hover); transform: translateX(1px); }
-.drawer-link.active { border-color: #dbeafe; background: var(--ems-blue-soft); color: var(--ems-blue-hover); }
-.drawer-link.active::before { position: absolute; top: .5rem; bottom: .5rem; left: -.14rem; width: .2rem; border-radius: 99px; background: var(--ems-blue); content: ''; }
-.drawer-link-mark { display: grid; flex: 0 0 1.9rem; width: 1.9rem; height: 1.9rem; place-items: center; border-radius: .6rem; background: var(--ems-slate-100); color: #64748b; font-size: .68rem; font-weight: 800; }
-.drawer-link.active .drawer-link-mark { background: #dbeafe; color: var(--ems-blue-hover); }
-.drawer-link-copy { display: grid; min-width: 0; gap: .15rem; }
-.drawer-link-copy strong { overflow: hidden; color: inherit; font-size: .73rem; font-weight: 680; text-overflow: ellipsis; white-space: nowrap; }
-.drawer-link-copy small { overflow: hidden; color: #94a3b8; font-size: .61rem; text-overflow: ellipsis; white-space: nowrap; }
-.drawer-chevron { margin-left: auto; color: #aab6c7; font-size: 1.05rem; }
-.drawer-account { display: flex; align-items: center; gap: .6rem; padding: .8rem .2rem .1rem; border-top: 1px solid var(--ems-border); }
-.account-avatar { display: grid; flex: 0 0 2.25rem; width: 2.25rem; height: 2.25rem; place-items: center; border: 1px solid #dbeafe; border-radius: 50%; background: linear-gradient(145deg, #eff6ff, #e0f2fe); color: #1e40af; font-size: .68rem; font-weight: 800; }
-.account-details { display: grid; min-width: 0; flex: 1; gap: .16rem; }
-.account-details strong { overflow: hidden; color: #334155; font-size: .7rem; text-overflow: ellipsis; white-space: nowrap; }
-.account-details small { color: #94a3b8; font-size: .61rem; }
-.signout { display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: .55rem; background: transparent; color: #64748b; font-size: 1rem; cursor: pointer; }
-.signout:hover { background: var(--ems-danger-bg); color: var(--ems-danger); }
-.drawer-toggle { display: none; }
-
-.app-content { min-width: 0; min-height: 100dvh; }
-.workspace-topbar { position: sticky; top: 0; z-index: 20; display: flex; min-height: 4rem; align-items: center; justify-content: space-between; gap: 1rem; padding: .55rem clamp(1rem, 3vw, 2.75rem); border-bottom: 1px solid var(--ems-border); background: #ffffffed; backdrop-filter: blur(12px); }
-.topbar-context { display: grid; gap: .12rem; }
-.topbar-kicker { color: #94a3b8; font-size: .6rem; font-weight: 750; letter-spacing: .12em; }
-.topbar-context > strong { color: var(--ems-ink); font-size: .94rem; font-weight: 700; letter-spacing: -.02em; }
-.topbar-identity { display: flex; align-items: center; gap: 1rem; }
-.assigned-school-badge { display: inline-flex; align-items: center; gap: .55rem; padding: .38rem .7rem; border: 1px solid #bfdbfe; border-radius: 999px; background: #eff6ff; color: #1e40af; }
-.school-badge-icon { display: grid; width: 1.6rem; height: 1.6rem; place-items: center; border-radius: 50%; background: #dbeafe; font-size: .88rem; }
-.assigned-school-badge > span:last-child, .topbar-user > span:last-child { display: grid; gap: .08rem; }
-.assigned-school-badge small, .topbar-user small { color: #64748b; font-size: .58rem; line-height: 1.2; }
-.assigned-school-badge strong { max-width: 14rem; overflow: hidden; color: #1e3a8a; font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
-.topbar-user { display: flex; align-items: center; gap: .48rem; }
-.topbar-user strong { max-width: 11rem; overflow: hidden; color: #334155; font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
-.topbar-user .account-avatar { width: 2rem; height: 2rem; flex-basis: 2rem; }
-.topbar-signout { display: inline-flex; min-height: 2.2rem; align-items: center; gap: .4rem; padding: .42rem .72rem; border: 1px solid var(--ems-border); border-radius: .55rem; background: #fff; color: #334155; font-size: .68rem; font-weight: 650; cursor: pointer; }
-.topbar-signout:hover { border-color: #fecaca; background: var(--ems-danger-bg); color: var(--ems-danger); }
-
-@media (max-width: 760px) {
-  .app-layout { display: block; }
-  .app-drawer { position: sticky; top: 0; height: auto; min-height: 0; padding: .55rem .8rem; border-right: 0; border-bottom: 1px solid var(--ems-border); box-shadow: 0 5px 18px #0f172a08; }
-  .drawer-brand { padding: 0; }
-  .drawer-brand-mark { width: 2.25rem; height: 2.25rem; flex-basis: 2.25rem; border-radius: .72rem; }
-  .drawer-brand small { font-size: .62rem; }
-  .drawer-caption { display: none; }
-  .drawer-toggle { position: absolute; top: .68rem; right: .8rem; display: inline-flex; min-height: 2.15rem; align-items: center; justify-content: center; padding: .35rem .7rem; border: 1px solid var(--ems-border); border-radius: .6rem; background: #fff; color: #334155; font-size: .7rem; font-weight: 700; cursor: pointer; }
-  .drawer-navigation { display: none; max-height: min(65dvh, 32rem); flex: initial; margin-top: .5rem; padding: .4rem .1rem; border-top: 1px solid var(--ems-border); }
-  .drawer-navigation.mobile-open { display: block; overflow-y: auto; }
-  .drawer-group { margin-bottom: .55rem; }
-  .drawer-group h2 { margin-top: .65rem; }
-  .drawer-link { min-height: 2.65rem; }
-  .drawer-link-copy small { display: block; }
-  .drawer-chevron { display: block; }
-  .drawer-account { display: none; }
-  .drawer-account .signout { width: 2.1rem; height: 2.1rem; }
-  .workspace-topbar { position: relative; min-height: 3.6rem; padding: .5rem .85rem; }
-  .topbar-kicker { display: none; }
-  .topbar-context > strong { font-size: .82rem; }
-  .topbar-identity { gap: .45rem; }
-  .assigned-school-badge { gap: .35rem; padding: .28rem .45rem; }
-  .school-badge-icon { width: 1.4rem; height: 1.4rem; }
-  .assigned-school-badge strong { max-width: 8rem; font-size: .6rem; }
-  .assigned-school-badge small { font-size: .52rem; }
-  .topbar-user > span:last-child { display: none; }
-  .topbar-signout { min-height: 2rem; padding: .3rem .5rem; font-size: .62rem; }
+:host {
+  display: block;
+  min-height: 100dvh;
 }
 
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+.app-layout {
+  display: grid;
+  min-height: 100dvh;
+  grid-template-columns: 276px minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.app-drawer {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  height: 100dvh;
+  min-height: 32rem;
+  flex-direction: column;
+  padding: 18px 14px;
+  background: var(--side);
+  color: var(--side-ink);
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.drawer-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 6px 8px 16px;
+  color: #fff;
+  text-decoration: none;
+}
+
+.drawer-brand:hover {
+  text-decoration: none;
+}
+
+.drawer-brand-mark {
+  display: grid;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 11px;
+  background: var(--gold);
+  color: var(--gold-ink-on);
+  font-family: var(--font-head);
+  font-size: 20px;
+  font-weight: 700;
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.14);
+}
+
+.drawer-brand > span:last-child {
+  display: grid;
+  gap: 2px;
+}
+
+.drawer-brand strong {
+  font-family: var(--font-head);
+  font-size: 19px;
+  line-height: 1;
+  color: #fff;
+}
+
+.drawer-brand small {
+  color: var(--side-muted);
+  font-size: 11.5px;
+}
+
+.drawer-navigation {
+  flex: 1;
+  overflow: auto;
+  padding: 2px 2px 12px;
+  scrollbar-color: rgba(213, 229, 224, 0.25) transparent;
+  scrollbar-width: thin;
+}
+
+.drawer-group {
+  margin-top: 14px;
+}
+
+.drawer-group:first-child {
+  margin-top: 4px;
+}
+
+.drawer-group h2 {
+  margin: 0 0 6px;
+  padding: 0 10px;
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--side-muted);
+  letter-spacing: 0.01em;
+}
+
+.drawer-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  margin: 2px 0;
+  border-radius: 10px;
+  color: var(--side-ink);
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.drawer-link:hover {
+  background: var(--side-2);
+  color: #fff;
+  text-decoration: none;
+}
+
+.drawer-link.active {
+  background: var(--side-2);
+  color: #fff;
+}
+
+.drawer-link.active::before {
+  content: '';
+  position: absolute;
+  left: -14px;
+  top: 9px;
+  bottom: 9px;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+  background: var(--gold);
+}
+
+.drawer-link-mark {
+  display: grid;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--side-ink);
+  font-family: var(--font-head);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.drawer-link.active .drawer-link-mark {
+  background: rgba(233, 168, 27, 0.2);
+  color: var(--gold);
+}
+
+.drawer-link-copy {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.drawer-link-copy strong {
+  overflow: hidden;
+  color: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer-link-copy small {
+  overflow: hidden;
+  color: var(--side-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer-chevron {
+  margin-left: auto;
+  color: var(--side-muted);
+  font-size: 16px;
+}
+
+.drawer-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--side-2);
+}
+
+.account-avatar {
+  display: grid;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--gold-tint);
+  color: var(--gold-ink);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.account-details {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.account-details strong {
+  overflow: hidden;
+  color: #fff;
+  font-size: 13.5px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-details small {
+  color: var(--side-muted);
+  font-size: 12px;
+}
+
+.drawer-toggle {
+  display: none;
+}
+
+.app-content {
+  min-width: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  min-height: 60px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px clamp(16px, 3vw, 32px);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.topbar-context {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topbar-kicker {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.topbar-kicker::after {
+  content: '/';
+  margin-left: 8px;
+  color: var(--faint);
+}
+
+.topbar-context > strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.assigned-school-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border: 1px dashed var(--line-2);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.school-badge-icon {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--brand-tint);
+  color: var(--brand-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.assigned-school-badge > span:last-child {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.assigned-school-badge small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.assigned-school-badge strong {
+  max-width: 14rem;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px 3px 3px;
+  border-radius: 999px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.topbar-user:hover {
+  background: var(--surface);
+  text-decoration: none;
+}
+
+.topbar-user .account-avatar {
+  width: 30px;
+  height: 30px;
+  flex-basis: 30px;
+  font-size: 11.5px;
+}
+
+.topbar-user > span:last-child {
+  display: grid;
+  gap: 1px;
+}
+
+.topbar-user strong {
+  max-width: 11rem;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-user small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.1;
+}
+
+.topbar-signout {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.topbar-signout:hover {
+  border-color: var(--red-tint);
+  background: var(--red-tint);
+  color: var(--red);
+}
+
+@media (max-width: 960px) {
+  .app-layout {
+    display: block;
+  }
+
+  .app-drawer {
+    position: sticky;
+    top: 0;
+    height: auto;
+    min-height: 0;
+    padding: 10px 14px;
+  }
+
+  .drawer-brand {
+    padding: 0;
+  }
+
+  .drawer-brand-mark {
+    width: 34px;
+    height: 34px;
+    flex-basis: 34px;
+    font-size: 18px;
+  }
+
+  .drawer-toggle {
+    display: inline-flex;
+    min-height: 36px;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 12px;
+    border: 1px solid rgba(213, 229, 224, 0.25);
+    border-radius: 10px;
+    background: var(--side-2);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 650;
+  }
+
+  .drawer-navigation {
+    display: none;
+    max-height: min(65dvh, 32rem);
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(213, 229, 224, 0.14);
+  }
+
+  .drawer-navigation.mobile-open {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .drawer-account {
+    display: none;
+  }
+
+  .workspace-topbar {
+    position: relative;
+    min-height: 54px;
+    padding: 8px 14px;
+  }
+
+  .topbar-kicker {
+    display: none;
+  }
+
+  .assigned-school-badge strong {
+    max-width: 9rem;
+    font-size: 12px;
+  }
+
+  .assigned-school-badge small,
+  .topbar-user > span:last-child {
+    display: none;
+  }
+}

@@ -84,9 +84,7 @@ class EmsAccessControlSeeder extends Seeder
                 'students.id_cards.manage',
                 'academics.manage',
                 'timetables.manage',
-                'assignments.view_school',
                 'announcements.manage',
-                'attendance.manage',
                 'results.view',
                 'grading.manage',
                 'reports.view_school',
@@ -123,6 +121,17 @@ class EmsAccessControlSeeder extends Seeder
                 $role->permissions()->sync($permissionIds);
             } else {
                 $role->permissions()->syncWithoutDetaching($permissionIds);
+                if ($roleName === 'record_officer') {
+                    $revokedIds = Permission::query()
+                        ->whereIn('name', [
+                            'attendance.manage',
+                            'attendance.review',
+                            'assignments.view_school',
+                            'assignments.manage',
+                        ])
+                        ->pluck('id');
+                    $role->permissions()->detach($revokedIds);
+                }
             }
         }
     }

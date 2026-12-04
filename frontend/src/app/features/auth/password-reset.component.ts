@@ -9,32 +9,45 @@ import { AuthService } from '../../core/auth/auth.service';
   standalone: true,
   imports: [ReactiveFormsModule, RouterLink],
   template: `
-    <main class="account-page recovery-page">
-      <section class="account-card">
-        <a routerLink="/login">← Sign in</a>
-        @if (mode === 'request') {
-          <p class="eyebrow">Account recovery</p><h1>Reset your password</h1>
-          <p>Enter your account email. If an account matches, we’ll send a reset link.</p>
-          @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
-          @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
-          <form [formGroup]="requestForm" (ngSubmit)="requestLink()">
-            <label for="recovery-email">Email address</label><input id="recovery-email" type="email" formControlName="email" autocomplete="email" required>
-            <button type="submit" [disabled]="requestForm.invalid || submitting()">{{ submitting() ? 'Sending…' : 'Send reset link' }}</button>
-          </form>
-        } @else {
-          <p class="eyebrow">Account recovery</p><h1>Choose a new password</h1>
-          <p>Use the email and secure link from your reset message.</p>
-          @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
-          @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
-          <form [formGroup]="resetForm" (ngSubmit)="reset()">
-            <label for="reset-email">Email address</label><input id="reset-email" type="email" formControlName="email" autocomplete="email" required>
-            <label for="reset-token">Reset token</label><input id="reset-token" formControlName="token" required>
-            <label for="reset-password">New password</label><input id="reset-password" type="password" formControlName="password" autocomplete="new-password" minlength="12" required>
-            <label for="reset-confirmation">Confirm new password</label><input id="reset-confirmation" type="password" formControlName="password_confirmation" autocomplete="new-password" minlength="12" required>
-            <button type="submit" [disabled]="resetForm.invalid || submitting()">{{ submitting() ? 'Resetting…' : 'Set new password' }}</button>
-          </form>
-        }
-      </section>
+    <main class="auth-split">
+      <aside class="auth-side">
+        <a class="auth-brand" routerLink="/home">
+          <span class="brand-mark" aria-hidden="true">E</span>
+          <span><strong>EMS</strong><small>Education Management System</small></span>
+        </a>
+        <div class="auth-side-copy">
+          <h2>{{ mode === 'request' ? 'Locked out? We’ll get you back in.' : 'Choose a new password.' }}</h2>
+          <p>{{ mode === 'request' ? 'Enter your account email and we’ll send a reset link if an account matches.' : 'Use the email and secure link from your reset message.' }}</p>
+        </div>
+        <span></span>
+      </aside>
+      <div class="auth-main">
+        <section class="account-card">
+          <a routerLink="/login">← Sign in</a>
+          @if (mode === 'request') {
+            <p class="eyebrow">Account recovery</p><h1>Reset your password</h1>
+            <p>Enter your account email. If an account matches, we’ll send a reset link.</p>
+            @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
+            @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
+            <form [formGroup]="requestForm" (ngSubmit)="requestLink()">
+              <label for="recovery-email">Email address</label><input id="recovery-email" type="email" formControlName="email" autocomplete="email" placeholder="name@school.edu.et" required>
+              <button type="submit" [disabled]="requestForm.invalid || submitting()">{{ submitting() ? 'Sending…' : 'Send reset link' }}</button>
+            </form>
+          } @else {
+            <p class="eyebrow">Account recovery</p><h1>Choose a new password</h1>
+            <p>Use the email and secure link from your reset message.</p>
+            @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
+            @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
+            <form [formGroup]="resetForm" (ngSubmit)="reset()">
+              <label for="reset-email">Email address</label><input id="reset-email" type="email" formControlName="email" autocomplete="email" required>
+              <label for="reset-token">Reset token</label><input id="reset-token" formControlName="token" required>
+              <label for="reset-password">New password</label><input id="reset-password" type="password" formControlName="password" autocomplete="new-password" minlength="12" required>
+              <label for="reset-confirmation">Confirm new password</label><input id="reset-confirmation" type="password" formControlName="password_confirmation" autocomplete="new-password" minlength="12" required>
+              <button type="submit" [disabled]="resetForm.invalid || submitting()">{{ submitting() ? 'Resetting…' : 'Set new password' }}</button>
+            </form>
+          }
+        </section>
+      </div>
     </main>
   `,
   styleUrl: './account-workflows.component.scss',

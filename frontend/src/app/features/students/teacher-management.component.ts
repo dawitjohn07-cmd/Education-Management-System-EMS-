@@ -48,7 +48,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
           <label>Last name<input name="teacher_last_name" [(ngModel)]="draft.last_name" maxlength="120" required></label>
           <label>Employee number<input name="teacher_employee_number" [(ngModel)]="draft.employee_number" maxlength="80" required></label>
           <label>Phone (optional)<input name="teacher_phone" [(ngModel)]="draft.phone" maxlength="40"></label>
-          <div class="wide"><button type="submit" [disabled]="saving() || !assignedSchool() || teacherForm.invalid">{{ saving() ? 'Saving…' : editingTeacher() ? 'Save teacher changes' : 'Create teacher account' }}</button>@if (editingTeacher()) { <button type="button" class="secondary" (click)="cancelEdit()" [disabled]="saving()">Cancel</button> }</div>
+          <div class="wide form-actions"><button type="submit" [disabled]="saving() || !assignedSchool() || teacherForm.invalid">{{ saving() ? 'Saving…' : editingTeacher() ? 'Save teacher changes' : 'Create teacher account' }}</button>@if (editingTeacher()) { <button type="button" class="secondary" (click)="cancelEdit()" [disabled]="saving()">Cancel</button> }</div>
         </form>
         @if (!assignedSchool()) { <p class="notice error" role="alert">No active school is assigned to your account. Contact your administrator.</p> }
         @if (teacherForm.invalid) { <p class="help">Complete the required name, email, first name, last name, and employee number fields to enable the button.</p> }
@@ -61,7 +61,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
         @if (!loading() && teachers().length === 0) { <p class="empty">No teacher accounts are registered at this school.</p> }
         @if (teachers().length > 0) {
           <div class="table-wrap"><table><thead><tr><th>Teacher</th><th>Email</th><th>Employee number</th><th>Account status</th><th>Actions</th></tr></thead><tbody>
-            @for (teacher of teachers(); track teacher.id) { <tr><td>{{ teacher.first_name }} {{ teacher.last_name }}</td><td>{{ teacher.email }}</td><td>{{ teacher.employee_number }}</td><td>{{ teacher.is_active ? 'Active' : 'Inactive' }}</td><td><button type="button" class="secondary" (click)="editTeacher(teacher)">Edit</button> <button type="button" class="secondary" (click)="deleteTeacher(teacher)" [disabled]="saving()">Delete</button></td></tr> }
+            @for (teacher of teachers(); track teacher.id) { <tr><td>{{ teacher.first_name }} {{ teacher.last_name }}</td><td>{{ teacher.email }}</td><td>{{ teacher.employee_number }}</td><td><span class="badge" [attr.data-tone]="teacher.is_active ? 'ok' : 'bad'">{{ teacher.is_active ? 'Active' : 'Inactive' }}</span></td><td><div class="table-actions"><button type="button" class="secondary" (click)="editTeacher(teacher)">Edit</button><button type="button" class="danger" (click)="deleteTeacher(teacher)" [disabled]="saving()">Delete</button></div></td></tr> }
           </tbody></table></div>
         }
       </section>

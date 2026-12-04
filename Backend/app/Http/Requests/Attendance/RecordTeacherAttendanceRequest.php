@@ -2,7 +2,6 @@
 
 namespace App\Http\Requests\Attendance;
 
-use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -10,13 +9,7 @@ class RecordTeacherAttendanceRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        $user = $this->user();
-
-        if (! $user instanceof User || ! $user->hasRole('record_officer')) {
-            return false;
-        }
-
-        return true;
+        return false;
     }
 
     /** @return array<string, array<int, mixed>> */

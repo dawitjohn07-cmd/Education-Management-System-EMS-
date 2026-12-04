@@ -9,10 +9,9 @@ use App\Models\GradeLevel;
 use App\Models\School;
 use App\Models\SchoolClass;
 use App\Models\Section;
-use App\Models\Subject;
-use App\Models\Teacher;
 use App\Models\TeacherAssignment;
 use App\Models\User;
+use App\Services\Academics\AcademicOptionsService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -42,36 +41,13 @@ class AcademicStructureController extends Controller
         ]]);
     }
 
-    public function options(School $school, Request $request): JsonResponse
+    public function options(School $school, Request $request, AcademicOptionsService $optionsService): JsonResponse
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         $this->authorizeSchoolSetup($user, $school);
 
-        return response()->json(['data' => [
-            'school' => ['id' => $school->id, 'name' => $school->name],
-            'academic_years' => AcademicYear::query()->where('school_id', $school->id)
-                ->with('terms:id,academic_year_id,name,sequence,starts_on,ends_on,status')
-                ->orderByDesc('starts_on')->get(['id', 'name', 'starts_on', 'ends_on', 'is_current', 'status']),
-            'grade_levels' => GradeLevel::query()->where('school_id', $school->id)->orderBy('sequence')->get(['id', 'name', 'sequence']),
-            'subjects' => Subject::query()->where('school_id', $school->id)->orderBy('name')->get(['id', 'name', 'code']),
-            'teachers' => Teacher::query()->where('school_id', $school->id)->where('status', 'active')
-                ->orderBy('last_name')->orderBy('first_name')->get(['id', 'employee_number', 'first_name', 'last_name']),
-            'classes' => SchoolClass::query()
-                ->whereHas('gradeLevel', fn (Builder $query) => $query->where('school_id', $school->id))
-                ->whereHas('academicYear', fn (Builder $query) => $query->where('school_id', $school->id))
-                ->with(['gradeLevel:id,name,sequence,school_id', 'academicYear:id,name,school_id', 'sections:id,school_class_id,name,capacity'])
-                ->orderBy('name')->get(),
-            'class_subjects' => ClassSubject::query()
-                ->whereHas('section.schoolClass.gradeLevel', fn (Builder $query) => $query->where('school_id', $school->id))
-                ->with([
-                    'section:id,school_class_id,name',
-                    'subject:id,name,code',
-                    'teacherAssignments:id,teacher_id,class_subject_id',
-                    'teacherAssignments.teacher:id,first_name,last_name,employee_number,status',
-                ])
-                ->get(['id', 'section_id', 'subject_id']),
-        ]]);
+        return response()->json(['data' => $optionsService->forSchool($school)]);
     }
 
     public function createClass(School $school, Request $request): JsonResponse

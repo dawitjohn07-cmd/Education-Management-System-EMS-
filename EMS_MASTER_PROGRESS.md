@@ -348,3 +348,87 @@ Strengthened the Angular workflow test to click all three quick-action buttons, 
 - Updated `frontend/src/app/app.ts` with page-title and mobile-menu presentation state only. Removed the duplicate inner dashboard top bar from `frontend/src/app/features/workspace/workspace-page.component.ts`; dashboard data/API behavior was not changed. Landing and sign-in screens now use the shared palette through global presentation overrides.
 - Files changed: `frontend/src/styles.scss`, `frontend/src/app/app.scss`, `frontend/src/app/app.html`, `frontend/src/app/app.ts`, and `frontend/src/app/features/workspace/workspace-page.component.ts`. No backend code, database schema/data, environment files, APIs, routes, or role guards changed.
 - Verification run in the local frontend project using Node **v26.13.1** and npm **11.20.0**: `npm run build -- --output-path "$env:TEMP\ems-ui-redesign-build"` succeeded (Angular production bundle generated). `npm test -- --watch=false` succeeded (**1 test file, 16 tests**). The frontend contains one `*.spec.ts` file. No backend tests were needed or run. Browser-based visual review across all role accounts was not available in this pass, so spacing, mobile appearance, and per-role rendered states still need a manual visual walkthrough in the running app.
+
+## Record Officer Class result export filters — 2026-12-04
+
+- Updated the Record Officer **Class result export** form in `frontend/src/app/features/assessments/assessment-workspace.component.ts` (`.scss`) and `assessment-api.service.ts` to add **Grade level** (`All grade levels`) and **Section** (`All sections`) combo-boxes alongside **Academic year** in a 3-column responsive grid (`.report-filters-row`), populated from school-scoped `academicOptions` with cascading section filtering.
+- Kept the assigned school read-only for Record Officers with no school selector and no client-supplied `school_id` sent on export; added loading, empty, retryable options-error, and `Blob` export-error states.
+- Updated `Backend/app/Http/Controllers/Api/Assessments/AssessmentReportsController.php` (`classResults`) to derive the Record Officer's active school membership server-side when `school_id` is omitted, validate `academic_year_id`, `term_id`, `grade_level_id`, and `section_id` within that school (and section-to-grade-level consistency), filter published results (`assessment_result_batches.status = 'published'`), and preserve existing CSV columns and grading scale evaluation.
+- Verification: `vendor/bin/pint --test` passed on `AssessmentReportsController.php` and `AssessmentReportsTest.php`; PHPUnit passed on `AssessmentReportsTest.php`, `RoleAuthorizationMatrixTest.php`, and `StudentRankingTest.php` against `ems_test_database` (**10 passed, 119 assertions**). Frontend `npm test` (**19 passed**, including `assessment-workspace-export.spec.ts`) and `npm run build` passed.
+
+## Remove Attendance access from Record Officer role — 2026-12-04
+
+- Removed **Attendance** from the Record Officer navigation menu in `frontend/src/app/app.ts` and removed `'record_officer'` from the `/attendance` route `data.roles` in `frontend/src/app/app.routes.ts` so `roleGuard` redirects Record Officers away from `/attendance` to `/workspace`.
+- Removed Record Officer attendance UI sections (session recording, school attendance report, and teacher daily attendance) and API requests from `frontend/src/app/features/attendance/attendance-workspace.component.ts` while keeping existing views and workflows intact for Teachers, Directors, Students, Parents, and Education Officers.
+- Removed `'attendance.manage'` from `'record_officer'` in `Backend/database/seeders/EmsAccessControlSeeder.php` and detached `attendance.manage` / `attendance.review` from `record_officer` on seed without modifying unrelated roles or permissions.
+- Enforced Record Officer denial (HTTP 403) across all backend attendance endpoints, models, requests, and policies without deleting attendance data or altering other roles' authorization:
+  - `Backend/app/Policies/AttendanceSessionPolicy.php` & `Backend/app/Models/AttendanceSession.php` (`scopeVisibleTo`)
+  - `Backend/app/Http/Requests/Attendance/RecordAttendanceRequest.php`
+  - `Backend/app/Http/Controllers/Api/Attendance/StudentAttendanceController.php`
+  - `Backend/app/Http/Controllers/Api/Attendance/SchoolAttendanceReportController.php`
+  - `Backend/app/Policies/TeacherAttendanceRecordPolicy.php`, `Backend/app/Models/TeacherAttendanceRecord.php` (`scopeVisibleTo`), and `Backend/app/Http/Requests/Attendance/RecordTeacherAttendanceRequest.php`
+- Updated and added tests in `Backend/tests/Feature/Attendance/RecordAttendanceTest.php`, `Backend/tests/Feature/Attendance/TeacherAttendanceTest.php`, and `frontend/src/app/features/students/student-registration-workflows.spec.ts`.
+- Verification:
+  - Backend Pint (`vendor/bin/pint --test` across all 11 changed PHP files in `ems-backend-1`): **PASS**.
+  - Backend PHPUnit against `ems_test_database` (`tests/Feature/Attendance`, `tests/Feature/RegionalAttendanceReportTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`): **24 passed (203 assertions)**.
+  - Frontend Vitest (`npm test`): **2 test files, 19 passed (19)**.
+  - Angular production build (`npm run build`): **passed** (`D:\EMS\frontend\dist\ems`).
+  - No databases/volumes were reset, no attendance records were deleted, and no environment files were changed.
+
+## Remove Assignments access from Record Officer role — 2026-12-04
+
+- Removed **Assignments** from the Record Officer navigation menu in `frontend/src/app/app.ts` and removed `'record_officer'` from `/assignments` route `data.roles` in `frontend/src/app/app.routes.ts` so `roleGuard` redirects Record Officers away from `/assignments` to `/workspace`.
+- Added a defensive Record Officer guard in `frontend/src/app/features/assignments/assignment-workspace.component.ts` so it does not trigger assignment API requests if instantiated directly for a Record Officer-only user, while keeping Teacher, Director, Student, and Parent workflows untouched.
+- Removed `'assignments.view_school'` from `'record_officer'` in `Backend/database/seeders/EmsAccessControlSeeder.php` and detached `assignments.view_school` / `assignments.manage` from `record_officer` on seed while preserving `assignments.manage` on `teacher`, `assignments.view_school` on `director`, and all unrelated Record Officer permissions.
+- Enforced Record Officer denial (`403`) in `Backend/app/Http/Controllers/Api/Assignments/AssignmentController.php` (`index`, `store`, `update`, `destroy`, `publish`, `submissions`, `grade`, plus existing `403` on `submit`) and removed `'record_officer'` from `visibleTo()`.
+- Added focused tests in `Backend/tests/Feature/Assignments/AssignmentWorkflowTest.php` and `frontend/src/app/features/students/student-registration-workflows.spec.ts`.
+- Verification:
+  - Backend Pint (`vendor/bin/pint --test` on `EmsAccessControlSeeder.php`, `AssignmentController.php`, and `AssignmentWorkflowTest.php`): **PASS**.
+  - Backend PHPUnit against `ems_test_database` (`tests/Feature/Assignments/AssignmentWorkflowTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`): **4 passed (99 assertions)**.
+  - Frontend Vitest (`npm test`): **2 test files, 20 passed (20)**.
+  - Angular production build (`npm run build`): **passed** (`D:\EMS\frontend\dist\ems`, initial total `314.32 kB`).
+  - No databases/volumes were reset, no assignment/submission records were deleted, and no environment files were changed.
+
+## Timetable options loading, school-scope derivation, and Sunday removal — 2026-12-04
+
+- **Causes found**:
+  - `TimetableWorkspaceComponent` previously initialized `draft.academic_year_id` to `null` (`Choose year`) without auto-selecting the current academic year, leaving dependent `Term`, `Class, section and subject`, and `Assigned teacher` selectors empty until manually changed; `Refresh` did not reload school options; options loading had no dedicated loading, empty, or retryable error states (errors could be overwritten by concurrent `load()`); dependent selectors relied on non-signal object properties under Zoneless Angular; and the Record Officer UI sent client-supplied `school_id` on options, list, create, and update requests.
+  - Read-only inspection of `ems_database` (`Menelik`, school `5`) also confirmed `academic_years` (`2026-2027`), 13 `school_classes`, 37 `sections`, and 1 active `teacher` exist, while `subjects`, `class_subjects`, `teacher_assignments`, and `terms` currently have `0` rows—making clear empty-state messages necessary when no subject/teacher assignments exist yet.
+  - Both frontend weekday selectors (`WEEKDAYS`) and backend `TimetableController::validateSchedule` (`between:1,7`) previously allowed Sunday (`7`).
+- **Backend changes**:
+  - Extracted shared `Backend/app/Services/Academics/AcademicOptionsService.php` (reused by `AcademicStructureController::options` and new `TimetableController::options` at `GET /api/timetables/options`).
+  - Updated `Backend/app/Http/Controllers/Api/Timetables/TimetableController.php` and `Backend/routes/api.php` so Record Officers' school scope is derived server-side from their single active school membership on `options`, `index`, `store`, and `update` (omitting requirement for client `school_id` and rejecting mismatched `school_id` with `404`), while preserving existing Director/Teacher/Student/Parent/Education Officer behavior.
+  - Updated `TimetableController::validateSchedule` weekday rule from `between:1,7` to `between:1,6` to reject Sunday (`7`) on create and update while keeping existing timetable rows intact.
+- **Frontend changes**:
+  - Updated `frontend/src/app/features/timetables/timetable-api.service.ts` (`options()` endpoint, optional `school_id` on `TimetablePayload`) and `timetable-workspace.component.ts` to load Record Officer options via `GET /api/timetables/options` and list/create/update without sending `school_id`, auto-select the active/current academic year, refresh dependent selectors reactively with signals (`draftRevision` + `computed`), display explicit loading/empty/retryable error states, reload options on Refresh, and remove Sunday (`7`) from both Weekday filter (keeping `All days`) and form Weekday selector (preserving `'Sunday'` display text if historical rows exist).
+- **Tests & verification**:
+  - Added backend tests in `Backend/tests/Feature/Timetables/TimetableWorkflowTest.php` and frontend Vitest tests in `frontend/src/app/features/timetables/timetable-workspace.spec.ts`.
+  - Backend Pint (`vendor/bin/pint --test` on `AcademicOptionsService.php`, `AcademicStructureController.php`, `TimetableController.php`, `routes/api.php`, `TimetableWorkflowTest.php`): **PASS** (5 files).
+  - Backend PHPUnit against `ems_test_database` (`tests/Feature/Timetables`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`): **7 passed (109 assertions)**.
+  - Frontend Vitest (`npm test`): **3 test files, 22 passed (22)**.
+  - Angular production build (`npm run build`): **passed** (`D:\EMS\frontend\dist\ems`, initial total `314.32 kB`).
+
+## Record Officer persistent demo dataset — 2026-12-04
+
+- **Files added**:
+  - `Backend/database/seeders/RecordOfficerDemoDatasetSeeder.php`: Idempotent, transaction-wrapped seeder targeting only `ems_database` (or `ems_test_database` under `testing`), using `Mail::fake()` so no real emails or Mailpit messages are sent, and creating synthetic `@ems-demo.test` records inside the active Record Officer's assigned school (`Menelik`, `school_id = 5`) without altering existing users or records.
+  - `Backend/tests/Feature/RecordOfficerDemoDatasetSeederTest.php`: Verifies idempotent double-seeding, zero sent emails, `.test` domain accounts, and Record Officer API endpoints on `ems_test_database`.
+- **Demo dataset populated in `ems_database` (`Menelik`, school `5`)**:
+  - **Academic years & terms**: Kept existing `2026-2027` (`id: 53`, current active) and added `2025-2026` (`closed`) + `2027-2028` (`active`, non-current), plus 3 terms (`2025-2026 Term 1` closed; `2026-2027 Term 1` and `Term 2` active).
+  - **Subjects, teachers & assignments**: 5 subjects (`DEMO-MATH`, `DEMO-ENG`, `DEMO-BIO`, `DEMO-CHEM`, `DEMO-HIST`), 5 teacher accounts (`DEMO-T-001`..`DEMO-T-005`), 15 `ClassSubject` links, and 15 `TeacherAssignment` records across `Class 7 / A`, `Class 8 / A`, and `Class 9 / A`.
+  - **Students & enrollments**: 30 synthetic students (`DEMO-ST-001`..`DEMO-ST-030`), 10 per section (`Class 7 / A`, `Class 8 / A`, `Class 9 / A`), with 30 active `2026-2027` enrollments (`24` with `.test` user accounts, `6` without user accounts) and 3 completed `2025-2026` `Class 6 / A` enrollments (`DEMO-ST-001`..`DEMO-ST-003`).
+  - **Parents**: 10 synthetic parent accounts (`demo.parent.01..10@ems-demo.test`) linked to 15 eligible students (5 multi-child parents with 2 students each, 5 single-child parents), leaving 15 demo students unlinked for Parent registration testing.
+  - **Same-school promotions**: 3 approved promotion records (`DEMO-ST-001`..`DEMO-ST-003` from `2025-2026` Grade 6 to `2026-2027` Grade 7).
+  - **Grading scale, assessments, marks & rankings**: 1 active `Menelik Standard Scale` (A–F), 6 Term 1 published assessments with result batches and marks across all 3 cohorts (including tied top scores on `DEMO-ST-021`/`DEMO-ST-022`, incomplete marks on `DEMO-ST-010`, and no marks on `DEMO-ST-020`), 3 Term 2 draft assessments, and 2 historical Grade 6 assessments (`1 approved` batch, `1 submitted` batch) so full-year and Term 1 rankings consistently return 28 ranked demo students and 2 unranked demo students (+1 pre-existing unranked student).
+  - **Documents & ID cards**: 8 student documents (`3 verified`, `3 pending`, `2 rejected` with valid placeholder PDFs on `local` private disk) and 17 ID cards (`15 active` for `DEMO-ST-001`..`DEMO-ST-015`, `2 revoked` historical cards; `DEMO-ST-016`..`DEMO-ST-030` left unissued).
+  - **Timetables, exam schedules & announcements**: 12 conflict-free timetable entries across Monday–Saturday (`weekday 1..6`, no Sunday: `6 approved`, `2 pending`, `2 draft`, `2 rejected`), 8 exam schedules (`3 approved`, `2 pending`, `2 draft`, `1 rejected`), and 3 school announcements.
+- **Omitted workflows**:
+  - Cross-school transfers (the live database has only one school, `Menelik`, and the Record Officer must remain single-school scoped).
+  - Attendance, Assignments, and Regional Reporting records (`0` rows created; Record Officer is unauthorized for these modules).
+- **Verification**:
+  - Connected DB verified as `ems_database` via `php artisan db:show --counts` before seeding; seeder ran twice cleanly (`1,593 ms` then `968 ms`) with identical pre/post-run-2 row counts and `0` emails in Mailpit (`http://localhost:8025/api/v1/messages`).
+  - Live read-only HTTP kernel checks as Record Officer user `101` against `ems_database` returned `200` for `/api/auth/me`, `/api/students`, `/api/students/parent-registration-options`, `/api/students/school-parents`, `/api/teachers`, `/api/schools/5/academic-options`, `/api/timetables/options`, `/api/timetables`, `/api/exam-schedules`, `/api/student-mobility`, `/api/schools/5/id-cards/bulk`, `/api/rankings`, `/api/assessments/reports/class-results`, `/api/communication/announcements`, `/api/grading-scales`, `/api/schools/5/students/roster/export`, `/api/students/{id}/documents`, and `/api/student-documents/{id}/download`, and `403` for `/api/attendance/sessions` and `/api/assignments`.
+  - Backend Pint (`vendor/bin/pint --test` on `RecordOfficerDemoDatasetSeeder.php` and `RecordOfficerDemoDatasetSeederTest.php`): **PASS** (2 files).
+  - Full Backend PHPUnit suite against `ems_test_database`: **118 passed (1,114 assertions)**.
+  - Frontend Vitest (`npm test`): **3 test files, 22 passed (22)**.
+  - Angular production build (`npm run build`): **passed** (`D:\EMS\frontend\dist\ems`, initial total `314.32 kB`).

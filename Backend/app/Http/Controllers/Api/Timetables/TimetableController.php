@@ -12,6 +12,7 @@ use App\Models\Teacher;
 use App\Models\TeacherAssignment;
 use App\Models\Timetable;
 use App\Models\User;
+use App\Services\Academics\AcademicOptionsService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,20 +23,66 @@ use Illuminate\Validation\ValidationException;
 
 class TimetableController extends Controller
 {
+    public function options(Request $request, AcademicOptionsService $optionsService): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+
+        if ($user->hasRole('record_officer')) {
+            $schoolId = $this->recordOfficerSchoolId($user);
+            if ($request->filled('school_id') && $request->integer('school_id') !== $schoolId) {
+                abort(404);
+            }
+            abort_unless($user->hasPermissionTo('timetables.manage') || $user->hasPermissionTo('academics.manage'), 403);
+            $school = School::query()->findOrFail($schoolId);
+
+            return response()->json(['data' => $optionsService->forSchool($school)]);
+        }
+
+        if ($user->hasRole('director')) {
+            abort_unless($user->hasPermissionTo('timetables.review') || $user->hasPermissionTo('academics.manage'), 403);
+            $validated = $request->validate([
+                'school_id' => ['required', 'integer', 'exists:schools,id'],
+            ]);
+            $schoolId = (int) $validated['school_id'];
+            abort_unless($user->schools()->where('schools.id', $schoolId)->wherePivot('status', 'active')->exists(), 404);
+            $school = School::query()->findOrFail($schoolId);
+
+            return response()->json(['data' => $optionsService->forSchool($school)]);
+        }
+
+        abort(403);
+    }
+
     public function index(Request $request): AnonymousResourceCollection
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        $isRecordOfficer = $user->hasRole('record_officer');
         $filters = $request->validate([
-            'school_id' => ['sometimes', 'integer', 'exists:schools,id'],
+            'school_id' => $isRecordOfficer
+                ? ['nullable', 'integer', 'exists:schools,id']
+                : ['sometimes', 'integer', 'exists:schools,id'],
             'academic_year_id' => ['sometimes', 'integer', 'exists:academic_years,id'],
             'section_id' => ['sometimes', 'integer', 'exists:sections,id'],
             'weekday' => ['sometimes', 'integer', 'between:1,7'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
+        $recordOfficerSchoolId = null;
+        if ($isRecordOfficer) {
+            $recordOfficerSchoolId = $this->recordOfficerSchoolId($user);
+            if (isset($filters['school_id']) && (int) $filters['school_id'] !== $recordOfficerSchoolId) {
+                abort(404);
+            }
+        }
+
         $schedules = $this->visibleTo($user)
-            ->when(isset($filters['school_id']), fn (Builder $query) => $query->where('school_id', $filters['school_id']))
+            ->when(
+                $recordOfficerSchoolId !== null,
+                fn (Builder $query) => $query->where('school_id', $recordOfficerSchoolId),
+                fn (Builder $query) => $query->when(isset($filters['school_id']), fn (Builder $filterQuery) => $filterQuery->where('school_id', $filters['school_id'])),
+            )
             ->when(isset($filters['academic_year_id']), fn (Builder $query) => $query->where('academic_year_id', $filters['academic_year_id']))
             ->when(isset($filters['section_id']), fn (Builder $query) => $query->where('section_id', $filters['section_id']))
             ->when(isset($filters['weekday']), fn (Builder $query) => $query->where('weekday', $filters['weekday']))
@@ -49,8 +96,9 @@ class TimetableController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
-        $validated = $this->validateSchedule($request);
-        $this->authorizeManage($user, (int) $validated['school_id']);
+        $schoolId = $this->resolveManageSchoolId($request, $user);
+        $validated = $this->validateSchedule($request, $schoolId);
+        $this->authorizeManage($user, $schoolId);
 
         $timetable = DB::transaction(function () use ($validated, $user): Timetable {
             $this->lockScheduleScope($validated);
@@ -73,8 +121,9 @@ class TimetableController extends Controller
         abort_unless($user instanceof User, 401);
         $this->authorizeManage($user, (int) $timetable->school_id);
         abort_unless(in_array($timetable->status, ['draft', 'rejected'], true), 409);
-        $validated = $this->validateSchedule($request);
-        $this->authorizeManage($user, (int) $validated['school_id']);
+        $schoolId = $this->resolveManageSchoolId($request, $user);
+        $validated = $this->validateSchedule($request, $schoolId);
+        $this->authorizeManage($user, $schoolId);
 
         $timetable = DB::transaction(function () use ($validated, $timetable): Timetable {
             $timetable = Timetable::query()->whereKey($timetable->id)->lockForUpdate()->firstOrFail();
@@ -200,21 +249,45 @@ class TimetableController extends Controller
         return $query->whereRaw('1 = 0');
     }
 
-    /** @return array<string, mixed> */
-    private function validateSchedule(Request $request): array
+    private function resolveManageSchoolId(Request $request, User $user): int
     {
-        return $request->validate([
-            'school_id' => ['required', 'integer', 'exists:schools,id'],
-            'academic_year_id' => ['required', 'integer', Rule::exists('academic_years', 'id')->where('school_id', $request->integer('school_id'))],
+        abort_unless($user->hasRole('record_officer') && $user->hasPermissionTo('timetables.manage'), 403);
+        $assignedSchoolId = $this->recordOfficerSchoolId($user);
+        if ($request->filled('school_id') && $request->integer('school_id') !== $assignedSchoolId) {
+            abort(404);
+        }
+
+        return $assignedSchoolId;
+    }
+
+    private function recordOfficerSchoolId(User $user): int
+    {
+        abort_unless($user->hasRole('record_officer'), 403);
+        $schoolIds = $user->schools()->wherePivot('status', 'active')->pluck('schools.id');
+        abort_unless($schoolIds->count() === 1, 403, 'Your account must have exactly one active school assignment.');
+
+        return (int) $schoolIds->first();
+    }
+
+    /** @return array<string, mixed> */
+    private function validateSchedule(Request $request, int $schoolId): array
+    {
+        $validated = $request->validate([
+            'academic_year_id' => ['required', 'integer', Rule::exists('academic_years', 'id')->where('school_id', $schoolId)],
             'term_id' => ['nullable', 'integer', 'exists:terms,id'],
             'section_id' => ['required', 'integer', 'exists:sections,id'],
             'class_subject_id' => ['required', 'integer', 'exists:class_subjects,id'],
             'teacher_assignment_id' => ['required', 'integer', 'exists:teacher_assignments,id'],
-            'weekday' => ['required', 'integer', 'between:1,7'],
+            'weekday' => ['required', 'integer', 'between:1,6'],
             'period_number' => ['required', 'integer', 'min:1', 'max:20'],
             'starts_at' => ['required', 'date_format:H:i'],
             'ends_at' => ['required', 'date_format:H:i', 'after:starts_at'],
         ]);
+
+        return [
+            ...$validated,
+            'school_id' => $schoolId,
+        ];
     }
 
     /** @param array<string, mixed> $data */

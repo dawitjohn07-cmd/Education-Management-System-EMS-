@@ -51,7 +51,7 @@ class AttendanceSession extends Model
                 $hasVisibilityScope = true;
             }
 
-            if ($user->roles()->whereIn('name', ['record_officer', 'director'])->exists()) {
+            if ($user->hasRole('director')) {
                 $schoolIds = $user->schools()->wherePivot('status', 'active')->select('schools.id');
                 $sessionQuery->orWhereIn('attendance_sessions.school_id', $schoolIds);
                 $hasVisibilityScope = true;

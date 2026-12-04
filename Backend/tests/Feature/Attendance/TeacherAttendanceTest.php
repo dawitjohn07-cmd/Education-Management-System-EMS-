@@ -4,6 +4,7 @@ namespace Tests\Feature\Attendance;
 
 use App\Models\TeacherAttendanceRecord;
 use App\Models\User;
+use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\Support\CreatesAttendanceScenario;
 use Tests\TestCase;
@@ -13,7 +14,13 @@ class TeacherAttendanceTest extends TestCase
     use CreatesAttendanceScenario;
     use DatabaseTransactions;
 
-    public function test_record_officer_records_teacher_attendance_in_their_school(): void
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(EmsAccessControlSeeder::class);
+    }
+
+    public function test_record_officer_cannot_view_or_record_teacher_attendance(): void
     {
         $scenario = $this->createAttendanceScenario();
         $recordOfficer = User::factory()->create();
@@ -23,91 +30,61 @@ class TeacherAttendanceTest extends TestCase
             'status' => 'active',
         ]);
 
-        $response = $this->actingAs($recordOfficer, 'web')
+        $this->actingAs($recordOfficer, 'sanctum')
+            ->getJson('/api/attendance/teachers')
+            ->assertForbidden();
+
+        $this->actingAs($recordOfficer, 'sanctum')
             ->postJson('/api/attendance/teachers', [
                 'teacher_id' => $scenario['teacher']->id,
                 'attendance_date' => now()->toDateString(),
                 'status' => 'late',
                 'check_in_at' => now()->setTime(8, 15)->toIso8601String(),
                 'notes' => 'Arrived after the morning bell.',
-            ]);
+            ])
+            ->assertForbidden();
 
-        $response->assertCreated();
-        $response->assertJsonPath('data.status', 'late');
-        $this->assertDatabaseHas('teacher_attendance_records', [
-            'teacher_id' => $scenario['teacher']->id,
-            'school_id' => $scenario['school']->id,
-            'recorded_by' => $recordOfficer->id,
-            'status' => 'late',
-        ]);
+        $this->assertDatabaseCount('teacher_attendance_records', 0);
     }
 
-    public function test_record_officer_cannot_record_for_a_teacher_in_another_school(): void
+    public function test_director_and_teacher_retain_read_access_to_teacher_attendance_records(): void
     {
         $scenario = $this->createAttendanceScenario();
         $otherSchoolScenario = $this->createAttendanceScenario();
-        $recordOfficer = User::factory()->create();
-        $this->assignRole($recordOfficer, 'record_officer', 'Record Officer');
-        $recordOfficer->schools()->attach($scenario['school'], [
-            'position' => 'Record Officer',
+
+        $director = User::factory()->create();
+        $this->assignRole($director, 'director', 'Director');
+        $director->schools()->attach($scenario['school'], [
+            'position' => 'Director',
             'status' => 'active',
         ]);
 
-        $this->actingAs($recordOfficer, 'web')
-            ->postJson('/api/attendance/teachers', [
-                'teacher_id' => $otherSchoolScenario['teacher']->id,
-                'attendance_date' => now()->toDateString(),
-                'status' => 'present',
-            ])
-            ->assertNotFound();
-
-        $this->assertDatabaseCount('teacher_attendance_records', 0);
-    }
-
-    public function test_teacher_attendance_is_unique_per_teacher_and_date(): void
-    {
-        $scenario = $this->createAttendanceScenario();
-        $recordOfficer = User::factory()->create();
-        $this->assignRole($recordOfficer, 'record_officer', 'Record Officer');
-        $recordOfficer->schools()->attach($scenario['school'], [
-            'position' => 'Record Officer',
-            'status' => 'active',
-        ]);
-        $payload = [
+        $ownRecord = TeacherAttendanceRecord::query()->create([
+            'school_id' => $scenario['school']->id,
             'teacher_id' => $scenario['teacher']->id,
+            'recorded_by' => $director->id,
             'attendance_date' => now()->toDateString(),
             'status' => 'present',
-        ];
-
-        $this->actingAs($recordOfficer, 'web')
-            ->postJson('/api/attendance/teachers', $payload)
-            ->assertCreated();
-        $this->postJson('/api/attendance/teachers', $payload)->assertUnprocessable();
-
-        $this->assertSame(1, TeacherAttendanceRecord::query()->count());
-    }
-
-    public function test_teacher_check_out_must_follow_check_in(): void
-    {
-        $scenario = $this->createAttendanceScenario();
-        $recordOfficer = User::factory()->create();
-        $this->assignRole($recordOfficer, 'record_officer', 'Record Officer');
-        $recordOfficer->schools()->attach($scenario['school'], [
-            'position' => 'Record Officer',
-            'status' => 'active',
         ]);
 
-        $this->actingAs($recordOfficer, 'web')
-            ->postJson('/api/attendance/teachers', [
-                'teacher_id' => $scenario['teacher']->id,
-                'attendance_date' => now()->toDateString(),
-                'status' => 'present',
-                'check_in_at' => now()->setTime(9, 0)->toIso8601String(),
-                'check_out_at' => now()->setTime(8, 0)->toIso8601String(),
-            ])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('check_out_at');
+        $otherRecord = TeacherAttendanceRecord::query()->create([
+            'school_id' => $otherSchoolScenario['school']->id,
+            'teacher_id' => $otherSchoolScenario['teacher']->id,
+            'recorded_by' => $otherSchoolScenario['teacher_user']->id,
+            'attendance_date' => now()->toDateString(),
+            'status' => 'late',
+        ]);
 
-        $this->assertDatabaseCount('teacher_attendance_records', 0);
+        $this->actingAs($director, 'sanctum')
+            ->getJson('/api/attendance/teachers')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $ownRecord->id])
+            ->assertJsonMissing(['id' => $otherRecord->id]);
+
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->getJson('/api/attendance/teachers')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $ownRecord->id])
+            ->assertJsonMissing(['id' => $otherRecord->id]);
     }
 }

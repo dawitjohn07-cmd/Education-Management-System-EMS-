@@ -1,47 +1,238 @@
-:host { display: block; min-height: 100dvh; background: #f5f7fb; color: #172b4d; }
-.page { width: min(100% - 2rem, 58rem); margin: auto; padding: 2rem 0 4rem; }
-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
-h1, h2, p { margin-top: 0; }
-h1 { margin-bottom: 0; font-size: clamp(1.7rem, 4vw, 2.25rem); letter-spacing: -.04em; }
-h2 { margin-bottom: .5rem; font-size: 1.2rem; }
-.eyebrow { margin: 0 0 .4rem; color: #155eef; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-.school-scope-label { margin-bottom: 0; color: #344054; font-size: .9rem; }
-.panel { margin: 1rem 0; padding: clamp(1.1rem, 3vw, 1.6rem); border: 1px solid #e6ebf3; border-radius: 1rem; background: #fff; box-shadow: 0 8px 24px #253c6208; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-label { display: grid; gap: .4rem; color: #344054; font-size: .88rem; font-weight: 600; }
-input, select { width: 100%; min-width: 0; padding: .72rem .8rem; border: 1px solid #d7deea; border-radius: .62rem; background: #fff; color: #172b4d; font: inherit; }
-input:focus, select:focus { outline: 3px solid #155eef22; border-color: #155eef; }
-button { padding: .66rem .95rem; border: 1px solid #315fe9; border-radius: .62rem; background: linear-gradient(135deg,#4775ff,#3158dc); color: #fff; font: inherit; font-size: .86rem; font-weight: 680; cursor: pointer; }
-button:disabled { opacity: .55; cursor: not-allowed; }
-button.secondary { border-color: #dce2ec; background: #fff; color: #43536d; }
-.wide { grid-column: 1 / -1; }
-.empty, .help, .loading { color: #667085; font-size: .9rem; line-height: 1.5; }
-.student-selector { position: relative; display: grid; gap: .55rem; }
-.selected-students { display: flex; flex-wrap: wrap; gap: .45rem; }
-.selected-student { display: inline-flex; align-items: center; gap: .35rem; max-width: 100%; padding: .3rem .45rem .3rem .65rem; border: 1px solid #cdd9ff; border-radius: 999px; background: #f1f5ff; color: #2448ad; font-size: .8rem; font-weight: 600; }
-.selected-student { overflow-wrap: anywhere; }
-button.remove-student { display: inline-grid; width: 1.35rem; height: 1.35rem; padding: 0; place-items: center; border: 0; border-radius: 50%; background: transparent; color: #2448ad; font-size: 1rem; }
-.student-options { display: grid; gap: .2rem; max-height: 16rem; overflow-y: auto; padding: .4rem; border: 1px solid #d7deea; border-radius: .7rem; background: #fff; box-shadow: 0 10px 24px #172b4d14; }
-.student-option { display: flex; align-items: center; gap: .65rem; padding: .55rem .6rem; border-radius: .45rem; cursor: pointer; }
-.student-option:hover { background: #f4f7ff; }
-.student-option input { width: 1rem; height: 1rem; flex: 0 0 auto; margin: 0; padding: 0; accent-color: #315fe9; }
-.student-option span { overflow-wrap: anywhere; }
-.student-options-empty { margin: .35rem .55rem; }
-button.close-student-options { justify-self: end; padding: .45rem .7rem; }
-.notice { margin: 1rem 0; padding: .85rem 1rem; border: 1px solid transparent; border-radius: .7rem; line-height: 1.5; }
-.notice.error { border-color: #f9d8d4; background: #fff5f3; color: #a83f35; }
-.notice.success { border-color: #ccebdc; background: #f0fbf5; color: #08734e; }
-@media (max-width: 720px) {
-  .page { width: min(100% - 1rem, 56rem); padding-top: 1rem; }
-  header { align-items: flex-start; flex-direction: column; }
-  .form-grid { grid-template-columns: 1fr; }
-  .wide { grid-column: auto; }
+:host {
+  display: block;
+  min-width: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--ink);
 }
 
-.dialog-backdrop { position: fixed; z-index: 1200; inset: 0; display: grid; place-items: center; padding: 1rem; background: #172b4d80; }
-.confirmation-dialog { width: min(100%, 34rem); padding: 1.5rem; border: 1px solid #e6ebf3; border-radius: 1rem; background: #fff; box-shadow: 0 24px 64px #10182840; }
-.confirmation-dialog h2 { margin-bottom: .6rem; }
-.confirmation-dialog > p:not(.eyebrow) { color: #667085; font-size: .92rem; line-height: 1.55; }
-.linked-student-summary { overflow-wrap: anywhere; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: .65rem; margin-top: 1.25rem; }
-button.danger { border-color: #b42318; background: #b42318; color: #fff; }
+.page {
+  width: min(100% - 2rem, 1280px);
+  min-width: 0;
+  margin: auto;
+  padding: clamp(1.35rem, 2.8vw, 2rem) 0 4rem;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+h1,
+h2,
+p {
+  margin-top: 0;
+}
+
+h1 {
+  margin-bottom: 0;
+  font-family: var(--font-head);
+  font-size: clamp(1.65rem, 3.2vw, 1.95rem);
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  margin-bottom: 0.85rem;
+  font-family: var(--font-head);
+  font-size: 1.1875rem;
+}
+
+.eyebrow {
+  margin: 0 0 0.35rem;
+  color: var(--brand-2);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.panel {
+  min-width: 0;
+  margin: 0 0 1.25rem;
+  padding: clamp(1.15rem, 2.5vw, 1.5rem);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 1rem 1.1rem;
+}
+
+label {
+  display: grid;
+  gap: 0.4rem;
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+.empty,
+.help,
+.loading {
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.student-selector {
+  position: relative;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.selected-students {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.selected-student {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
+  padding: 0.32rem 0.45rem 0.32rem 0.72rem;
+  border-radius: 999px;
+  background: var(--brand-tint);
+  color: var(--brand-ink);
+  font-size: 0.82rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+button.remove-student {
+  display: inline-grid;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(10, 58, 51, 0.12);
+  color: var(--brand-ink);
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+button.remove-student:hover {
+  background: rgba(10, 58, 51, 0.22);
+}
+
+.student-options {
+  display: grid;
+  gap: 0;
+  max-height: 15rem;
+  overflow-y: auto;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.student-option {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--line);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.student-option:hover {
+  background: var(--brand-tint);
+}
+
+.student-option input {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--brand-2);
+}
+
+.student-option span {
+  overflow-wrap: anywhere;
+}
+
+.student-options-empty {
+  margin: 0.5rem;
+}
+
+button.close-student-options {
+  justify-self: end;
+  margin: 0.55rem 0.75rem;
+  padding: 0.4rem 0.75rem;
+}
+
+.parent-link-row td {
+  background: var(--surface-2);
+}
+
+.parent-link-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.parent-link-controls label {
+  flex: 1 1 260px;
+  max-width: 380px;
+}
+
+.confirmation-dialog h2 {
+  margin-bottom: 0.55rem;
+}
+
+.confirmation-dialog > p:not(.eyebrow) {
+  margin-bottom: 0.9rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.linked-student-summary {
+  overflow-wrap: anywhere;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.65rem;
+  margin-top: 1.25rem;
+}
+
+@media (max-width: 720px) {
+  .page {
+    width: min(100% - 1rem, 1280px);
+    padding-top: 1rem;
+  }
+
+  header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .wide {
+    grid-column: auto;
+  }
+}

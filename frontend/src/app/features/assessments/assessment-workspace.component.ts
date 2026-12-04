@@ -46,7 +46,7 @@ import { StudentApiService, AcademicOptions } from '../students/student-api.serv
           @if (assessments().length === 0) { <p class="empty">No assessments yet.</p> }
           <div class="card-list">@for (assessment of assessments(); track assessment.id) {
             <article class="assessment-card"><div><h3>{{ assessment.title }}</h3><p>{{ assessment.subject?.name }} · {{ assessment.school_class?.name }} / {{ assessment.section?.name }} · {{ assessment.maximum_marks }} marks</p></div>
-              <div class="card-actions"><span class="badge">{{ assessment.result_batch?.status ?? assessment.status }}</span>
+              <div class="card-actions"><span class="badge" [attr.data-tone]="(assessment.result_batch?.status ?? assessment.status) === 'published' || (assessment.result_batch?.status ?? assessment.status) === 'approved' ? 'ok' : (assessment.result_batch?.status ?? assessment.status) === 'submitted' || (assessment.result_batch?.status ?? assessment.status) === 'open' ? 'info' : ''">{{ assessment.result_batch?.status ?? assessment.status }}</span>
                 @if (assessment.status === 'draft') { <button type="button" class="secondary" (click)="activate(assessment)">Open</button> }
                 @if (assessment.status === 'open' && !['submitted','approved','published'].includes(assessment.result_batch?.status ?? '')) { <button type="button" (click)="openRoster(assessment)">Enter marks</button> }
               </div>
@@ -110,19 +110,33 @@ import { StudentApiService, AcademicOptions } from '../students/student-api.serv
         </section>
       }
 
-      @if (canReport()) { <section class="panel"><div class="section-heading"><div><p class="eyebrow">Reporting</p><h2>Class result export</h2></div></div>
-        @if (reportOptionsLoading()) { <p role="status">Loading your school report options…</p> }
+      @if (canReport()) { <section class="panel" id="class-result-export"><div class="section-heading"><div><p class="eyebrow">Reporting</p><h2>Class result export</h2></div></div>
+        @if (reportOptionsLoading()) { <p class="loading" role="status">Loading your school report options…</p> }
+        @if (reportOptionsError()) {
+          <div class="notice error" role="alert">{{ reportOptionsError() }}</div>
+          <p><button type="button" class="secondary" (click)="reloadReportOptions()">Retry loading report options</button></p>
+        }
         @if (!reportSchools().length && !reportOptionsLoading()) { <p class="empty">No active school membership is available for class reports.</p> }
         @if (reportSchools().length) {
           <form class="form-grid" (ngSubmit)="exportReport()">
-            @if (isRecordOfficer() || reportSchools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ reportSchools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label>School<select name="reportSchool" [(ngModel)]="report.school_id" (ngModelChange)="reportSchoolChanged($event)" required><option [ngValue]="null">Choose a school</option>@for (school of reportSchools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
-            <label>Academic year<select name="reportYear" [(ngModel)]="report.academic_year_id" (ngModelChange)="reportYearChanged()" [disabled]="!reportAcademicOptions()" required><option [ngValue]="null">Choose an academic year</option>@for (year of reportAcademicOptions()?.academic_years ?? []; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label>
+            @if (isRecordOfficer() || reportSchools().length === 1) { <p class="school-scope-label wide">Assigned school: <strong>{{ reportSchools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label class="wide">School<select name="reportSchool" [(ngModel)]="report.school_id" (ngModelChange)="reportSchoolChanged($event)" required><option [ngValue]="null">Choose a school</option>@for (school of reportSchools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
+            <div class="report-filters-row">
+              <label>Academic year<select name="reportYear" [(ngModel)]="report.academic_year_id" (ngModelChange)="reportYearChanged()" [disabled]="!reportAcademicOptions() || reportOptionsLoading() || !(reportAcademicOptions()?.academic_years?.length)" required><option [ngValue]="null">Choose an academic year</option>@for (year of reportAcademicOptions()?.academic_years ?? []; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label>
+              <label>Grade level<select name="reportGradeLevel" [(ngModel)]="report.grade_level_id" (ngModelChange)="reportGradeChanged()" [disabled]="!reportAcademicOptions() || reportOptionsLoading() || !report.academic_year_id || !reportGradeLevels().length"><option [ngValue]="null">All grade levels</option>@for (grade of reportGradeLevels(); track grade.id) { <option [ngValue]="grade.id">{{ grade.name }}</option> }</select></label>
+              <label>Section<select name="reportSection" [(ngModel)]="report.section_id" [disabled]="!reportAcademicOptions() || reportOptionsLoading() || !report.academic_year_id || !reportSections().length"><option [ngValue]="null">All sections</option>@for (section of reportSections(); track section.id) { <option [ngValue]="section.id">{{ section.label }}</option> }</select></label>
+            </div>
             @if (selectedSchoolReportYear()?.terms?.length) { <label>Term (optional)<select name="reportTerm" [(ngModel)]="report.term_id"><option [ngValue]="null">All terms</option>@for (term of selectedSchoolReportYear()?.terms ?? []; track term.id) { <option [ngValue]="term.id">{{ term.name }}</option> }</select></label> }
-            @if (reportSections().length) { <label>Section (optional)<select name="reportSection" [(ngModel)]="report.section_id"><option [ngValue]="null">All sections</option>@for (section of reportSections(); track section.id) { <option [ngValue]="section.id">{{ section.label }}</option> }</select></label> }
-            <div><button type="submit" [disabled]="busy() || reportOptionsLoading() || !report.academic_year_id">Download class results CSV</button></div>
+            @if (reportAcademicOptions() && !reportOptionsLoading() && !reportAcademicOptions()?.academic_years?.length) {
+              <p class="empty wide">No academic years are configured for this school yet.</p>
+            } @else if (report.academic_year_id && !reportOptionsLoading() && !reportGradeLevels().length) {
+              <p class="empty wide">No grade levels are configured for this school yet.</p>
+            } @else if (report.academic_year_id && !reportOptionsLoading() && !reportSections().length) {
+              <p class="empty wide">{{ report.grade_level_id ? 'No sections are configured for the selected grade level in this academic year.' : 'No sections are configured for the selected academic year.' }}</p>
+            }
+            <div class="wide report-actions"><button type="submit" [disabled]="busy() || reportOptionsLoading() || reportExporting() || !report.academic_year_id">{{ reportExporting() ? 'Downloading CSV…' : 'Download class results CSV' }}</button></div>
           </form>
         }
-        <p class="help">The export contains published student-level results for the selected school. The server verifies your school access.</p>
+        <p class="help">The export contains published student-level results for your assigned school. The server verifies your school access.</p>
       </section> }
     </main>
   `,
@@ -150,7 +164,45 @@ export class AssessmentWorkspaceComponent {
   readonly user = computed(() => this.auth.currentUser());
   readonly reportSchools = computed(() => this.user()?.schools ?? []);
   readonly reportOptionsLoading = signal(false);
+  readonly reportOptionsError = signal<string | null>(null);
+  readonly reportExporting = signal(false);
   readonly reportAcademicOptions = signal<AcademicOptions | null>(null);
+  private readonly reportFilterVersion = signal(0);
+  readonly reportGradeLevels = computed<Array<{ id: number; name: string; sequence: number }>>(() => {
+    this.reportFilterVersion();
+    const options = this.reportAcademicOptions();
+    const academicYearId = this.report.academic_year_id;
+    if (!options || academicYearId === null) return [];
+
+    const configured = [...(options.grade_levels ?? [])].sort((a, b) => a.sequence - b.sequence);
+    if (configured.length > 0) return configured;
+
+    const byId = new Map<number, { id: number; name: string; sequence: number }>();
+    for (const schoolClass of options.classes ?? []) {
+      if (schoolClass.academic_year_id === academicYearId && schoolClass.grade_level) {
+        byId.set(schoolClass.grade_level.id, schoolClass.grade_level);
+      }
+    }
+    return [...byId.values()].sort((a, b) => a.sequence - b.sequence);
+  });
+  readonly reportSections = computed<Array<{ id: number; label: string }>>(() => {
+    this.reportFilterVersion();
+    const options = this.reportAcademicOptions();
+    const academicYearId = this.report.academic_year_id;
+    if (!options || academicYearId === null) return [];
+
+    const gradeLevelId = this.report.grade_level_id;
+    return (options.classes ?? [])
+      .filter((schoolClass) => {
+        if (schoolClass.academic_year_id !== academicYearId) return false;
+        if (gradeLevelId === null) return true;
+        return (schoolClass.grade_level_id ?? schoolClass.grade_level?.id) === gradeLevelId;
+      })
+      .flatMap((schoolClass) => schoolClass.sections.map((section) => ({
+        id: section.id,
+        label: `${schoolClass.grade_level?.name ?? 'Grade'} · ${schoolClass.name} / ${section.name}`,
+      })));
+  });
   readonly isTeacher = computed(() => this.hasRole('teacher'));
   readonly isDirector = computed(() => this.hasRole('director'));
   readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
@@ -160,7 +212,13 @@ export class AssessmentWorkspaceComponent {
 
   selectedAssignmentKey = '';
   draft = { title: '', type: 'Quiz', maximum_marks: 100, assessment_date: '', submission_deadline: '', term_id: null as number | null, instructions: '' };
-  report = { school_id: null as number | null, academic_year_id: null as number | null, term_id: null as number | null, section_id: null as number | null };
+  report = {
+    school_id: null as number | null,
+    academic_year_id: null as number | null,
+    term_id: null as number | null,
+    grade_level_id: null as number | null,
+    section_id: null as number | null,
+  };
 
   constructor() {
     this.refresh();
@@ -175,15 +233,22 @@ export class AssessmentWorkspaceComponent {
         this.reportSchoolChanged(firstSchoolId);
       }
     }
+  }
 
+  reloadReportOptions(): void {
+    const schoolId = this.report.school_id ?? this.reportSchools()[0]?.id ?? null;
+    this.reportSchoolChanged(schoolId);
   }
 
   reportSchoolChanged(schoolId: number | null): void {
     this.report.school_id = schoolId;
     this.report.academic_year_id = null;
     this.report.term_id = null;
+    this.report.grade_level_id = null;
     this.report.section_id = null;
     this.reportAcademicOptions.set(null);
+    this.reportOptionsError.set(null);
+    this.reportFilterVersion.update((v) => v + 1);
     if (schoolId === null) return;
 
     this.reportOptionsLoading.set(true);
@@ -191,35 +256,34 @@ export class AssessmentWorkspaceComponent {
       next: (response) => {
         if (this.report.school_id === schoolId) {
           this.reportAcademicOptions.set(response.data);
+          this.reportFilterVersion.update((v) => v + 1);
         }
         this.reportOptionsLoading.set(false);
       },
       error: (error: unknown) => {
         this.reportOptionsLoading.set(false);
-        this.fail(error);
+        this.reportOptionsError.set(this.extractErrorMessage(error, 'Report filter options could not be loaded.'));
       },
     });
   }
 
   reportYearChanged(): void {
     this.report.term_id = null;
+    this.report.grade_level_id = null;
     this.report.section_id = null;
+    this.reportFilterVersion.update((v) => v + 1);
+  }
+
+  reportGradeChanged(): void {
+    this.reportFilterVersion.update((v) => v + 1);
+    if (this.report.section_id !== null && !this.reportSections().some((section) => section.id === this.report.section_id)) {
+      this.report.section_id = null;
+      this.reportFilterVersion.update((v) => v + 1);
+    }
   }
 
   selectedSchoolReportYear(): AcademicOptions['academic_years'][number] | undefined {
     return this.reportAcademicOptions()?.academic_years.find((year) => year.id === this.report.academic_year_id);
-  }
-
-  reportSections(): Array<{ id: number; label: string }> {
-    const academicYearId = this.report.academic_year_id;
-    if (academicYearId === null) return [];
-
-    return (this.reportAcademicOptions()?.classes ?? [])
-      .filter((schoolClass) => schoolClass.academic_year_id === academicYearId)
-      .flatMap((schoolClass) => schoolClass.sections.map((section) => ({
-        id: section.id,
-        label: `${schoolClass.grade_level.name} · ${schoolClass.name} / ${section.name}`,
-      })));
   }
 
   refresh(): void {
@@ -313,19 +377,31 @@ export class AssessmentWorkspaceComponent {
   }
 
   exportReport(): void {
-    if (!this.report.school_id || !this.report.academic_year_id) {
-      this.error.set('Choose a school and academic year for the class results export.');
+    if (this.report.academic_year_id === null || (!this.isRecordOfficer() && !this.report.school_id)) {
+      this.error.set('Choose an academic year for the class results export.');
       return;
     }
-    this.busy.set(true); this.error.set(null);
-    this.api.exportClassResults(
-      this.report.school_id,
-      this.report.academic_year_id,
-      this.report.term_id ?? undefined,
-      this.report.section_id ?? undefined,
-    ).subscribe({
-      next: (blob) => { this.downloadCsv(blob, 'ems-class-results.csv'); this.busy.set(false); this.notice.set('Class results CSV downloaded.'); },
-      error: (error: unknown) => this.fail(error),
+    this.busy.set(true);
+    this.reportExporting.set(true);
+    this.error.set(null);
+    this.notice.set(null);
+    this.api.exportClassResults({
+      schoolId: this.isRecordOfficer() ? undefined : this.report.school_id,
+      academicYearId: this.report.academic_year_id,
+      termId: this.report.term_id,
+      gradeLevelId: this.report.grade_level_id,
+      sectionId: this.report.section_id,
+    }).subscribe({
+      next: (blob) => {
+        this.downloadCsv(blob, 'ems-class-results.csv');
+        this.busy.set(false);
+        this.reportExporting.set(false);
+        this.notice.set('Class results CSV downloaded.');
+      },
+      error: (error: unknown) => {
+        this.reportExporting.set(false);
+        this.fail(error);
+      },
     });
   }
 
@@ -340,7 +416,43 @@ export class AssessmentWorkspaceComponent {
 
   private loadAssessments(): void { this.api.assessments().subscribe({ next: (response) => { this.assessments.set(response.data); this.busy.set(false); }, error: (error: unknown) => this.fail(error) }); }
   private run<T>(request: import('rxjs').Observable<T>, message: string, after: () => void): void { this.busy.set(true); this.error.set(null); this.notice.set(null); request.subscribe({ next: () => { this.busy.set(false); this.notice.set(message); after(); }, error: (error: unknown) => this.fail(error) }); }
-  private fail(error: unknown): void { this.busy.set(false); const response = error as HttpErrorResponse; const errors = response.error?.errors as Record<string, string[]> | undefined; this.error.set(errors ? Object.values(errors).flat().join(' ') : response.error?.message ?? 'The request could not be completed.'); }
+  private fail(error: unknown): void {
+    this.busy.set(false);
+    const response = error as HttpErrorResponse;
+    if (typeof Blob !== 'undefined' && response?.error instanceof Blob) {
+      void this.readBlobText(response.error)
+        .then((raw) => {
+          try {
+            const parsed = JSON.parse(raw) as { errors?: Record<string, string[]>; message?: string };
+            const errors = parsed.errors;
+            this.error.set(errors ? Object.values(errors).flat().join(' ') : parsed.message ?? 'The request could not be completed.');
+          } catch {
+            this.error.set('The request could not be completed.');
+          }
+        })
+        .catch(() => {
+          this.error.set('The request could not be completed.');
+        });
+      return;
+    }
+    this.error.set(this.extractErrorMessage(error, 'The request could not be completed.'));
+  }
+  private readBlobText(blob: Blob): Promise<string> {
+    if (typeof (blob as { text?: unknown }).text === 'function') {
+      return blob.text();
+    }
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(blob);
+    });
+  }
+  private extractErrorMessage(error: unknown, fallback: string): string {
+    const response = error as HttpErrorResponse;
+    const errors = response?.error?.errors as Record<string, string[]> | undefined;
+    return errors ? Object.values(errors).flat().join(' ') : response?.error?.message ?? fallback;
+  }
   private key(item: AssessmentAssignment): string { return `${item.section_id}:${item.subject_id}`; }
   private hasRole(role: string): boolean { return this.user()?.roles.includes(role) ?? false; }
 }

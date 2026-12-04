@@ -28,7 +28,7 @@ import { RegionalAttendanceReport, RegionalCatalogSubject, RegionalPeriod, Regio
             <label>Start date<input name="startsOn" type="date" [(ngModel)]="periodDraft.starts_on" required></label>
             <label>End date<input name="endsOn" type="date" [(ngModel)]="periodDraft.ends_on" required></label>
             @if (editingPeriod()) { <label>Status<select name="status" [(ngModel)]="periodDraft.status"><option value="active">Active</option><option value="archived">Archived</option></select></label> }
-            <div class="wide"><button type="submit" [disabled]="loading() || !periodDraft.region_id">{{ editingPeriod() ? 'Save period' : 'Create period' }}</button>@if (editingPeriod()) { <button type="button" class="secondary" (click)="newPeriod()">New period</button> }</div>
+            <div class="wide form-actions"><button type="submit" [disabled]="loading() || !periodDraft.region_id">{{ editingPeriod() ? 'Save period' : 'Create period' }}</button>@if (editingPeriod()) { <button type="button" class="secondary" (click)="newPeriod()">New period</button> }</div>
           </form> } @else { <p class="empty">Your account can view periods for its assigned school, but regional period changes require regional or global Education Officer scope.</p> }
         </section>
 
@@ -40,11 +40,11 @@ import { RegionalAttendanceReport, RegionalCatalogSubject, RegionalPeriod, Regio
             <label>Name<input name="regionalSubjectName" [(ngModel)]="catalogDraft.name" maxlength="255" required></label>
             <label>Code<input name="regionalSubjectCode" [(ngModel)]="catalogDraft.code" maxlength="255" required></label>
             @if (editingCatalogSubject()) { <label>Status<select name="regionalSubjectStatus" [(ngModel)]="catalogDraft.status"><option value="active">Active</option><option value="inactive">Inactive</option></select></label> }
-            <div class="wide"><button type="submit" [disabled]="catalogLoading() || !catalogDraft.name.trim() || !catalogDraft.code.trim()">{{ editingCatalogSubject() ? 'Save subject' : 'Add subject' }}</button>@if (editingCatalogSubject()) { <button type="button" class="secondary" (click)="newCatalogSubject()">New subject</button> }</div>
+            <div class="wide form-actions"><button type="submit" [disabled]="catalogLoading() || !catalogDraft.name.trim() || !catalogDraft.code.trim()">{{ editingCatalogSubject() ? 'Save subject' : 'Add subject' }}</button>@if (editingCatalogSubject()) { <button type="button" class="secondary" (click)="newCatalogSubject()">New subject</button> }</div>
           </form> }
           @if (!catalog().length && !catalogLoading() && catalogRegionId !== null) { <p class="empty">No shared subjects are listed for this region.</p> }
           @if (catalog().length) { <div class="table-wrap"><table><thead><tr><th>Name</th><th>Code</th><th>Status</th><th>Mapped schools</th>@if (catalogCanManage()) { <th>Action</th> }</tr></thead><tbody>
-            @for (subject of catalog(); track subject.regional_subject_id) { <tr><td>{{ subject.name }}</td><td>{{ subject.code }}</td><td>{{ subject.status }}</td><td>{{ subject.school_mapping_count }}</td>@if (catalogCanManage()) { <td><button type="button" class="secondary" (click)="editCatalogSubject(subject)">Edit</button></td> }</tr> }
+            @for (subject of catalog(); track subject.regional_subject_id) { <tr><td>{{ subject.name }}</td><td>{{ subject.code }}</td><td><span class="badge" [attr.data-tone]="subject.status === 'active' ? 'ok' : 'bad'">{{ subject.status }}</span></td><td>{{ subject.school_mapping_count }}</td>@if (catalogCanManage()) { <td><button type="button" class="secondary" (click)="editCatalogSubject(subject)">Edit</button></td> }</tr> }
           </tbody></table></div> }
         </section>
 
@@ -91,10 +91,12 @@ import { RegionalAttendanceReport, RegionalCatalogSubject, RegionalPeriod, Regio
             @if (!status().length) { <p class="empty">No school terms were found.</p> }
             <div class="table-wrap"><table><thead><tr><th>Academic year</th><th>Term</th><th>Mapped regional period</th><th>Change mapping</th></tr></thead><tbody>
               @for (year of options.academic_years; track year.id) { @for (term of year.terms; track term.id) {
-                <tr><td>{{ year.name }}</td><td>{{ term.name }}</td><td>{{ term.reporting_period_mapping?.regional_period?.label ?? 'Unmapped' }}</td><td>
-                  <select [name]="'period-'+term.id" [ngModel]="termPeriod(term.id)" (ngModelChange)="mapTerm(term.id, $event)" [disabled]="term.reporting_period_mapping?.regional_period?.status === 'archived'"><option [ngValue]="null">Choose regional period</option>@for (period of options.regional_periods; track period.id) { <option [ngValue]="period.id">{{ period.label }} · {{ period.starts_on }} to {{ period.ends_on }}</option> }</select>
-                  @if (term.reporting_period_mapping?.regional_period?.status === 'archived') { <p>Archived period mapping is read-only.</p> }
-                  @else if (term.reporting_period_mapping) { <button type="button" class="secondary" (click)="unmapTerm(term.id)">Remove mapping</button> }
+                <tr><td>{{ year.name }}</td><td>{{ term.name }}</td><td><span class="badge" [attr.data-tone]="term.reporting_period_mapping ? 'ok' : 'warn'">{{ term.reporting_period_mapping?.regional_period?.label ?? 'Unmapped' }}</span></td><td>
+                  <div class="mapping-cell">
+                    <select [name]="'period-'+term.id" [ngModel]="termPeriod(term.id)" (ngModelChange)="mapTerm(term.id, $event)" [disabled]="term.reporting_period_mapping?.regional_period?.status === 'archived'"><option [ngValue]="null">Choose regional period</option>@for (period of options.regional_periods; track period.id) { <option [ngValue]="period.id">{{ period.label }} · {{ period.starts_on }} to {{ period.ends_on }}</option> }</select>
+                    @if (term.reporting_period_mapping?.regional_period?.status === 'archived') { <small>Archived period mapping is read-only.</small> }
+                    @else if (term.reporting_period_mapping) { <button type="button" class="secondary" (click)="unmapTerm(term.id)">Remove mapping</button> }
+                  </div>
                 </td></tr>
               } }
             </tbody></table></div>

@@ -17,6 +17,7 @@ class SchoolAttendanceReportController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Attendance reports are not available to record officers.');
         $filters = $this->validatedFilters($request);
         Gate::authorize('viewReports', [Assessment::class, (int) $filters['school_id']]);
 
@@ -31,6 +32,7 @@ class SchoolAttendanceReportController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Attendance reports are not available to record officers.');
         $filters = $this->validatedFilters($request);
         Gate::authorize('viewReports', [Assessment::class, (int) $filters['school_id']]);
         $report = $reportService->summarize(

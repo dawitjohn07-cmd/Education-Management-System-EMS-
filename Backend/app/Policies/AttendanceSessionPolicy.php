@@ -12,7 +12,7 @@ class AttendanceSessionPolicy
 {
     public function record(User $user, Section $section): Response
     {
-        if (! $user->hasRole('record_officer') && ! $user->hasRole('teacher')) {
+        if (! $user->hasRole('teacher')) {
             return Response::deny();
         }
 
@@ -23,15 +23,10 @@ class AttendanceSessionPolicy
             return Response::denyAsNotFound();
         }
 
-        if ($user->hasRole('record_officer') && $this->belongsToSchoolId($user, $schoolId)) {
-            return Response::allow();
-        }
-
-        $teacherIsAssigned = $user->hasRole('teacher')
-            && $user->schools()
-                ->where('schools.id', $schoolId)
-                ->wherePivot('status', 'active')
-                ->exists()
+        $teacherIsAssigned = $user->schools()
+            ->where('schools.id', $schoolId)
+            ->wherePivot('status', 'active')
+            ->exists()
             && DB::table('teacher_assignments')
                 ->join('teachers', 'teachers.id', '=', 'teacher_assignments.teacher_id')
                 ->join('class_subjects', 'class_subjects.id', '=', 'teacher_assignments.class_subject_id')
@@ -47,7 +42,6 @@ class AttendanceSessionPolicy
     {
         return $user->roles()->whereIn('name', [
             'teacher',
-            'record_officer',
             'director',
             'education_officer',
         ])->exists();
@@ -59,7 +53,7 @@ class AttendanceSessionPolicy
             return Response::allow();
         }
 
-        if ($user->roles()->whereIn('name', ['record_officer', 'director'])->exists()) {
+        if ($user->hasRole('director')) {
             $isSchoolMember = $user->schools()
                 ->where('schools.id', $attendanceSession->school_id)
                 ->wherePivot('status', 'active')
@@ -69,7 +63,7 @@ class AttendanceSessionPolicy
         }
 
         if (! $user->hasRole('education_officer')) {
-            return Response::denyAsNotFound();
+            return $user->hasRole('record_officer') ? Response::deny() : Response::denyAsNotFound();
         }
 
         return ($user->educationOfficerProfile?->canAccessSchool($attendanceSession->school) ?? false)
@@ -79,6 +73,10 @@ class AttendanceSessionPolicy
 
     public function submit(User $user, AttendanceSession $attendanceSession): bool|Response
     {
+        if (! $user->hasRole('teacher')) {
+            return Response::deny();
+        }
+
         if (! $this->view($user, $attendanceSession)->allowed()) {
             return Response::denyAsNotFound();
         }
@@ -87,31 +85,34 @@ class AttendanceSessionPolicy
             return false;
         }
 
-        return $this->isAssignedTeacher($user, $attendanceSession)
-            || ($user->hasRole('record_officer') && $this->belongsToSchool($user, $attendanceSession));
+        return $this->isAssignedTeacher($user, $attendanceSession);
     }
 
     public function update(User $user, AttendanceSession $attendanceSession): bool|Response
     {
+        if (! $user->hasRole('teacher')) {
+            return Response::deny();
+        }
+
         if (! $this->view($user, $attendanceSession)->allowed()) {
             return Response::denyAsNotFound();
         }
 
         return $attendanceSession->status === 'draft'
-            && ($this->isAssignedTeacher($user, $attendanceSession)
-                || ($user->hasRole('record_officer') && $this->belongsToSchool($user, $attendanceSession)));
+            && $this->isAssignedTeacher($user, $attendanceSession);
     }
 
     public function review(User $user, AttendanceSession $attendanceSession): bool|Response
     {
-        if (! $this->view($user, $attendanceSession)->allowed()) {
+        if (! $user->hasRole('director') || ! $user->hasPermissionTo('attendance.review')) {
+            return Response::deny();
+        }
+
+        if (! $this->belongsToSchool($user, $attendanceSession)) {
             return Response::denyAsNotFound();
         }
 
-        return $attendanceSession->status === 'submitted'
-            && $user->hasRole('director')
-            && $user->hasPermissionTo('attendance.review')
-            && $this->belongsToSchool($user, $attendanceSession);
+        return $attendanceSession->status === 'submitted';
     }
 
     private function isAssignedTeacher(User $user, AttendanceSession $attendanceSession): bool
@@ -121,9 +122,9 @@ class AttendanceSessionPolicy
         }
 
         return $user->schools()
-                ->where('schools.id', $attendanceSession->school_id)
-                ->wherePivot('status', 'active')
-                ->exists()
+            ->where('schools.id', $attendanceSession->school_id)
+            ->wherePivot('status', 'active')
+            ->exists()
             && DB::table('teacher_assignments')
                 ->join('teachers', 'teachers.id', '=', 'teacher_assignments.teacher_id')
                 ->join('class_subjects', 'class_subjects.id', '=', 'teacher_assignments.class_subject_id')

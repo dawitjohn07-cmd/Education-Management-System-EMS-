@@ -48,8 +48,8 @@ import { AcademicOptions, MobilityRequestView, StudentApiService, StudentView, T
       <section class="panel"><h2>Mobility history <small>{{ requests().length }}</small></h2>
         @if (!requests().length && !busy()) { <p class="empty">No promotions or transfers were found.</p> }
         <div class="table-wrap"><table><thead><tr><th>Student</th><th>Type</th><th>From school</th><th>To school</th><th>Effective</th><th>Status</th><th>Action</th></tr></thead><tbody>
-          @for (item of requests(); track item.id) { <tr><td>{{ item.student.registration_number }} · {{ item.student.first_name }} {{ item.student.last_name }}</td><td>{{ item.type }}</td><td>{{ item.from_school.name }}</td><td>{{ item.to_school.name }}</td><td>{{ item.effective_on || '—' }}</td><td>{{ item.status }}{{ item.review_note ? ' · ' + item.review_note : '' }}</td><td>
-            @if (isDirector() && item.type === 'transfer' && item.status === 'pending') { <button type="button" (click)="review(item, 'approved')">Approve</button><button type="button" class="secondary" (click)="review(item, 'rejected')">Reject</button> } @else { <span>—</span> }
+          @for (item of requests(); track item.id) { <tr><td>{{ item.student.registration_number }} · {{ item.student.first_name }} {{ item.student.last_name }}</td><td><span class="badge" data-tone="info">{{ item.type }}</span></td><td>{{ item.from_school.name }}</td><td>{{ item.to_school.name }}</td><td>{{ item.effective_on || '—' }}</td><td><span class="badge" [attr.data-tone]="item.status === 'approved' ? 'ok' : item.status === 'rejected' ? 'bad' : 'warn'">{{ item.status }}</span>@if (item.review_note) { <small>{{ item.review_note }}</small> }</td><td>
+            @if (isDirector() && item.type === 'transfer' && item.status === 'pending') { <div class="table-actions"><button type="button" (click)="review(item, 'approved')">Approve</button><button type="button" class="danger" (click)="review(item, 'rejected')">Reject</button></div> } @else { <span>—</span> }
           </td></tr> }
         </tbody></table></div>
       </section>
