@@ -3,6 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
+import { ConfirmDialogComponent, ConfirmDialogState } from '../../shared/confirm-dialog.component';
 import { AssessmentApiService } from './assessment-api.service';
 import { AssessmentAssignment, AssessmentRecord, AssessmentRosterEntry, StudentResults, StudentTranscript } from './assessment.models';
 import { StudentApiService, AcademicOptions } from '../students/student-api.service';
@@ -10,18 +11,25 @@ import { StudentApiService, AcademicOptions } from '../students/student-api.serv
 @Component({
   selector: 'app-assessment-workspace',
   standalone: true,
-  imports: [FormsModule, DatePipe],
+  imports: [FormsModule, DatePipe, ConfirmDialogComponent],
   template: `
     <main class="page">
       <header class="topbar"><div><p class="eyebrow">Education Management System</p><h1>Assessments & results</h1></div>
         <button type="button" class="secondary" (click)="refresh()">Refresh</button></header>
 
-      @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
-      @if (notice()) { <div class="notice success" role="status">{{ notice() }}</div> }
+      <app-confirm-dialog
+        [dialog]="activeDialog()"
+        [busy]="busy()"
+        (confirmed)="confirmDialogAction($event)"
+        (cancelled)="closeDialog()">
+      </app-confirm-dialog>
+
       @if (busy()) { <p class="loading" role="status">Loading…</p> }
 
       @if (isTeacher()) {
         <section class="panel"><div class="section-heading"><div><p class="eyebrow">Teacher</p><h2>Create assessment</h2></div></div>
+          @if (createError()) { <div class="notice error" role="alert">{{ createError() }}</div> }
+          @if (createNotice()) { <div class="notice success" role="status">{{ createNotice() }}</div> }
           @if (assignments().length === 0) { <p class="empty">No active subject and section assignments are available.</p> }
           @else {
             <form (ngSubmit)="createAssessment()" class="form-grid">
@@ -43,6 +51,8 @@ import { StudentApiService, AcademicOptions } from '../students/student-api.serv
         </section>
 
         <section class="panel"><div class="section-heading"><div><p class="eyebrow">My work</p><h2>Assessments</h2></div></div>
+          @if (listError()) { <div class="notice error" role="alert">{{ listError() }}</div> }
+          @if (listNotice()) { <div class="notice success" role="status">{{ listNotice() }}</div> }
           @if (assessments().length === 0) { <p class="empty">No assessments yet.</p> }
           <div class="card-list">@for (assessment of assessments(); track assessment.id) {
             <article class="assessment-card"><div><h3>{{ assessment.title }}</h3><p>{{ assessment.subject?.name }} · {{ assessment.school_class?.name }} / {{ assessment.section?.name }} · {{ assessment.maximum_marks }} marks</p></div>
@@ -56,6 +66,8 @@ import { StudentApiService, AcademicOptions } from '../students/student-api.serv
 
         @if (selectedAssessment(); as selected) {
           <section class="panel"><div class="section-heading"><div><p class="eyebrow">{{ selected.title }}</p><h2>Student marks</h2></div><button type="button" class="secondary" (click)="closeRoster()">Close</button></div>
+            @if (marksError()) { <div class="notice error" role="alert">{{ marksError() }}</div> }
+            @if (marksNotice()) { <div class="notice success" role="status">{{ marksNotice() }}</div> }
             @if (roster().length === 0) { <p class="empty">No active students are enrolled in this section.</p> }
             <div class="table-wrap"><table><thead><tr><th>Student</th><th>Registration</th><th>Mark / {{ selected.maximum_marks }}</th><th>Feedback</th></tr></thead><tbody>
               @for (entry of roster(); track entry.student_enrollment_id) { <tr><td>{{ entry.student.first_name }} {{ entry.student.last_name }}</td><td>{{ entry.student.registration_number }}</td>
@@ -69,6 +81,8 @@ import { StudentApiService, AcademicOptions } from '../students/student-api.serv
 
       @if (isDirector()) {
         <section class="panel"><div class="section-heading"><div><p class="eyebrow">Director</p><h2>Submitted results</h2></div></div>
+          @if (reviewError()) { <div class="notice error" role="alert">{{ reviewError() }}</div> }
+          @if (reviewNotice()) { <div class="notice success" role="status">{{ reviewNotice() }}</div> }
           @if (reviewQueue().length === 0) { <p class="empty">There are no submitted result batches to review.</p> }
           <div class="card-list">@for (item of reviewQueue(); track item.id) { <article class="assessment-card"><div><h3>{{ item.title }}</h3><p>{{ item.subject?.name }} · {{ item.school_class?.name }} / {{ item.section?.name }} · {{ item.teacher?.first_name }} {{ item.teacher?.last_name }}</p><p>{{ item.marks?.length ?? 0 }} student marks</p></div>
             <div class="card-actions"><button type="button" class="secondary" (click)="inspectReview(item)">Review marks</button><button type="button" (click)="decide(item, 'approved')">Approve</button><button type="button" class="danger" (click)="decide(item, 'rejected')">Reject</button></div>
@@ -86,6 +100,7 @@ import { StudentApiService, AcademicOptions } from '../students/student-api.serv
 
       @if (isStudent() || isParent()) {
         <section class="panel"><div class="section-heading"><div><p class="eyebrow">Published only</p><h2>Student results</h2></div></div>
+          @if (resultsError()) { <div class="notice error" role="alert">{{ resultsError() }}</div> }
           @if (isParent()) { <label class="child-select">Choose linked child<select name="child" [ngModel]="selectedChildId()" (ngModelChange)="loadChildResults($event)"><option [ngValue]="null">Select a child</option>@for (child of children(); track child.id) { <option [ngValue]="child.id">{{ child.first_name }} {{ child.last_name }} · {{ child.registration_number }}</option> }</select></label> }
           @if (results(); as result) { <p class="student-name">{{ result.student.first_name }} {{ result.student.last_name }} · {{ result.student.registration_number }}</p>
             <div class="summary"><strong>{{ result.overall['percentage'] ?? '—' }}%</strong><span>Overall published performance · {{ result.overall['grade'] ?? 'No grade configured' }}</span></div>
@@ -116,12 +131,14 @@ import { StudentApiService, AcademicOptions } from '../students/student-api.serv
           <div class="notice error" role="alert">{{ reportOptionsError() }}</div>
           <p><button type="button" class="secondary" (click)="reloadReportOptions()">Retry loading report options</button></p>
         }
+        @if (exportError()) { <div class="notice error" role="alert">{{ exportError() }}</div> }
+        @if (exportNotice()) { <div class="notice success" role="status">{{ exportNotice() }}</div> }
         @if (!reportSchools().length && !reportOptionsLoading()) { <p class="empty">No active school membership is available for class reports.</p> }
         @if (reportSchools().length) {
           <form class="form-grid" (ngSubmit)="exportReport()">
             @if (isRecordOfficer() || reportSchools().length === 1) { <p class="school-scope-label wide">Assigned school: <strong>{{ reportSchools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label class="wide">School<select name="reportSchool" [(ngModel)]="report.school_id" (ngModelChange)="reportSchoolChanged($event)" required><option [ngValue]="null">Choose a school</option>@for (school of reportSchools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
             <div class="report-filters-row">
-              <label>Academic year<select name="reportYear" [(ngModel)]="report.academic_year_id" (ngModelChange)="reportYearChanged()" [disabled]="!reportAcademicOptions() || reportOptionsLoading() || !(reportAcademicOptions()?.academic_years?.length)" required><option [ngValue]="null">Choose an academic year</option>@for (year of reportAcademicOptions()?.academic_years ?? []; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label>
+              <label>Academic year<select name="reportYear" [(ngModel)]="report.academic_year_id" (ngModelChange)="reportYearChanged()" [disabled]="!reportAcademicOptions() || reportOptionsLoading() || !(reportAcademicOptions()?.academic_years?.length)" required><option [ngValue]="null">Choose an academic year</option>@for (year of reportAcademicOptions()?.academic_years ?? []; track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }</select></label>
               <label>Grade level<select name="reportGradeLevel" [(ngModel)]="report.grade_level_id" (ngModelChange)="reportGradeChanged()" [disabled]="!reportAcademicOptions() || reportOptionsLoading() || !report.academic_year_id || !reportGradeLevels().length"><option [ngValue]="null">All grade levels</option>@for (grade of reportGradeLevels(); track grade.id) { <option [ngValue]="grade.id">{{ grade.name }}</option> }</select></label>
               <label>Section<select name="reportSection" [(ngModel)]="report.section_id" [disabled]="!reportAcademicOptions() || reportOptionsLoading() || !report.academic_year_id || !reportSections().length"><option [ngValue]="null">All sections</option>@for (section of reportSections(); track section.id) { <option [ngValue]="section.id">{{ section.label }}</option> }</select></label>
             </div>
@@ -150,6 +167,19 @@ export class AssessmentWorkspaceComponent {
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
+  readonly createError = signal<string | null>(null);
+  readonly createNotice = signal<string | null>(null);
+  readonly listError = signal<string | null>(null);
+  readonly listNotice = signal<string | null>(null);
+  readonly marksError = signal<string | null>(null);
+  readonly marksNotice = signal<string | null>(null);
+  readonly reviewError = signal<string | null>(null);
+  readonly reviewNotice = signal<string | null>(null);
+  readonly resultsError = signal<string | null>(null);
+  readonly exportError = signal<string | null>(null);
+  readonly exportNotice = signal<string | null>(null);
+  readonly activeDialog = signal<ConfirmDialogState | null>(null);
+  private pendingDialogAction: ((note: string | null) => void) | null = null;
   readonly assignments = signal<AssessmentAssignment[]>([]);
   readonly types = signal<string[]>([]);
   readonly assessments = signal<AssessmentRecord[]>([]);
@@ -256,6 +286,12 @@ export class AssessmentWorkspaceComponent {
       next: (response) => {
         if (this.report.school_id === schoolId) {
           this.reportAcademicOptions.set(response.data);
+          const years = response.data.academic_years ?? [];
+          const preferred = years.find((year) => year.is_current && year.status === 'active')
+            ?? years.find((year) => year.is_current)
+            ?? years[0]
+            ?? null;
+          this.report.academic_year_id = preferred?.id ?? null;
           this.reportFilterVersion.update((v) => v + 1);
         }
         this.reportOptionsLoading.set(false);
@@ -271,10 +307,14 @@ export class AssessmentWorkspaceComponent {
     this.report.term_id = null;
     this.report.grade_level_id = null;
     this.report.section_id = null;
+    this.exportError.set(null);
+    this.exportNotice.set(null);
     this.reportFilterVersion.update((v) => v + 1);
   }
 
   reportGradeChanged(): void {
+    this.exportError.set(null);
+    this.exportNotice.set(null);
     this.reportFilterVersion.update((v) => v + 1);
     if (this.report.section_id !== null && !this.reportSections().some((section) => section.id === this.report.section_id)) {
       this.report.section_id = null;
@@ -323,7 +363,7 @@ export class AssessmentWorkspaceComponent {
   createAssessment(): void {
     const assignment = this.selectedAssignment();
     if (!assignment) return;
-    this.run(this.api.create({
+    this.runFor('create', this.api.create({
       section_id: assignment.section_id, subject_id: assignment.subject_id, term_id: this.draft.term_id,
       title: this.draft.title, type: this.draft.type, maximum_marks: this.draft.maximum_marks,
       assessment_date: this.draft.assessment_date || null, submission_deadline: this.draft.submission_deadline || null,
@@ -331,69 +371,142 @@ export class AssessmentWorkspaceComponent {
     }), 'Assessment draft created.', () => { this.draft.title = ''; this.loadAssessments(); });
   }
 
-  activate(item: AssessmentRecord): void { this.run(this.api.activate(item.id), 'Assessment opened for mark entry.', () => this.loadAssessments()); }
+  activate(item: AssessmentRecord): void { this.runFor('list', this.api.activate(item.id), 'Assessment opened for mark entry.', () => this.loadAssessments()); }
 
   openRoster(item: AssessmentRecord): void {
-    this.busy.set(true); this.error.set(null);
-    this.api.assessment(item.id).subscribe({ next: (response) => { this.selectedAssessment.set(response.data); this.api.roster(item.id).subscribe({ next: (rosterResponse) => { this.roster.set(rosterResponse.data.map((entry) => ({ ...entry, markInput: entry.mark ? Number(entry.mark.marks_obtained) : null, feedbackInput: entry.mark?.feedback ?? '' }))); this.busy.set(false); }, error: (error: unknown) => this.fail(error) }); }, error: (error: unknown) => this.fail(error) });
+    this.busy.set(true);
+    this.marksError.set(null);
+    this.marksNotice.set(null);
+    this.api.assessment(item.id).subscribe({
+      next: (response) => {
+        this.selectedAssessment.set(response.data);
+        this.api.roster(item.id).subscribe({
+          next: (rosterResponse) => {
+            this.roster.set(rosterResponse.data.map((entry) => ({ ...entry, markInput: entry.mark ? Number(entry.mark.marks_obtained) : null, feedbackInput: entry.mark?.feedback ?? '' })));
+            this.busy.set(false);
+          },
+          error: (error: unknown) => this.failTarget('marks', error),
+        });
+      },
+      error: (error: unknown) => this.failTarget('list', error),
+    });
   }
 
   saveMarks(): void {
     const selected = this.selectedAssessment(); if (!selected) return;
     const marks = this.roster().map((entry) => ({ student_enrollment_id: entry.student_enrollment_id, marks_obtained: Number(entry.markInput), feedback: entry.feedbackInput || null }));
-    if (marks.some((entry) => !Number.isFinite(entry.marks_obtained) || entry.marks_obtained < 0 || entry.marks_obtained > Number(selected.maximum_marks))) { this.error.set('Every mark must be between zero and the maximum marks.'); return; }
-    this.run(this.api.saveMarks(selected.id, marks), 'Draft marks saved.', () => this.openRoster(selected));
+    if (marks.some((entry) => !Number.isFinite(entry.marks_obtained) || entry.marks_obtained < 0 || entry.marks_obtained > Number(selected.maximum_marks))) {
+      this.marksError.set('Every mark must be between zero and the maximum marks.');
+      this.error.set('Every mark must be between zero and the maximum marks.');
+      return;
+    }
+    this.runFor('marks', this.api.saveMarks(selected.id, marks), 'Draft marks saved.', () => this.openRoster(selected));
   }
 
   submitMarks(): void {
     const selected = this.selectedAssessment(); if (!selected) return;
-    if (!confirm('Submit all marks for director review? You will not be able to edit them unless they are rejected.')) return;
-    this.run(this.api.submit(selected.id), 'Results submitted for review.', () => { this.selectedAssessment.set(null); this.loadAssessments(); });
+    this.activeDialog.set({
+      eyebrow: 'Confirm submission',
+      title: `Submit marks for “${selected.title}”?`,
+      message: 'Submit all marks for Director review? You will not be able to edit them unless they are rejected.',
+      confirmLabel: 'Submit for review',
+      tone: 'primary',
+    });
+    this.pendingDialogAction = () => {
+      this.runFor('marks', this.api.submit(selected.id), 'Results submitted for review.', () => {
+        this.closeDialog();
+        this.selectedAssessment.set(null);
+        this.listNotice.set('Results submitted for review.');
+        this.loadAssessments();
+      }, () => this.closeDialog());
+    };
   }
 
-  closeRoster(): void { this.selectedAssessment.set(null); this.roster.set([]); }
-  inspectReview(item: AssessmentRecord): void { this.api.assessment(item.id).subscribe({ next: (response) => this.selectedAssessment.set(response.data), error: (error: unknown) => this.fail(error) }); }
+  closeRoster(): void { this.selectedAssessment.set(null); this.roster.set([]); this.marksError.set(null); this.marksNotice.set(null); }
+  inspectReview(item: AssessmentRecord): void { this.api.assessment(item.id).subscribe({ next: (response) => this.selectedAssessment.set(response.data), error: (error: unknown) => this.failTarget('review', error) }); }
 
   decide(item: AssessmentRecord, decision: 'approved' | 'rejected'): void {
-    const review_note = decision === 'rejected' ? prompt('Enter the reason for rejecting these results:') : undefined;
-    if (decision === 'rejected' && !review_note?.trim()) return;
-    if (!confirm(`${decision === 'approved' ? 'Approve' : 'Reject'} results for “${item.title}”?`)) return;
-    this.run(this.api.decide(item.id, decision, review_note ?? undefined), `Results ${decision}.`, () => { this.selectedAssessment.set(null); this.refresh(); });
+    const isReject = decision === 'rejected';
+    this.activeDialog.set({
+      eyebrow: isReject ? 'Reject results' : 'Approve results',
+      title: `${isReject ? 'Reject' : 'Approve'} results for “${item.title}”?`,
+      message: isReject
+        ? 'Enter a reason so the teacher knows what to correct before resubmitting.'
+        : 'Approved results will move to the Ready to publish queue.',
+      confirmLabel: isReject ? 'Reject results' : 'Approve results',
+      tone: isReject ? 'danger' : 'primary',
+      showNote: isReject,
+      noteLabel: 'Reason for rejection',
+      notePlaceholder: 'Explain why these results are being rejected',
+      noteRequired: isReject,
+    });
+    this.pendingDialogAction = (note) => {
+      this.runFor('review', this.api.decide(item.id, decision, note ?? undefined), `Results ${decision}.`, () => {
+        this.closeDialog();
+        this.selectedAssessment.set(null);
+        this.refresh();
+      }, () => this.closeDialog());
+    };
   }
 
   publish(item: AssessmentRecord): void {
-    if (!confirm(`Publish results for “${item.title}” to students and parents?`)) return;
-    this.run(this.api.publish(item.id), 'Results published.', () => this.refresh());
+    this.activeDialog.set({
+      eyebrow: 'Confirm publication',
+      title: `Publish results for “${item.title}”?`,
+      message: 'Published results become visible to enrolled students, linked parents, and authorized school reports.',
+      confirmLabel: 'Publish results',
+      tone: 'primary',
+    });
+    this.pendingDialogAction = () => {
+      this.runFor('review', this.api.publish(item.id), 'Results published.', () => {
+        this.closeDialog();
+        this.refresh();
+      }, () => this.closeDialog());
+    };
+  }
+
+  confirmDialogAction(note: string | null): void {
+    const action = this.pendingDialogAction;
+    if (action) action(note);
+  }
+
+  closeDialog(): void {
+    this.activeDialog.set(null);
+    this.pendingDialogAction = null;
   }
 
   loadChildResults(id: number | null = this.selectedChildId()): void {
     this.transcript.set(null);
     if (!id) { this.results.set(null); return; }
-    this.selectedChildId.set(id); this.busy.set(true); this.error.set(null);
-    this.api.results(id).subscribe({ next: (response) => { this.results.set(response.data); this.busy.set(false); }, error: (error: unknown) => this.fail(error) });
+    this.selectedChildId.set(id); this.busy.set(true); this.resultsError.set(null);
+    this.api.results(id).subscribe({ next: (response) => { this.results.set(response.data); this.busy.set(false); }, error: (error: unknown) => this.failTarget('results', error) });
   }
 
   printTranscript(): void {
     const studentId = this.isParent() ? this.selectedChildId() : this.results()?.student.id;
     if (!studentId) return;
-    this.busy.set(true); this.error.set(null);
+    this.busy.set(true); this.resultsError.set(null);
     this.api.transcript(studentId).subscribe({
       next: (response) => {
         this.transcript.set(response.data);
         this.busy.set(false);
         setTimeout(() => window.print(), 100);
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => this.failTarget('results', error),
     });
   }
 
   exportReport(): void {
     if (this.report.academic_year_id === null || (!this.isRecordOfficer() && !this.report.school_id)) {
-      this.error.set('Choose an academic year for the class results export.');
+      const msg = 'Choose an academic year for the class results export.';
+      this.exportError.set(msg);
+      this.error.set(msg);
       return;
     }
     this.busy.set(true);
     this.reportExporting.set(true);
+    this.exportError.set(null);
+    this.exportNotice.set(null);
     this.error.set(null);
     this.notice.set(null);
     this.api.exportClassResults({
@@ -404,14 +517,34 @@ export class AssessmentWorkspaceComponent {
       sectionId: this.report.section_id,
     }).subscribe({
       next: (blob) => {
-        this.downloadCsv(blob, 'ems-class-results.csv');
-        this.busy.set(false);
-        this.reportExporting.set(false);
-        this.notice.set('Class results CSV downloaded.');
+        void this.readBlobText(blob)
+          .then((csvText) => {
+            const nonEmptyLines = csvText.split(/\r?\n/).filter((line) => line.trim().length > 0);
+            const dataRowCount = Math.max(0, nonEmptyLines.length - 1);
+            this.busy.set(false);
+            this.reportExporting.set(false);
+            if (dataRowCount === 0) {
+              const emptyMsg = 'No published assessment results matched the selected filters. Choose an academic year, grade level, section, or term with published results.';
+              this.exportError.set(emptyMsg);
+              this.error.set(emptyMsg);
+              return;
+            }
+            this.downloadCsv(blob, 'ems-class-results.csv');
+            const okMsg = `Class results CSV downloaded (${dataRowCount} row${dataRowCount === 1 ? '' : 's'}).`;
+            this.exportNotice.set(okMsg);
+            this.notice.set(okMsg);
+          })
+          .catch(() => {
+            this.downloadCsv(blob, 'ems-class-results.csv');
+            this.busy.set(false);
+            this.reportExporting.set(false);
+            this.exportNotice.set('Class results CSV downloaded.');
+            this.notice.set('Class results CSV downloaded.');
+          });
       },
       error: (error: unknown) => {
         this.reportExporting.set(false);
-        this.fail(error);
+        this.failTarget('export', error);
       },
     });
   }
@@ -425,9 +558,42 @@ export class AssessmentWorkspaceComponent {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  private loadAssessments(): void { this.api.assessments().subscribe({ next: (response) => { this.assessments.set(response.data); this.busy.set(false); }, error: (error: unknown) => this.fail(error) }); }
-  private run<T>(request: import('rxjs').Observable<T>, message: string, after: () => void): void { this.busy.set(true); this.error.set(null); this.notice.set(null); request.subscribe({ next: () => { this.busy.set(false); this.notice.set(message); after(); }, error: (error: unknown) => this.fail(error) }); }
-  private fail(error: unknown): void {
+  private loadAssessments(): void { this.api.assessments().subscribe({ next: (response) => { this.assessments.set(response.data); this.busy.set(false); }, error: (error: unknown) => this.failTarget('list', error) }); }
+
+  private runFor<T>(
+    target: 'create' | 'list' | 'marks' | 'review',
+    request: import('rxjs').Observable<T>,
+    message: string,
+    after: () => void,
+    onError?: () => void,
+  ): void {
+    this.busy.set(true);
+    this.setFeedback(target, null, null);
+    request.subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.setFeedback(target, null, message);
+        after();
+      },
+      error: (error: unknown) => {
+        onError?.();
+        this.failTarget(target, error);
+      },
+    });
+  }
+
+  private setFeedback(target: 'create' | 'list' | 'marks' | 'review' | 'results' | 'export', err: string | null, ok: string | null): void {
+    this.error.set(err);
+    this.notice.set(ok);
+    if (target === 'create') { this.createError.set(err); this.createNotice.set(ok); }
+    else if (target === 'list') { this.listError.set(err); this.listNotice.set(ok); }
+    else if (target === 'marks') { this.marksError.set(err); this.marksNotice.set(ok); }
+    else if (target === 'review') { this.reviewError.set(err); this.reviewNotice.set(ok); }
+    else if (target === 'results') { this.resultsError.set(err); }
+    else if (target === 'export') { this.exportError.set(err); this.exportNotice.set(ok); }
+  }
+
+  private failTarget(target: 'create' | 'list' | 'marks' | 'review' | 'results' | 'export', error: unknown): void {
     this.busy.set(false);
     const response = error as HttpErrorResponse;
     if (typeof Blob !== 'undefined' && response?.error instanceof Blob) {
@@ -436,17 +602,22 @@ export class AssessmentWorkspaceComponent {
           try {
             const parsed = JSON.parse(raw) as { errors?: Record<string, string[]>; message?: string };
             const errors = parsed.errors;
-            this.error.set(errors ? Object.values(errors).flat().join(' ') : parsed.message ?? 'The request could not be completed.');
+            const msg = errors ? Object.values(errors).flat().join(' ') : parsed.message ?? 'The request could not be completed.';
+            this.setFeedback(target, msg, null);
           } catch {
-            this.error.set('The request could not be completed.');
+            this.setFeedback(target, 'The request could not be completed.', null);
           }
         })
         .catch(() => {
-          this.error.set('The request could not be completed.');
+          this.setFeedback(target, 'The request could not be completed.', null);
         });
       return;
     }
-    this.error.set(this.extractErrorMessage(error, 'The request could not be completed.'));
+    this.setFeedback(target, this.extractErrorMessage(error, 'The request could not be completed.'), null);
+  }
+
+  private fail(error: unknown): void {
+    this.failTarget(this.isDirector() ? 'review' : this.isTeacher() ? 'list' : 'results', error);
   }
   private readBlobText(blob: Blob): Promise<string> {
     if (typeof (blob as { text?: unknown }).text === 'function') {

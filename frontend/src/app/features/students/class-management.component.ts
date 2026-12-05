@@ -20,21 +20,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
         @else { <label>School<select name="school" [(ngModel)]="selectedSchoolId" (ngModelChange)="loadSchoolOptions()"><option [ngValue]="null">Choose a school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
         @if (options(); as setup) { <p class="school-scope-label">Academic years: <strong>{{ setup.academic_years.length }}</strong></p><p class="school-scope-label">Classes: <strong>{{ setup.classes.length }}</strong></p> }
       </section>
-      @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
-      @if (notice()) { <div class="notice success" role="status">{{ notice() }}</div> }
       @if (optionsLoading()) { <p class="help" role="status">Loading school class options…</p> }
       @if (optionsError()) { <div class="notice error" role="alert">{{ optionsError() }}</div><button class="secondary" type="button" (click)="loadSchoolOptions()">Retry loading class options</button> }
 
       @if (canManageClasses() && options(); as setup) {
         <section class="panel"><p class="eyebrow">Academic setup</p><h2>Create class</h2>
+          @if (classError()) { <div class="notice error" role="alert">{{ classError() }}</div> }
+          @if (classNotice()) { <div class="notice success" role="status">{{ classNotice() }}</div> }
           <form class="form-grid" (ngSubmit)="createClass()"><label>Grade level<select name="grade_level_id" [(ngModel)]="classDraft.grade_level_id" required><option [ngValue]="null">Choose grade</option>@for (grade of setup.grade_levels; track grade.id) { <option [ngValue]="grade.id">{{ grade.name }}</option> }</select></label><label>Academic year<select name="class_year" [(ngModel)]="classDraft.academic_year_id" required><option [ngValue]="null">Choose year</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label><label>Class name<input name="class_name" [(ngModel)]="classDraft.name" required maxlength="100"></label><div><button type="submit" [disabled]="busy() || !selectedSchoolId">Create class</button></div></form>
         </section>
 
         <section class="panel"><h2>Add section to class</h2>
+          @if (sectionError()) { <div class="notice error" role="alert">{{ sectionError() }}</div> }
+          @if (sectionNotice()) { <div class="notice success" role="status">{{ sectionNotice() }}</div> }
           <form class="form-grid" (ngSubmit)="createSection()"><label>Class<select name="section_class_id" [(ngModel)]="sectionDraft.school_class_id" required><option [ngValue]="null">Choose class</option>@for (item of setup.classes; track item.id) { <option [ngValue]="item.id">{{ item.grade_level.name }} · {{ item.name }} ({{ item.academic_year.name }})</option> }</select></label><label>Section name<input name="section_name" [(ngModel)]="sectionDraft.name" required maxlength="80"></label><label>Capacity<input name="capacity" type="number" min="1" max="500" [(ngModel)]="sectionDraft.capacity"></label><div><button type="submit" class="secondary" [disabled]="busy() || !sectionDraft.school_class_id">Add section</button></div></form>
         </section>
 
         <section class="panel"><h2>Assign subject to section</h2>
+          @if (subjectError()) { <div class="notice error" role="alert">{{ subjectError() }}</div> }
+          @if (subjectNotice()) { <div class="notice success" role="status">{{ subjectNotice() }}</div> }
           <form class="form-grid" (ngSubmit)="assignSubject()"><label>Section<select name="subject_section_id" [(ngModel)]="subjectDraft.section_id" required><option [ngValue]="null">Choose section</option>@for (schoolClass of setup.classes; track schoolClass.id) { @for (section of schoolClass.sections; track section.id) { <option [ngValue]="section.id">{{ schoolClass.name }} / {{ section.name }}</option> } }</select></label><label>Subject<select name="subject_id" [(ngModel)]="subjectDraft.subject_id" required><option [ngValue]="null">Choose subject</option>@for (subject of setup.subjects; track subject.id) { <option [ngValue]="subject.id">{{ subject.name }} ({{ subject.code }})</option> }</select></label><label>Teacher (optional)<select name="teacher_id" [(ngModel)]="subjectDraft.teacher_id"><option [ngValue]="null">Unassigned</option>@for (teacher of setup.teachers; track teacher.id) { <option [ngValue]="teacher.id">{{ teacher.first_name }} {{ teacher.last_name }} · {{ teacher.employee_number }}</option> }</select></label><div><button type="submit" class="secondary" [disabled]="busy() || !subjectDraft.section_id || !subjectDraft.subject_id">Assign subject</button></div></form>
         </section>
       }
@@ -69,6 +73,12 @@ export class ClassManagementComponent {
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
+  readonly classError = signal<string | null>(null);
+  readonly classNotice = signal<string | null>(null);
+  readonly sectionError = signal<string | null>(null);
+  readonly sectionNotice = signal<string | null>(null);
+  readonly subjectError = signal<string | null>(null);
+  readonly subjectNotice = signal<string | null>(null);
 
   selectedSchoolId: number | null = null;
   classDraft = { grade_level_id: null as number | null, academic_year_id: null as number | null, name: '' };
@@ -101,7 +111,7 @@ export class ClassManagementComponent {
 
   createClass(): void {
     if (!this.selectedSchoolId) return;
-    this.run(this.api.createClass(this.selectedSchoolId, { ...this.classDraft }), 'Class created.', () => {
+    this.runFor('class', this.api.createClass(this.selectedSchoolId, { ...this.classDraft }), 'Class created.', () => {
       this.classDraft.name = '';
       this.loadSchoolOptions();
     });
@@ -109,7 +119,7 @@ export class ClassManagementComponent {
 
   createSection(): void {
     if (!this.sectionDraft.school_class_id) return;
-    this.run(this.api.createSection(this.sectionDraft.school_class_id, { ...this.sectionDraft }), 'Section created.', () => {
+    this.runFor('section', this.api.createSection(this.sectionDraft.school_class_id, { ...this.sectionDraft }), 'Section created.', () => {
       this.sectionDraft.name = '';
       this.loadSchoolOptions();
     });
@@ -117,30 +127,35 @@ export class ClassManagementComponent {
 
   assignSubject(): void {
     if (!this.subjectDraft.section_id || !this.subjectDraft.subject_id) return;
-    this.run(this.api.assignSubject(this.subjectDraft.section_id, { ...this.subjectDraft }), 'Subject assignment saved.', () => this.loadSchoolOptions());
+    this.runFor('subject', this.api.assignSubject(this.subjectDraft.section_id, { ...this.subjectDraft }), 'Subject assignment saved.', () => this.loadSchoolOptions());
   }
 
   private hasRole(role: string): boolean {
     return this.user()?.roles.includes(role) ?? false;
   }
 
-  private run<T>(request: import('rxjs').Observable<T>, message: string, after: () => void): void {
+  private runFor<T>(target: 'class' | 'section' | 'subject', request: import('rxjs').Observable<T>, message: string, after: () => void): void {
     this.busy.set(true);
-    this.error.set(null);
-    this.notice.set(null);
+    this.setTargetFeedback(target, null, null);
     request.subscribe({
       next: () => {
         this.busy.set(false);
-        this.notice.set(message);
+        this.setTargetFeedback(target, null, message);
         after();
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.setTargetFeedback(target, this.requestErrorMessage(error), null);
+      },
     });
   }
 
-  private fail(error: unknown): void {
-    this.busy.set(false);
-    this.error.set(this.requestErrorMessage(error));
+  private setTargetFeedback(target: 'class' | 'section' | 'subject', err: string | null, ok: string | null): void {
+    this.error.set(err);
+    this.notice.set(ok);
+    if (target === 'class') { this.classError.set(err); this.classNotice.set(ok); }
+    else if (target === 'section') { this.sectionError.set(err); this.sectionNotice.set(ok); }
+    else { this.subjectError.set(err); this.subjectNotice.set(ok); }
   }
 
   private requestErrorMessage(error: unknown): string {

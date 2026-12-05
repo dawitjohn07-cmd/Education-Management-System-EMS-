@@ -19,28 +19,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
         <p class="school-scope-label">Assigned school: <strong>{{ assignedSchoolName() }}</strong></p>
       </header>
 
-      @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
-      @if (notice()) { <div class="notice success" role="status">{{ notice() }}</div> }
-
-      @if (pendingDelete(); as teacher) {
-        <div class="dialog-backdrop">
-          <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="teacher-delete-title" aria-describedby="teacher-delete-description">
-            <p class="eyebrow">Confirm deletion</p>
-            <h2 id="teacher-delete-title">Delete {{ teacher.name }}?</h2>
-            <p id="teacher-delete-description">The teacher profile, login credentials, and linked teacher records will be permanently deleted. This cannot be undone.</p>
-            <label>Choose the action to confirm
-              <select name="teacher_delete_confirmation" [(ngModel)]="deleteChoice" required>
-                <option value="">Choose an action</option>
-                <option value="delete">Permanently delete the teacher and linked data</option>
-              </select>
-            </label>
-            <div class="dialog-actions"><button class="secondary" type="button" (click)="cancelDelete()" [disabled]="saving()">Cancel</button><button class="danger" type="button" (click)="confirmDelete()" [disabled]="saving() || deleteChoice !== 'delete'">{{ saving() ? 'Deleting…' : 'Delete teacher account' }}</button></div>
-          </section>
-        </div>
-      }
-
       <section class="panel">
         <h2>{{ editingTeacher() ? 'Edit teacher account' : 'Create teacher account' }}</h2>
+        @if (formError()) { <div class="notice error" role="alert">{{ formError() }}</div> }
+        @if (formNotice()) { <div class="notice success" role="status">{{ formNotice() }}</div> }
         <form class="form-grid" id="teacher-account-form" #teacherForm="ngForm" (ngSubmit)="saveTeacher()">
           <label>Full name<input name="teacher_name" [(ngModel)]="draft.name" maxlength="255" required></label>
           <label>Email<input name="teacher_email" type="email" [(ngModel)]="draft.email" maxlength="255" required></label>
@@ -55,8 +37,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
         <p class="help">Your assigned school is set automatically. The teacher's initial password is emailed directly to them and is not shown to you.</p>
       </section>
 
+      @if (pendingDelete(); as teacher) {
+        <div class="dialog-backdrop">
+          <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="teacher-delete-title" aria-describedby="teacher-delete-description">
+            <p class="eyebrow">Confirm deletion</p>
+            <h2 id="teacher-delete-title">Delete {{ teacher.name }}?</h2>
+            <p id="teacher-delete-description">The teacher profile, login credentials, and linked teacher records will be permanently deleted. This cannot be undone.</p>
+            <label>Choose the action to confirm
+              <select name="teacher_delete_confirmation" [(ngModel)]="deleteChoice" required>
+                <option value="">Choose an action</option>
+                <option value="delete">Permanently delete the teacher and linked data</option>
+              </select>
+            </label>
+            @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+            <div class="dialog-actions"><button class="secondary" type="button" (click)="cancelDelete()" [disabled]="saving()">Cancel</button><button class="danger" type="button" (click)="confirmDelete()" [disabled]="saving() || deleteChoice !== 'delete'">{{ saving() ? 'Deleting…' : 'Delete teacher account' }}</button></div>
+          </section>
+        </div>
+      }
+
       <section class="panel">
         <div class="panel-heading"><h2>Teacher accounts <small>{{ teachers().length }}</small></h2><button class="secondary" type="button" (click)="loadTeachers()" [disabled]="loading()">Refresh</button></div>
+        @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+        @if (notice()) { <div class="notice success" role="status">{{ notice() }}</div> }
         @if (loading()) { <p class="help" role="status">Loading teacher accounts…</p> }
         @if (!loading() && teachers().length === 0) { <p class="empty">No teacher accounts are registered at this school.</p> }
         @if (teachers().length > 0) {
@@ -80,6 +82,8 @@ export class TeacherManagementComponent implements OnInit {
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
+  readonly formError = signal<string | null>(null);
+  readonly formNotice = signal<string | null>(null);
   readonly editingTeacher = signal<ManagedTeacherAccount | null>(null);
   readonly pendingDelete = signal<ManagedTeacherAccount | null>(null);
 
@@ -109,18 +113,23 @@ export class TeacherManagementComponent implements OnInit {
     if (!this.assignedSchool()) return;
     const editing = this.editingTeacher();
     this.saving.set(true);
+    this.formError.set(null);
+    this.formNotice.set(null);
     this.error.set(null);
     this.notice.set(null);
     const payload = this.draft;
     const saved = (message: string): void => {
       this.saving.set(false);
+      this.formNotice.set(message);
       this.notice.set(message);
       this.cancelEdit();
       this.loadTeachers();
     };
     const failed = (error: unknown): void => {
+      const msg = this.requestErrorMessage(error);
       this.saving.set(false);
-      this.error.set(this.requestErrorMessage(error));
+      this.formError.set(msg);
+      this.error.set(msg);
     };
     if (editing) {
       this.api.updateTeacherAccount(editing.id, payload).subscribe({

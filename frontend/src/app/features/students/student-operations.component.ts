@@ -24,8 +24,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
           <a class="secondary" routerLink="/parent-registration">Register parent</a>
         </nav>
       }
-      @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
-      @if (notice()) { <div class="notice success" role="status">{{ notice() }}</div> }
       @if (studentPendingDelete(); as student) {
         <div class="dialog-backdrop">
           <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="student-delete-title" aria-describedby="student-delete-description">
@@ -38,30 +36,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
                 <option value="delete">Permanently delete the student and all linked data</option>
               </select>
             </label>
-            @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+            @if (rosterError()) { <div class="notice error" role="alert">{{ rosterError() }}</div> }
             <div class="dialog-actions"><button class="secondary" type="button" (click)="cancelStudentDelete()" [disabled]="busy()">Cancel</button><button class="danger" type="button" (click)="confirmStudentDelete()" [disabled]="busy() || studentDeleteChoice !== 'delete'">{{ busy() ? 'Deleting…' : 'Delete student account' }}</button></div>
           </section>
         </div>
       }
       @if (busy()) { <p role="status">Loading…</p> }
 
-      @if (isTeacher()) {
-        <section class="panel"><h2>Assigned section</h2>
-          @if (assignments().length === 0) { <p class="empty">No active assigned sections were found.</p> }
-          @else { <label>Section and subject<select name="assignment" [(ngModel)]="assignmentKey" (ngModelChange)="loadAssignedRoster()">@for (item of assignments(); track item.section_id + ':' + item.subject_id) { <option [value]="key(item)">{{ item.grade }} · {{ item.school_class }} / {{ item.section }} · {{ item.subject }}</option> }</select></label> }
-        </section>
-      } @else {
-        <section class="panel filters">
-          @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ assignedSchoolName() }}</strong></p> }
-          @else { <label>School<select name="school" [(ngModel)]="selectedSchoolId" (ngModelChange)="loadSchoolOptions()"><option [ngValue]="null">Choose a school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
-          @if (options(); as setup) { <label>Academic year<select name="year" [(ngModel)]="filters.academic_year_id" (ngModelChange)="loadStudents()"><option [ngValue]="null">All active years</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }</select></label>
-            <label>Section<select name="section" [(ngModel)]="filters.section_id" (ngModelChange)="loadStudents()"><option [ngValue]="null">All sections</option>@for (schoolClass of setup.classes; track schoolClass.id) { @for (section of schoolClass.sections; track section.id) { <option [ngValue]="section.id">{{ schoolClass.grade_level.name }} section {{ section.name }}</option> } }</select></label> }
-          <label>Search<input name="search" type="search" [(ngModel)]="filters.search" (ngModelChange)="searchChanged()" placeholder="Name or registration number"></label>
-        </section>
-      }
-
       @if (canRegister()) {
         <section class="panel" id="student-registration"><p class="eyebrow">Record officer</p><h2>Register student and enroll for year</h2>
+          @if (registrationError()) { <div class="notice error" role="alert">{{ registrationError() }}</div> }
+          @if (registrationNotice()) { <div class="notice success" role="status">{{ registrationNotice() }}</div> }
           @if (options(); as setup) {
           <form class="form-grid" (ngSubmit)="register()">
             <label>Registration number<input name="registration_number" [(ngModel)]="registration.registration_number" maxlength="80" required></label>
@@ -87,6 +72,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
       @if (editingStudent(); as student) {
         <section class="panel" id="student-edit-panel" tabindex="-1">
           <div class="panel-heading"><div><p class="eyebrow">Record officer</p><h2>Edit {{ student.first_name }} {{ student.last_name }}</h2></div></div>
+          @if (editError()) { <div class="notice error" role="alert">{{ editError() }}</div> }
+          @if (editNotice()) { <div class="notice success" role="status">{{ editNotice() }}</div> }
           <form class="form-grid" (ngSubmit)="saveStudentEdit()">
             <label>First name<input name="edit_student_first_name" [(ngModel)]="studentEditDraft.first_name" maxlength="120" required></label>
             <label>Middle name<input name="edit_student_middle_name" [(ngModel)]="studentEditDraft.middle_name" maxlength="120"></label>
@@ -105,6 +92,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
             <section class="panel">
               <p class="eyebrow">Record officer</p>
               <h2>Enroll {{ student.first_name }} {{ student.last_name }} for another academic year</h2>
+              @if (enrollmentError()) { <div class="notice error" role="alert">{{ enrollmentError() }}</div> }
+              @if (enrollmentNotice()) { <div class="notice success" role="status">{{ enrollmentNotice() }}</div> }
               <form class="form-grid" (ngSubmit)="enrollStudent()">
                 <label>Academic year<select name="enrollment_year" [(ngModel)]="enrollmentDraft.academic_year_id" (ngModelChange)="enrollmentYearChanged()" required><option [ngValue]="null">Choose year</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }</select></label>
                 <label>Grade Level<select name="enrollment_class" [(ngModel)]="enrollmentDraft.school_class_id" (ngModelChange)="enrollmentClassChanged()" required><option [ngValue]="null">Choose grade level</option>@for (item of enrollmentClasses(); track item.id) { <option [ngValue]="item.id">{{ item.grade_level.name }}</option> }</select></label>
@@ -118,7 +107,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
         }
       }
 
-      <section class="panel"><div class="panel-heading"><div><p class="eyebrow">Authorized roster</p><h2>Students <small>{{ studentCount() }}</small></h2></div><div class="card-actions"><button class="secondary" type="button" (click)="loadStudents()">Search</button>@if (canManageAcademics()) { <button type="button" (click)="downloadRoster()" [disabled]="busy() || !selectedSchoolId || !isSelectedYearCurrent()">Download current-year roster CSV</button> }</div></div>
+      @if (isTeacher()) {
+        <section class="panel"><h2>Assigned section</h2>
+          @if (assignments().length === 0) { <p class="empty">No active assigned sections were found.</p> }
+          @else { <label>Section and subject<select name="assignment" [(ngModel)]="assignmentKey" (ngModelChange)="loadAssignedRoster()">@for (item of assignments(); track item.section_id + ':' + item.subject_id) { <option [value]="key(item)">{{ item.grade }} · {{ item.school_class }} / {{ item.section }} · {{ item.subject }}</option> }</select></label> }
+        </section>
+      } @else {
+        <section class="panel filters" id="student-search-filters">
+          @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ assignedSchoolName() }}</strong></p> }
+          @else { <label>School<select name="school" [(ngModel)]="selectedSchoolId" (ngModelChange)="loadSchoolOptions()"><option [ngValue]="null">Choose a school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
+          @if (options(); as setup) { <label>Academic year<select name="year" [(ngModel)]="filters.academic_year_id" (ngModelChange)="loadStudents()"><option [ngValue]="null">All active years</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }</select></label>
+            <label>Section<select name="section" [(ngModel)]="filters.section_id" (ngModelChange)="loadStudents()"><option [ngValue]="null">All sections</option>@for (schoolClass of setup.classes; track schoolClass.id) { @for (section of schoolClass.sections; track section.id) { <option [ngValue]="section.id">{{ schoolClass.grade_level.name }} section {{ section.name }}</option> } }</select></label> }
+          <label>Search<input name="search" type="search" [(ngModel)]="filters.search" (ngModelChange)="searchChanged()" placeholder="Name or registration number"></label>
+        </section>
+      }
+
+      <section class="panel" id="student-roster-panel"><div class="panel-heading"><div><p class="eyebrow">Authorized roster</p><h2>Students <small>{{ studentCount() }}</small></h2></div><div class="card-actions"><button class="secondary" type="button" (click)="loadStudents()">Search</button>@if (canManageAcademics()) { <button type="button" (click)="downloadRoster()" [disabled]="busy() || !selectedSchoolId || !isSelectedYearCurrent()">Download current-year roster CSV</button> }</div></div>
+        @if (rosterError()) { <div class="notice error" role="alert">{{ rosterError() }}</div> }
+        @if (rosterNotice()) { <div class="notice success" role="status">{{ rosterNotice() }}</div> }
         @if (canManageAcademics() && filters.academic_year_id && !isSelectedYearCurrent()) { <p class="help">Choose the school's active current academic year to export its roster.</p> }
         @if (canManageAcademics() && !filters.academic_year_id) { <p class="help">Select the school's active current academic year to export its roster.</p> }
         @if (students().length === 0 && !busy()) { <p class="empty">No students matched these filters.</p> }
@@ -142,6 +148,14 @@ export class StudentOperationsComponent {
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
+  readonly registrationError = signal<string | null>(null);
+  readonly registrationNotice = signal<string | null>(null);
+  readonly editError = signal<string | null>(null);
+  readonly editNotice = signal<string | null>(null);
+  readonly enrollmentError = signal<string | null>(null);
+  readonly enrollmentNotice = signal<string | null>(null);
+  readonly rosterError = signal<string | null>(null);
+  readonly rosterNotice = signal<string | null>(null);
   readonly students = signal<StudentView[]>([]);
   readonly studentCount = signal(0);
   readonly assignments = signal<AssessmentAssignment[]>([]);
@@ -284,6 +298,8 @@ export class StudentOperationsComponent {
     if (!student) return;
 
     this.busy.set(true);
+    this.editError.set(null);
+    this.editNotice.set(null);
     this.error.set(null);
     this.notice.set(null);
     this.api.update(student.id, {
@@ -297,16 +313,24 @@ export class StudentOperationsComponent {
       next: () => {
         this.busy.set(false);
         this.editingStudent.set(null);
+        this.rosterNotice.set('Student details updated.');
         this.notice.set('Student details updated.');
         this.loadStudents();
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        const msg = this.requestErrorMessage(error);
+        this.busy.set(false);
+        this.editError.set(msg);
+        this.error.set(msg);
+      },
     });
   }
 
   deleteStudent(student: StudentView): void {
     this.studentPendingDelete.set(student);
     this.studentDeleteChoice = '';
+    this.rosterError.set(null);
+    this.rosterNotice.set(null);
     this.error.set(null);
     this.notice.set(null);
   }
@@ -321,6 +345,8 @@ export class StudentOperationsComponent {
     if (!student || this.studentDeleteChoice !== 'delete') return;
 
     this.busy.set(true);
+    this.rosterError.set(null);
+    this.rosterNotice.set(null);
     this.error.set(null);
     this.notice.set(null);
     this.api.deleteStudent(student.id).subscribe({
@@ -328,12 +354,15 @@ export class StudentOperationsComponent {
         this.busy.set(false);
         this.cancelStudentDelete();
         this.editingStudent.set(null);
+        this.rosterNotice.set(response.message);
         this.notice.set(response.message);
         this.loadStudents();
       },
       error: (error: unknown) => {
+        const msg = this.requestErrorMessage(error);
         this.busy.set(false);
-        this.fail(error);
+        this.rosterError.set(msg);
+        this.error.set(msg);
       },
     });
   }
@@ -341,9 +370,25 @@ export class StudentOperationsComponent {
   enrollStudent(): void {
     const student = this.enrollmentStudent();
     if (!student || !this.enrollmentDraft.academic_year_id || !this.enrollmentDraft.school_class_id || !this.enrollmentDraft.section_id) return;
-    this.run(this.api.enroll(student.id, this.enrollmentDraft), 'Student enrolled for the selected academic year.', () => {
-      this.enrollmentStudent.set(null);
-      this.loadStudents();
+    this.busy.set(true);
+    this.enrollmentError.set(null);
+    this.enrollmentNotice.set(null);
+    this.error.set(null);
+    this.notice.set(null);
+    this.api.enroll(student.id, this.enrollmentDraft).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.enrollmentStudent.set(null);
+        this.rosterNotice.set('Student enrolled for the selected academic year.');
+        this.notice.set('Student enrolled for the selected academic year.');
+        this.loadStudents();
+      },
+      error: (error: unknown) => {
+        const msg = this.requestErrorMessage(error);
+        this.busy.set(false);
+        this.enrollmentError.set(msg);
+        this.error.set(msg);
+      },
     });
   }
 
@@ -407,9 +452,15 @@ export class StudentOperationsComponent {
         link.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         this.busy.set(false);
+        this.rosterNotice.set('Active student roster CSV downloaded.');
         this.notice.set('Active student roster CSV downloaded.');
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        const msg = this.requestErrorMessage(error);
+        this.busy.set(false);
+        this.rosterError.set(msg);
+        this.error.set(msg);
+      },
     });
   }
 
@@ -427,10 +478,14 @@ export class StudentOperationsComponent {
     const schoolClass = this.selectedClass();
     const sectionId = this.registration.section_id;
     if (!schoolClass || sectionId === null || (this.isRecordOfficer() && !this.selectedSchoolId)) {
-      this.error.set('Choose a grade level and section before registering the student.');
+      const msg = 'Choose a grade level and section before registering the student.';
+      this.registrationError.set(msg);
+      this.error.set(msg);
       return;
     }
     this.busy.set(true);
+    this.registrationError.set(null);
+    this.registrationNotice.set(null);
     this.error.set(null);
     this.notice.set(null);
     this.api.registerStudent({
@@ -448,6 +503,7 @@ export class StudentOperationsComponent {
     }).subscribe({
       next: (response) => {
         this.busy.set(false);
+        this.registrationNotice.set(response.message);
         this.notice.set(response.message);
         this.registration.registration_number = '';
         this.registration.first_name = '';
@@ -456,7 +512,12 @@ export class StudentOperationsComponent {
         this.registration.student_account_email = '';
         this.loadStudents();
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        const msg = this.requestErrorMessage(error);
+        this.busy.set(false);
+        this.registrationError.set(msg);
+        this.error.set(msg);
+      },
     });
   }
 
@@ -483,8 +544,10 @@ export class StudentOperationsComponent {
   }
 
   private fail(error: unknown): void {
+    const message = this.requestErrorMessage(error);
     this.busy.set(false);
-    this.error.set(this.requestErrorMessage(error));
+    this.rosterError.set(message);
+    this.error.set(message);
   }
 
 

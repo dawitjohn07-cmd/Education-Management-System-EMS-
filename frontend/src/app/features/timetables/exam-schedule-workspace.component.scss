@@ -1,0 +1,264 @@
+.exam-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.exam-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.exam-legend-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.exam-subject-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.68rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.exam-table-learner {
+  border-collapse: separate;
+  border-spacing: 0 0.45rem;
+}
+
+.exam-table-learner thead th {
+  border-bottom: 1px solid var(--line);
+  padding: 0.7rem 0.85rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.exam-table-learner tbody tr.exam-row {
+  background: var(--surface);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.exam-table-learner tbody tr.exam-row td {
+  padding: 0.85rem 0.9rem;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  color: var(--ink);
+}
+
+.exam-table-learner tbody tr.exam-row td:first-child {
+  border-left: 4px solid var(--subject-accent, var(--brand));
+  border-radius: var(--r-sm) 0 0 var(--r-sm);
+}
+
+.exam-table-learner tbody tr.exam-row td:last-child {
+  border-right: 1px solid var(--line);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+
+.exam-row-title {
+  display: block;
+  font-family: var(--font-head);
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.exam-row-sub {
+  display: block;
+  margin-top: 0.18rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.exam-datetime {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.exam-date {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.exam-time {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.exam-room-chip {
+  display: inline-block;
+  padding: 0.22rem 0.58rem;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* Soft, distinct, high-contrast subject tones matching Timetable planner (WCAG AAA >= 7:1) */
+[data-subject-tone='teal'] {
+  --subject-accent: #0F6E61;
+  background: #E6F4F1;
+  border-color: #B4DDD4;
+  color: #0B3D36;
+}
+
+[data-subject-tone='sky'] {
+  --subject-accent: #1D5CA8;
+  background: #E8F2FC;
+  border-color: #B7D4F3;
+  color: #133B6B;
+}
+
+[data-subject-tone='amber'] {
+  --subject-accent: #9A6400;
+  background: #FDF3DC;
+  border-color: #EED18B;
+  color: #5C3B00;
+}
+
+[data-subject-tone='violet'] {
+  --subject-accent: #6334A8;
+  background: #F3ECFA;
+  border-color: #D4BFEF;
+  color: #3E1F6B;
+}
+
+[data-subject-tone='rose'] {
+  --subject-accent: #A53224;
+  background: #FCEBE8;
+  border-color: #F0C0B8;
+  color: #6E1F16;
+}
+
+[data-subject-tone='emerald'] {
+  --subject-accent: #1E6B3E;
+  background: #E9F5E8;
+  border-color: #B9DFB6;
+  color: #164A2C;
+}
+
+/* Soft tinted rows keep crisp dark text and strong contrast */
+.exam-table-learner tbody tr.exam-row[data-subject-tone='teal'] {
+  --subject-accent: #0F6E61;
+  background: #F4FBF9;
+}
+
+.exam-table-learner tbody tr.exam-row[data-subject-tone='sky'] {
+  --subject-accent: #1D5CA8;
+  background: #F4F9FE;
+}
+
+.exam-table-learner tbody tr.exam-row[data-subject-tone='amber'] {
+  --subject-accent: #9A6400;
+  background: #FEFBF2;
+}
+
+.exam-table-learner tbody tr.exam-row[data-subject-tone='violet'] {
+  --subject-accent: #6334A8;
+  background: #FAF6FE;
+}
+
+.exam-table-learner tbody tr.exam-row[data-subject-tone='rose'] {
+  --subject-accent: #A53224;
+  background: #FEF6F5;
+}
+
+.exam-table-learner tbody tr.exam-row[data-subject-tone='emerald'] {
+  --subject-accent: #1E6B3E;
+  background: #F4FBF4;
+}
+
+/* Responsive mobile card stack for Students & Parents */
+.exam-mobile-list {
+  display: none;
+}
+
+.exam-mobile-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--subject-accent, var(--brand));
+  background: var(--surface);
+}
+
+.exam-mobile-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.exam-mobile-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem 0.75rem;
+  margin: 0;
+}
+
+.exam-mobile-meta div {
+  min-width: 0;
+}
+
+.exam-mobile-meta dt {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 0 0 0.15rem;
+}
+
+.exam-mobile-meta dd {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+@media (max-width: 760px) {
+  .exam-desktop-learner {
+    display: none;
+  }
+
+  .exam-mobile-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exam-table-learner tbody tr.exam-row {
+    transition: none;
+  }
+}

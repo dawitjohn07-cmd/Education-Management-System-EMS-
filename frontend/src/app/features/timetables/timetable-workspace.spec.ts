@@ -342,4 +342,73 @@ describe('Record Officer Timetable page', () => {
       expect(desktopCards[2].getAttribute('data-subject-tone')).toBe(physicsTone);
     }
   });
+
+  it('detects overlapping section schedules inline beside the timetable form and displays backend conflict errors inline', async () => {
+    const existingEntry: TimetableView = {
+      id: 90,
+      school_id: 5,
+      academic_year_id: 53,
+      academic_year: '2026-2027',
+      term_id: null,
+      term: null,
+      section_id: 300,
+      section: 'A',
+      school_class: 'Class 7A',
+      grade: 'Grade 7',
+      class_subject_id: 400,
+      teacher_assignment_id: 500,
+      subject: 'Physics',
+      teacher: { id: 260, name: 'Teacher Physics' },
+      weekday: 1,
+      period_number: 1,
+      starts_at: '08:00',
+      ends_at: '08:45',
+      status: 'approved',
+      review_note: null,
+    };
+    const api = {
+      options: vi.fn(() => of({ data: schoolTimetableOptions() })),
+      index: vi.fn(() => of({ data: [existingEntry], meta: { total: 1, current_page: 1, last_page: 1 } })),
+      create: vi.fn(() => throwError(() => new HttpErrorResponse({
+        status: 422,
+        error: { errors: { starts_at: ['Cannot save: this section already has Physics scheduled on Monday (08:00–08:45).'] } },
+      }))),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [TimetableWorkspaceComponent],
+      providers: [
+        { provide: AuthService, useValue: recordOfficerAuth() },
+        { provide: TimetableApiService, useValue: api },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(TimetableWorkspaceComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+
+    // Select subject & overlapping time on Monday 08:15-09:00 (Period 2)
+    component.classSubjectChanged(400);
+    component.weekdayChanged(1);
+    component.periodChanged(2);
+    component.startsAtChanged('08:15');
+    component.endsAtChanged('09:00');
+    fixture.detectChanges();
+
+    const formSection = fixture.nativeElement.querySelector('#timetable-entry-form') as HTMLElement;
+    expect(formSection.textContent).toContain('Cannot save: this section already has Physics at this time (08:00–08:45).');
+    expect(component.canSubmitDraft()).toBe(false);
+
+    // Move to non-overlapping slot 08:45-09:30 -> conflict clears and submission is enabled
+    component.startsAtChanged('08:45');
+    component.endsAtChanged('09:30');
+    fixture.detectChanges();
+    expect(component.draftConflict()).toBeNull();
+    expect(component.canSubmitDraft()).toBe(true);
+
+    // If backend rejects with 422, error appears inline inside #timetable-entry-form
+    component.save();
+    fixture.detectChanges();
+    expect(formSection.textContent).toContain('Cannot save: this section already has Physics scheduled on Monday (08:00–08:45).');
+  });
 });

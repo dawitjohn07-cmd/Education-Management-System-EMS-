@@ -187,11 +187,12 @@ class FullEmsDemoDatasetSeeder extends Seeder
                 }
             }
 
-            // 2. Assessment workflow events for seeded DEMO result batches
+            // 2. Assessment workflow events for seeded result batches
             $workflowEventsCount = 0;
             $demoAssessments = Assessment::query()
                 ->where('school_id', $school->id)
-                ->where('title', 'like', 'DEMO %')
+                ->whereIn('subject_id', $demoSubjects->pluck('id'))
+                ->whereIn('teacher_id', $demoTeachers->pluck('id'))
                 ->with('resultBatch')
                 ->get();
 
@@ -231,7 +232,7 @@ class FullEmsDemoDatasetSeeder extends Seeder
             $assignmentSpecs = [
                 [
                     'cohort' => 0, 'code' => 'DEMO-MATH', 'emp' => 'DEMO-T-001',
-                    'title' => 'DEMO Grade 7 Linear Equations Set',
+                    'title' => 'Grade 7 Linear Equations Set', 'legacy' => 'DEMO Grade 7 Linear Equations Set',
                     'instructions' => 'Solve problems 1-8 and show each algebraic step.',
                     'due' => now()->addDays(4), 'max' => 20, 'status' => 'published', 'term' => $term1->id,
                     'subs' => [
@@ -242,7 +243,7 @@ class FullEmsDemoDatasetSeeder extends Seeder
                 ],
                 [
                     'cohort' => 0, 'code' => 'DEMO-ENG', 'emp' => 'DEMO-T-002',
-                    'title' => 'DEMO Grade 7 Reading Reflection',
+                    'title' => 'Grade 7 Reading Reflection', 'legacy' => 'DEMO Grade 7 Reading Reflection',
                     'instructions' => 'Write two paragraphs summarizing the chapter theme and character motivation.',
                     'due' => now()->addDays(6), 'max' => 15, 'status' => 'published', 'term' => $term1->id,
                     'subs' => [
@@ -252,7 +253,7 @@ class FullEmsDemoDatasetSeeder extends Seeder
                 ],
                 [
                     'cohort' => 1, 'code' => 'DEMO-BIO', 'emp' => 'DEMO-T-003',
-                    'title' => 'DEMO Grade 8 Cell Structure Summary',
+                    'title' => 'Grade 8 Cell Structure Summary', 'legacy' => 'DEMO Grade 8 Cell Structure Summary',
                     'instructions' => 'Compare plant and animal cell organelles in a concise written response.',
                     'due' => now()->addDays(5), 'max' => 25, 'status' => 'published', 'term' => $term1->id,
                     'subs' => [
@@ -262,7 +263,7 @@ class FullEmsDemoDatasetSeeder extends Seeder
                 ],
                 [
                     'cohort' => 2, 'code' => 'DEMO-CHEM', 'emp' => 'DEMO-T-004',
-                    'title' => 'DEMO Grade 9 Stoichiometry Practice',
+                    'title' => 'Grade 9 Stoichiometry Practice', 'legacy' => 'DEMO Grade 9 Stoichiometry Practice',
                     'instructions' => 'Balance the five chemical equations and compute molar ratios.',
                     'due' => now()->addDays(7), 'max' => 30, 'status' => 'published', 'term' => $term1->id,
                     'subs' => [
@@ -272,14 +273,14 @@ class FullEmsDemoDatasetSeeder extends Seeder
                 ],
                 [
                     'cohort' => 1, 'code' => 'DEMO-HIST', 'emp' => 'DEMO-T-005',
-                    'title' => 'DEMO Grade 8 Trade Routes Draft',
+                    'title' => 'Grade 8 Trade Routes Draft', 'legacy' => 'DEMO Grade 8 Trade Routes Draft',
                     'instructions' => 'Draft essay prompt on historical trade corridors.',
                     'due' => now()->addDays(12), 'max' => 20, 'status' => 'draft', 'term' => $term2->id,
                     'subs' => [],
                 ],
                 [
                     'cohort' => 2, 'code' => 'DEMO-MATH', 'emp' => 'DEMO-T-001',
-                    'title' => 'DEMO Grade 9 Quadratic Functions Draft',
+                    'title' => 'Grade 9 Quadratic Functions Draft', 'legacy' => 'DEMO Grade 9 Quadratic Functions Draft',
                     'instructions' => 'Graphing practice worksheet (draft, not yet published to students).',
                     'due' => now()->addDays(14), 'max' => 25, 'status' => 'draft', 'term' => $term2->id,
                     'subs' => [],
@@ -296,14 +297,23 @@ class FullEmsDemoDatasetSeeder extends Seeder
                 $classSubject = ClassSubject::query()->where('section_id', $section->id)->where('subject_id', $subject->id)->firstOrFail();
                 $teacherAssignment = TeacherAssignment::query()->where('teacher_id', $teacher->id)->where('class_subject_id', $classSubject->id)->firstOrFail();
 
-                $assignment = Assignment::query()->firstOrCreate(
-                    [
+                $assignment = Assignment::query()
+                    ->where('school_id', $school->id)
+                    ->where('section_id', $section->id)
+                    ->where('class_subject_id', $classSubject->id)
+                    ->whereIn('title', [$aSpec['title'], $aSpec['legacy']])
+                    ->first();
+
+                if ($assignment instanceof Assignment) {
+                    if ($assignment->title !== $aSpec['title']) {
+                        $assignment->forceFill(['title' => $aSpec['title']])->save();
+                    }
+                } else {
+                    $assignment = Assignment::query()->create([
                         'school_id' => $school->id,
                         'section_id' => $section->id,
                         'class_subject_id' => $classSubject->id,
                         'title' => $aSpec['title'],
-                    ],
-                    [
                         'academic_year_id' => $currentYear->id,
                         'term_id' => $aSpec['term'],
                         'teacher_assignment_id' => $teacherAssignment->id,
@@ -313,8 +323,8 @@ class FullEmsDemoDatasetSeeder extends Seeder
                         'maximum_score' => $aSpec['max'],
                         'status' => $aSpec['status'],
                         'published_at' => $aSpec['status'] === 'published' ? now()->subDays(2) : null,
-                    ],
-                );
+                    ]);
+                }
                 $assignmentsCount++;
 
                 foreach ($aSpec['subs'] as $subSpec) {

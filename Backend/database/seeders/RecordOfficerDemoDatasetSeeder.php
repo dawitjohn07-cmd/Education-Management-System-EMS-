@@ -356,12 +356,12 @@ class RecordOfficerDemoDatasetSeeder extends Seeder
 
             // 8. Assessments & Marks (Term 1 published across all 3 cohorts + Term 2 approved/submitted/draft)
             $publishedConfigs = [
-                ['cohort' => 0, 'code' => 'DEMO-MATH', 'title' => 'DEMO Grade 7 Midterm Mathematics', 'max' => 100, 'date' => '2026-11-10', 'skip_student' => null],
-                ['cohort' => 0, 'code' => 'DEMO-ENG', 'title' => 'DEMO Grade 7 Midterm English', 'max' => 100, 'date' => '2026-11-12', 'skip_student' => 10], // Student 10 missing 1 mark -> incomplete
-                ['cohort' => 1, 'code' => 'DEMO-BIO', 'title' => 'DEMO Grade 8 Midterm Biology', 'max' => 100, 'date' => '2026-11-11', 'skip_student' => 20], // Student 20 missing all marks -> no published marks
-                ['cohort' => 1, 'code' => 'DEMO-HIST', 'title' => 'DEMO Grade 8 Midterm History', 'max' => 100, 'date' => '2026-11-13', 'skip_student' => 20],
-                ['cohort' => 2, 'code' => 'DEMO-MATH', 'title' => 'DEMO Grade 9 Midterm Mathematics', 'max' => 100, 'date' => '2026-11-14', 'skip_student' => null],
-                ['cohort' => 2, 'code' => 'DEMO-CHEM', 'title' => 'DEMO Grade 9 Midterm Chemistry', 'max' => 100, 'date' => '2026-11-15', 'skip_student' => null],
+                ['cohort' => 0, 'code' => 'DEMO-MATH', 'title' => 'Grade 7 Midterm Mathematics', 'legacy' => 'DEMO Grade 7 Midterm Mathematics', 'max' => 100, 'date' => '2026-11-10', 'skip_student' => null],
+                ['cohort' => 0, 'code' => 'DEMO-ENG', 'title' => 'Grade 7 Midterm English', 'legacy' => 'DEMO Grade 7 Midterm English', 'max' => 100, 'date' => '2026-11-12', 'skip_student' => 10], // Student 10 missing 1 mark -> incomplete
+                ['cohort' => 1, 'code' => 'DEMO-BIO', 'title' => 'Grade 8 Midterm Biology', 'legacy' => 'DEMO Grade 8 Midterm Biology', 'max' => 100, 'date' => '2026-11-11', 'skip_student' => 20], // Student 20 missing all marks -> no published marks
+                ['cohort' => 1, 'code' => 'DEMO-HIST', 'title' => 'Grade 8 Midterm History', 'legacy' => 'DEMO Grade 8 Midterm History', 'max' => 100, 'date' => '2026-11-13', 'skip_student' => 20],
+                ['cohort' => 2, 'code' => 'DEMO-MATH', 'title' => 'Grade 9 Midterm Mathematics', 'legacy' => 'DEMO Grade 9 Midterm Mathematics', 'max' => 100, 'date' => '2026-11-14', 'skip_student' => null],
+                ['cohort' => 2, 'code' => 'DEMO-CHEM', 'title' => 'Grade 9 Midterm Chemistry', 'legacy' => 'DEMO Grade 9 Midterm Chemistry', 'max' => 100, 'date' => '2026-11-15', 'skip_student' => null],
             ];
 
             $assessmentCount = 0;
@@ -371,15 +371,25 @@ class RecordOfficerDemoDatasetSeeder extends Seeder
                 $teacher = $teachers[$cfg['code']];
                 $teacherUser = $teacherUsers[$cfg['code']];
 
-                $assessment = Assessment::query()->firstOrCreate(
-                    [
+                $assessment = Assessment::query()
+                    ->where('school_id', $school->id)
+                    ->where('academic_year_id', $currentYear->id)
+                    ->where('section_id', $cohort['section']->id)
+                    ->where('subject_id', $subject->id)
+                    ->whereIn('title', [$cfg['title'], $cfg['legacy']])
+                    ->first();
+
+                if ($assessment instanceof Assessment) {
+                    if ($assessment->title !== $cfg['title']) {
+                        $assessment->forceFill(['title' => $cfg['title']])->save();
+                    }
+                } else {
+                    $assessment = Assessment::query()->create([
                         'school_id' => $school->id,
                         'academic_year_id' => $currentYear->id,
                         'section_id' => $cohort['section']->id,
                         'subject_id' => $subject->id,
                         'title' => $cfg['title'],
-                    ],
-                    [
                         'term_id' => $term1->id,
                         'school_class_id' => $cohort['class']->id,
                         'teacher_id' => $teacher->id,
@@ -388,8 +398,8 @@ class RecordOfficerDemoDatasetSeeder extends Seeder
                         'maximum_marks' => $cfg['max'],
                         'assessment_date' => $cfg['date'],
                         'status' => 'closed',
-                    ],
-                );
+                    ]);
+                }
                 $assessmentCount++;
 
                 AssessmentResultBatch::query()->firstOrCreate(
@@ -424,21 +434,31 @@ class RecordOfficerDemoDatasetSeeder extends Seeder
             // Term 2 draft assessments (kept unsubmitted in 2026-2027 so full-year and Term 1 rankings both show 28 ranked / 2 unranked)
             // plus historical 2025-2026 approved and submitted batches on promoted Grade 6 enrollments.
             $draftTerm2Configs = [
-                ['cohort' => 0, 'code' => 'DEMO-BIO', 'title' => 'DEMO Grade 7 Term 2 Quiz Draft'],
-                ['cohort' => 1, 'code' => 'DEMO-CHEM', 'title' => 'DEMO Grade 8 Term 2 Lab Draft'],
-                ['cohort' => 2, 'code' => 'DEMO-ENG', 'title' => 'DEMO Grade 9 Term 2 Essay Draft'],
+                ['cohort' => 0, 'code' => 'DEMO-BIO', 'title' => 'Grade 7 Term 2 Quiz Draft', 'legacy' => 'DEMO Grade 7 Term 2 Quiz Draft'],
+                ['cohort' => 1, 'code' => 'DEMO-CHEM', 'title' => 'Grade 8 Term 2 Lab Draft', 'legacy' => 'DEMO Grade 8 Term 2 Lab Draft'],
+                ['cohort' => 2, 'code' => 'DEMO-ENG', 'title' => 'Grade 9 Term 2 Essay Draft', 'legacy' => 'DEMO Grade 9 Term 2 Essay Draft'],
             ];
             foreach ($draftTerm2Configs as $wCfg) {
                 $cohort = $targetCohorts[$wCfg['cohort']];
-                Assessment::query()->firstOrCreate(
-                    [
+                $draftAssessment = Assessment::query()
+                    ->where('school_id', $school->id)
+                    ->where('academic_year_id', $currentYear->id)
+                    ->where('section_id', $cohort['section']->id)
+                    ->where('subject_id', $subjects[$wCfg['code']]->id)
+                    ->whereIn('title', [$wCfg['title'], $wCfg['legacy']])
+                    ->first();
+
+                if ($draftAssessment instanceof Assessment) {
+                    if ($draftAssessment->title !== $wCfg['title']) {
+                        $draftAssessment->forceFill(['title' => $wCfg['title']])->save();
+                    }
+                } else {
+                    Assessment::query()->create([
                         'school_id' => $school->id,
                         'academic_year_id' => $currentYear->id,
                         'section_id' => $cohort['section']->id,
                         'subject_id' => $subjects[$wCfg['code']]->id,
                         'title' => $wCfg['title'],
-                    ],
-                    [
                         'term_id' => $term2->id,
                         'school_class_id' => $cohort['class']->id,
                         'teacher_id' => $teachers[$wCfg['code']]->id,
@@ -447,25 +467,35 @@ class RecordOfficerDemoDatasetSeeder extends Seeder
                         'maximum_marks' => 20,
                         'assessment_date' => '2027-02-15',
                         'status' => 'draft',
-                    ],
-                );
+                    ]);
+                }
                 $assessmentCount++;
             }
 
             $historicalConfigs = [
-                ['code' => 'DEMO-MATH', 'title' => 'DEMO Grade 6 Review Quiz', 'batch_status' => 'approved'],
-                ['code' => 'DEMO-ENG', 'title' => 'DEMO Grade 6 Writing Task', 'batch_status' => 'submitted'],
+                ['code' => 'DEMO-MATH', 'title' => 'Grade 6 Review Quiz', 'legacy' => 'DEMO Grade 6 Review Quiz', 'batch_status' => 'approved'],
+                ['code' => 'DEMO-ENG', 'title' => 'Grade 6 Writing Task', 'legacy' => 'DEMO Grade 6 Writing Task', 'batch_status' => 'submitted'],
             ];
             foreach ($historicalConfigs as $hIdx => $hCfg) {
-                $assessment = Assessment::query()->firstOrCreate(
-                    [
+                $assessment = Assessment::query()
+                    ->where('school_id', $school->id)
+                    ->where('academic_year_id', $previousYear->id)
+                    ->where('section_id', $prevSection6A->id)
+                    ->where('subject_id', $subjects[$hCfg['code']]->id)
+                    ->whereIn('title', [$hCfg['title'], $hCfg['legacy']])
+                    ->first();
+
+                if ($assessment instanceof Assessment) {
+                    if ($assessment->title !== $hCfg['title']) {
+                        $assessment->forceFill(['title' => $hCfg['title']])->save();
+                    }
+                } else {
+                    $assessment = Assessment::query()->create([
                         'school_id' => $school->id,
                         'academic_year_id' => $previousYear->id,
                         'section_id' => $prevSection6A->id,
                         'subject_id' => $subjects[$hCfg['code']]->id,
                         'title' => $hCfg['title'],
-                    ],
-                    [
                         'term_id' => $prevTerm->id,
                         'school_class_id' => $prevClass6->id,
                         'teacher_id' => $teachers[$hCfg['code']]->id,
@@ -474,8 +504,8 @@ class RecordOfficerDemoDatasetSeeder extends Seeder
                         'maximum_marks' => 20,
                         'assessment_date' => '2026-01-15',
                         'status' => 'open',
-                    ],
-                );
+                    ]);
+                }
                 $assessmentCount++;
 
                 $teacherUser = $teacherUsers[$hCfg['code']];
@@ -506,27 +536,42 @@ class RecordOfficerDemoDatasetSeeder extends Seeder
 
             // 9. Student Documents (pending, verified, rejected with real downloadable placeholder files)
             $documentBlueprints = [
-                ['student_idx' => 1, 'type' => 'birth_certificate', 'file' => 'demo-st-001-birth-cert.pdf', 'status' => 'verified', 'note' => null],
-                ['student_idx' => 2, 'type' => 'previous_transcript', 'file' => 'demo-st-002-transcript.pdf', 'status' => 'verified', 'note' => null],
-                ['student_idx' => 3, 'type' => 'medical_record', 'file' => 'demo-st-003-medical.pdf', 'status' => 'pending', 'note' => null],
-                ['student_idx' => 4, 'type' => 'identity_document', 'file' => 'demo-st-004-id-scan.pdf', 'status' => 'rejected', 'note' => 'Scan is cropped; please upload full document.'],
-                ['student_idx' => 11, 'type' => 'birth_certificate', 'file' => 'demo-st-011-birth-cert.pdf', 'status' => 'verified', 'note' => null],
-                ['student_idx' => 12, 'type' => 'medical_record', 'file' => 'demo-st-012-medical.pdf', 'status' => 'pending', 'note' => null],
-                ['student_idx' => 21, 'type' => 'previous_transcript', 'file' => 'demo-st-021-transcript.pdf', 'status' => 'pending', 'note' => null],
-                ['student_idx' => 22, 'type' => 'other', 'file' => 'demo-st-022-clearance.pdf', 'status' => 'rejected', 'note' => 'Missing school stamp on page 1.'],
+                ['student_idx' => 1, 'type' => 'birth_certificate', 'file' => 'student-001-birth-certificate.pdf', 'legacy' => 'demo-st-001-birth-cert.pdf', 'status' => 'verified', 'note' => null],
+                ['student_idx' => 2, 'type' => 'previous_transcript', 'file' => 'student-002-previous-transcript.pdf', 'legacy' => 'demo-st-002-transcript.pdf', 'status' => 'verified', 'note' => null],
+                ['student_idx' => 3, 'type' => 'medical_record', 'file' => 'student-003-medical-record.pdf', 'legacy' => 'demo-st-003-medical.pdf', 'status' => 'pending', 'note' => null],
+                ['student_idx' => 4, 'type' => 'identity_document', 'file' => 'student-004-identity-scan.pdf', 'legacy' => 'demo-st-004-id-scan.pdf', 'status' => 'rejected', 'note' => 'Scan is cropped; please upload full document.'],
+                ['student_idx' => 11, 'type' => 'birth_certificate', 'file' => 'student-011-birth-certificate.pdf', 'legacy' => 'demo-st-011-birth-cert.pdf', 'status' => 'verified', 'note' => null],
+                ['student_idx' => 12, 'type' => 'medical_record', 'file' => 'student-012-medical-record.pdf', 'legacy' => 'demo-st-012-medical.pdf', 'status' => 'pending', 'note' => null],
+                ['student_idx' => 21, 'type' => 'previous_transcript', 'file' => 'student-021-previous-transcript.pdf', 'legacy' => 'demo-st-021-transcript.pdf', 'status' => 'pending', 'note' => null],
+                ['student_idx' => 22, 'type' => 'other', 'file' => 'student-022-clearance.pdf', 'legacy' => 'demo-st-022-clearance.pdf', 'status' => 'rejected', 'note' => 'Missing school stamp on page 1.'],
             ];
 
-            $pdfPayload = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n";
+            $pdfPayload = "%PDF-1.4\n% Non-official sample student document generated for local EMS demonstration.\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n";
             foreach ($documentBlueprints as $docInfo) {
                 $student = $students[$docInfo['student_idx']];
-                $storagePath = "student-documents/{$school->id}/{$student->id}/{$docInfo['file']}";
-                if (! Storage::disk('local')->exists($storagePath)) {
-                    Storage::disk('local')->put($storagePath, $pdfPayload);
-                }
+                $existingDoc = StudentDocument::query()
+                    ->where('student_id', $student->id)
+                    ->where('school_id', $school->id)
+                    ->whereIn('original_name', [$docInfo['file'], $docInfo['legacy']])
+                    ->first();
 
-                StudentDocument::query()->firstOrCreate(
-                    ['student_id' => $student->id, 'school_id' => $school->id, 'original_name' => $docInfo['file']],
-                    [
+                if ($existingDoc instanceof StudentDocument) {
+                    if (! Storage::disk('local')->exists($existingDoc->storage_path)) {
+                        Storage::disk('local')->put($existingDoc->storage_path, $pdfPayload);
+                    }
+                    if ($existingDoc->original_name !== $docInfo['file']) {
+                        $existingDoc->forceFill(['original_name' => $docInfo['file']])->save();
+                    }
+                } else {
+                    $storagePath = "student-documents/{$school->id}/{$student->id}/{$docInfo['file']}";
+                    if (! Storage::disk('local')->exists($storagePath)) {
+                        Storage::disk('local')->put($storagePath, $pdfPayload);
+                    }
+
+                    StudentDocument::query()->create([
+                        'student_id' => $student->id,
+                        'school_id' => $school->id,
+                        'original_name' => $docInfo['file'],
                         'uploaded_by' => $recordOfficer->id,
                         'reviewed_by' => $docInfo['status'] === 'pending' ? null : $director->id,
                         'document_type' => $docInfo['type'],
@@ -536,36 +581,60 @@ class RecordOfficerDemoDatasetSeeder extends Seeder
                         'status' => $docInfo['status'],
                         'review_note' => $docInfo['note'],
                         'reviewed_at' => $docInfo['status'] === 'pending' ? null : now()->subDay(),
-                    ],
-                );
+                    ]);
+                }
             }
 
             // 10. Student ID Cards (active for students 1-15, plus 2 historical revoked cards; students 16-30 left unissued for bulk UI testing)
             for ($idx = 1; $idx <= 2; $idx++) {
-                StudentIdCard::query()->firstOrCreate(
-                    ['card_number' => sprintf('EMS-%d-DEMO-OLD-%03d', $school->id, $idx)],
-                    [
+                $cleanCardNo = sprintf('EMS-%d-2026-R%03d', $school->id, $idx);
+                $legacyCardNo = sprintf('EMS-%d-DEMO-OLD-%03d', $school->id, $idx);
+                $existingRevoked = StudentIdCard::query()
+                    ->where('student_id', $students[$idx]->id)
+                    ->where('school_id', $school->id)
+                    ->whereIn('card_number', [$cleanCardNo, $legacyCardNo])
+                    ->first();
+
+                if ($existingRevoked instanceof StudentIdCard) {
+                    if ($existingRevoked->card_number !== $cleanCardNo) {
+                        $existingRevoked->forceFill(['card_number' => $cleanCardNo])->save();
+                    }
+                } else {
+                    StudentIdCard::query()->create([
+                        'card_number' => $cleanCardNo,
                         'student_id' => $students[$idx]->id,
                         'school_id' => $school->id,
                         'issued_by' => $recordOfficer->id,
                         'issued_on' => '2026-09-08',
                         'expires_on' => '2027-07-31',
                         'status' => 'revoked',
-                    ],
-                );
+                    ]);
+                }
             }
             for ($idx = 1; $idx <= 15; $idx++) {
-                StudentIdCard::query()->firstOrCreate(
-                    ['card_number' => sprintf('EMS-%d-DEMO-%03d', $school->id, $idx)],
-                    [
+                $cleanCardNo = sprintf('EMS-%d-2026-%03d', $school->id, $idx);
+                $legacyCardNo = sprintf('EMS-%d-DEMO-%03d', $school->id, $idx);
+                $existingActive = StudentIdCard::query()
+                    ->where('student_id', $students[$idx]->id)
+                    ->where('school_id', $school->id)
+                    ->whereIn('card_number', [$cleanCardNo, $legacyCardNo])
+                    ->first();
+
+                if ($existingActive instanceof StudentIdCard) {
+                    if ($existingActive->card_number !== $cleanCardNo) {
+                        $existingActive->forceFill(['card_number' => $cleanCardNo])->save();
+                    }
+                } else {
+                    StudentIdCard::query()->create([
+                        'card_number' => $cleanCardNo,
                         'student_id' => $students[$idx]->id,
                         'school_id' => $school->id,
                         'issued_by' => $recordOfficer->id,
                         'issued_on' => '2026-09-15',
                         'expires_on' => '2027-07-31',
                         'status' => 'active',
-                    ],
-                );
+                    ]);
+                }
             }
 
             // 11. Timetable entries (Monday-Saturday only: weekday 1..6; conflict-free; varied statuses)
@@ -616,21 +685,33 @@ class RecordOfficerDemoDatasetSeeder extends Seeder
 
             // 12. Exam Schedules (conflict-free across sections & teachers, varied statuses)
             $examEntries = [
-                ['cohort' => 0, 'code' => 'DEMO-MATH', 'title' => 'DEMO Grade 7 Term 1 Math Final', 'date' => '2027-01-18', 'start' => '08:30', 'end' => '10:30', 'room' => 'Room 101', 'status' => 'approved', 'note' => null],
-                ['cohort' => 0, 'code' => 'DEMO-ENG', 'title' => 'DEMO Grade 7 Term 1 English Final', 'date' => '2027-01-19', 'start' => '08:30', 'end' => '10:00', 'room' => 'Room 101', 'status' => 'pending', 'note' => null],
-                ['cohort' => 1, 'code' => 'DEMO-BIO', 'title' => 'DEMO Grade 8 Term 1 Biology Final', 'date' => '2027-01-18', 'start' => '08:30', 'end' => '10:30', 'room' => 'Lab A', 'status' => 'approved', 'note' => null],
-                ['cohort' => 1, 'code' => 'DEMO-HIST', 'title' => 'DEMO Grade 8 Term 1 History Final', 'date' => '2027-01-20', 'start' => '08:30', 'end' => '10:00', 'room' => 'Room 102', 'status' => 'draft', 'note' => null],
-                ['cohort' => 2, 'code' => 'DEMO-CHEM', 'title' => 'DEMO Grade 9 Term 1 Chemistry Final', 'date' => '2027-01-18', 'start' => '08:30', 'end' => '10:30', 'room' => 'Lab B', 'status' => 'approved', 'note' => null],
-                ['cohort' => 2, 'code' => 'DEMO-MATH', 'title' => 'DEMO Grade 9 Term 1 Math Final', 'date' => '2027-01-21', 'start' => '08:30', 'end' => '10:30', 'room' => 'Hall 1', 'status' => 'pending', 'note' => null],
-                ['cohort' => 2, 'code' => 'DEMO-ENG', 'title' => 'DEMO Grade 9 Term 2 Midterm English', 'date' => '2027-03-10', 'start' => '09:00', 'end' => '10:30', 'room' => 'Room 201', 'status' => 'draft', 'note' => null],
-                ['cohort' => 1, 'code' => 'DEMO-CHEM', 'title' => 'DEMO Grade 8 Term 2 Midterm Chemistry', 'date' => '2027-03-11', 'start' => '13:00', 'end' => '14:30', 'room' => 'Lab B', 'status' => 'rejected', 'note' => 'Reschedule to morning session.'],
+                ['cohort' => 0, 'code' => 'DEMO-MATH', 'title' => 'Grade 7 Term 1 Mathematics Final', 'legacy' => 'DEMO Grade 7 Term 1 Math Final', 'date' => '2027-01-18', 'start' => '08:30', 'end' => '10:30', 'room' => 'Room 101', 'status' => 'approved', 'note' => null],
+                ['cohort' => 0, 'code' => 'DEMO-ENG', 'title' => 'Grade 7 Term 1 English Final', 'legacy' => 'DEMO Grade 7 Term 1 English Final', 'date' => '2027-01-19', 'start' => '08:30', 'end' => '10:00', 'room' => 'Room 101', 'status' => 'pending', 'note' => null],
+                ['cohort' => 1, 'code' => 'DEMO-BIO', 'title' => 'Grade 8 Term 1 Biology Final', 'legacy' => 'DEMO Grade 8 Term 1 Biology Final', 'date' => '2027-01-18', 'start' => '08:30', 'end' => '10:30', 'room' => 'Lab A', 'status' => 'approved', 'note' => null],
+                ['cohort' => 1, 'code' => 'DEMO-HIST', 'title' => 'Grade 8 Term 1 History Final', 'legacy' => 'DEMO Grade 8 Term 1 History Final', 'date' => '2027-01-20', 'start' => '08:30', 'end' => '10:00', 'room' => 'Room 102', 'status' => 'draft', 'note' => null],
+                ['cohort' => 2, 'code' => 'DEMO-CHEM', 'title' => 'Grade 9 Term 1 Chemistry Final', 'legacy' => 'DEMO Grade 9 Term 1 Chemistry Final', 'date' => '2027-01-18', 'start' => '08:30', 'end' => '10:30', 'room' => 'Lab B', 'status' => 'approved', 'note' => null],
+                ['cohort' => 2, 'code' => 'DEMO-MATH', 'title' => 'Grade 9 Term 1 Mathematics Final', 'legacy' => 'DEMO Grade 9 Term 1 Math Final', 'date' => '2027-01-21', 'start' => '08:30', 'end' => '10:30', 'room' => 'Hall 1', 'status' => 'pending', 'note' => null],
+                ['cohort' => 2, 'code' => 'DEMO-ENG', 'title' => 'Grade 9 Term 2 Midterm English', 'legacy' => 'DEMO Grade 9 Term 2 Midterm English', 'date' => '2027-03-10', 'start' => '09:00', 'end' => '10:30', 'room' => 'Room 201', 'status' => 'draft', 'note' => null],
+                ['cohort' => 1, 'code' => 'DEMO-CHEM', 'title' => 'Grade 8 Term 2 Midterm Chemistry', 'legacy' => 'DEMO Grade 8 Term 2 Midterm Chemistry', 'date' => '2027-03-11', 'start' => '13:00', 'end' => '14:30', 'room' => 'Lab B', 'status' => 'rejected', 'note' => 'Reschedule to morning session.'],
             ];
 
             foreach ($examEntries as $ex) {
                 $cohort = $targetCohorts[$ex['cohort']];
-                ExamSchedule::query()->firstOrCreate(
-                    ['school_id' => $school->id, 'academic_year_id' => $currentYear->id, 'title' => $ex['title']],
-                    [
+                $exam = ExamSchedule::query()
+                    ->where('school_id', $school->id)
+                    ->where('academic_year_id', $currentYear->id)
+                    ->whereIn('title', [$ex['title'], $ex['legacy']])
+                    ->first();
+
+                if ($exam instanceof ExamSchedule) {
+                    if ($exam->title !== $ex['title']) {
+                        $exam->forceFill(['title' => $ex['title']])->save();
+                    }
+                } else {
+                    ExamSchedule::query()->create([
+                        'school_id' => $school->id,
+                        'academic_year_id' => $currentYear->id,
+                        'title' => $ex['title'],
                         'term_id' => str_contains($ex['title'], 'Term 2') ? $term2->id : $term1->id,
                         'school_class_id' => $cohort['class']->id,
                         'section_id' => $cohort['section']->id,
@@ -647,38 +728,51 @@ class RecordOfficerDemoDatasetSeeder extends Seeder
                         'reviewed_by' => in_array($ex['status'], ['approved', 'rejected'], true) ? $director->id : null,
                         'reviewed_at' => in_array($ex['status'], ['approved', 'rejected'], true) ? now()->subDay() : null,
                         'review_note' => $ex['note'],
-                    ],
-                );
+                    ]);
+                }
             }
 
             // 13. School announcements authored by Record Officer
             $announcements = [
                 [
-                    'title' => 'DEMO Term 1 Academic Schedule Published',
-                    'body' => 'Welcome to Term 1 of the 2026-2027 academic year. Approved timetables and student ID cards are now available for Grades 7, 8, and 9.',
+                    'title' => 'Term 1 Academic Schedule Published',
+                    'legacy' => 'DEMO Term 1 Academic Schedule Published',
+                    'body' => 'Welcome to Term 1 of the 2026-2027 academic year. Approved timetables and student ID cards are now available for Grades 6, 7, 8, and 9.',
                     'roles' => ['record_officer', 'teacher', 'director', 'student', 'parent'],
                 ],
                 [
-                    'title' => 'DEMO Midterm Results & Provisional Ranking Update',
+                    'title' => 'Midterm Results & Provisional Ranking Update',
+                    'legacy' => 'DEMO Midterm Results & Provisional Ranking Update',
                     'body' => 'Term 1 published assessment results can now be exported per grade level and section, and provisional rankings are open for staff review.',
                     'roles' => ['record_officer', 'director', 'teacher'],
                 ],
                 [
-                    'title' => 'DEMO Student Document Verification Reminder',
+                    'title' => 'Student Document Verification Reminder',
+                    'legacy' => 'DEMO Student Document Verification Reminder',
                     'body' => 'Please verify pending birth certificates and medical records in the Documents & ID cards workspace.',
                     'roles' => ['record_officer', 'director'],
                 ],
             ];
             foreach ($announcements as $idx => $ann) {
-                Announcement::query()->firstOrCreate(
-                    ['school_id' => $school->id, 'title' => $ann['title']],
-                    [
+                $existingAnnouncement = Announcement::query()
+                    ->where('school_id', $school->id)
+                    ->whereIn('title', [$ann['title'], $ann['legacy']])
+                    ->first();
+
+                if ($existingAnnouncement instanceof Announcement) {
+                    if ($existingAnnouncement->title !== $ann['title']) {
+                        $existingAnnouncement->forceFill(['title' => $ann['title'], 'body' => $ann['body']])->save();
+                    }
+                } else {
+                    Announcement::query()->create([
+                        'school_id' => $school->id,
+                        'title' => $ann['title'],
                         'created_by' => $recordOfficer->id,
                         'body' => $ann['body'],
                         'audience_roles' => $ann['roles'],
                         'published_at' => now()->subHours(12 - ($idx * 3)),
-                    ],
-                );
+                    ]);
+                }
             }
 
             return [

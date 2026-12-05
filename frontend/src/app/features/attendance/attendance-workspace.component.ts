@@ -2,6 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
+import { ConfirmDialogComponent, ConfirmDialogState } from '../../shared/confirm-dialog.component';
 import { environment } from '../../../environments/environment';
 import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { AssessmentAssignment } from '../assessments/assessment.models';
@@ -36,12 +37,16 @@ interface SchoolAttendanceReport {
 @Component({
   selector: 'app-attendance-workspace',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, ConfirmDialogComponent],
   template: `
     <main class="page">
       <header><div><p class="eyebrow">School operations</p><h1>Attendance</h1></div><button type="button" class="secondary" (click)="refresh()">Refresh</button></header>
-      @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
-      @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
+      <app-confirm-dialog
+        [dialog]="activeDialog()"
+        [busy]="busy()"
+        (confirmed)="confirmDialogAction($event)"
+        (cancelled)="closeDialog()">
+      </app-confirm-dialog>
       @if (busy()) { <p role="status">Loading attendance…</p> }
       @if (canSchoolReport()) {
         <section class="panel">
@@ -68,6 +73,7 @@ interface SchoolAttendanceReport {
       }
       @if (historyOnly()) {
         <section class="panel"><h2>Attendance history</h2>
+          @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
           @if (isParent()) { <label>Child<select name="child" [ngModel]="historyStudentId()" (ngModelChange)="loadHistory($event)"><option [ngValue]="null">Choose a child</option>@for (child of children(); track child.id) { <option [ngValue]="child.id">{{ child.first_name }} {{ child.last_name }} · {{ child.registration_number }}</option> }</select></label> }
           @if (!history().length && !busy()) { <p class="empty">No submitted or approved attendance records are available.</p> }
           <div class="table-wrap"><table><thead><tr><th>Date</th><th>Session</th><th>Period</th><th>Status</th></tr></thead><tbody>@for (record of history(); track record.id) { <tr><td>{{ record.attendance_date }}</td><td>{{ record.session_type }}</td><td>{{ record.period_number || '—' }}</td><td><span class="badge" [attr.data-tone]="record.status === 'present' ? 'ok' : record.status === 'absent' ? 'bad' : record.status === 'late' ? 'warn' : 'info'">{{ record.status }}</span></td></tr> }</tbody></table></div>
@@ -76,6 +82,8 @@ interface SchoolAttendanceReport {
       @if (canRecord()) {
         <section class="panel">
           <h2>Record a section attendance session</h2>
+          @if (recordError()) { <p class="notice error" role="alert">{{ recordError() }}</p> }
+          @if (recordNotice()) { <p class="notice success" role="status">{{ recordNotice() }}</p> }
           <div class="form-grid">
             @if (isTeacher()) {
               <label>Assigned section<select name="assignment" [(ngModel)]="assignmentKey" (ngModelChange)="assignmentChanged()"><option value="">Choose assignment</option>@for (assignment of assignments(); track assignment.section_id + ':' + assignment.subject_id) { <option [value]="key(assignment)">{{ assignment.grade }} · {{ assignment.school_class }} / {{ assignment.section }} · {{ assignment.subject }}</option> }</select></label>
@@ -98,6 +106,8 @@ interface SchoolAttendanceReport {
         </section>
       }
       <section class="panel"><h2>Attendance sessions</h2>
+        @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
+        @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
         @if (!sessions().length && !busy()) { <p class="empty">No attendance sessions are available to your account.</p> }
         <div class="table-wrap"><table><thead><tr><th>Date</th><th>Section</th><th>Type</th><th>Status</th><th>Action</th></tr></thead><tbody>
           @for (session of sessions(); track session.id) { <tr><td>{{ session.attendance_date }}</td><td>{{ session.section_id }}</td><td>{{ session.session_type }}</td><td><span class="badge" [attr.data-tone]="session.status === 'approved' ? 'ok' : session.status === 'rejected' ? 'bad' : session.status === 'submitted' ? 'info' : ''">{{ session.status }}</span></td><td>
@@ -327,6 +337,11 @@ export class AttendanceWorkspaceComponent {
     });
   }
 
+  readonly recordError = signal<string | null>(null);
+  readonly recordNotice = signal<string | null>(null);
+  readonly activeDialog = signal<ConfirmDialogState | null>(null);
+  private pendingDialogAction: ((note: string | null) => void) | null = null;
+
   createSession(): void {
     const records = this.students().flatMap((student) => this.sectionEnrollments(student).map((enrollment) => ({
       student_enrollment_id: enrollment.id,
@@ -334,27 +349,91 @@ export class AttendanceWorkspaceComponent {
     })));
     if (!this.sectionId || !records.length) return;
     this.busy.set(true);
+    this.recordError.set(null);
+    this.recordNotice.set(null);
     this.http.post(this.api, { section_id: this.sectionId, attendance_date: this.attendanceDate, session_type: this.sessionType, period_number: this.sessionType === 'periodic' ? this.periodNumber : null, records }).subscribe({
-      next: () => { this.notice.set('Attendance saved as a draft.'); this.students.set([]); this.refresh(); },
-      error: (error: unknown) => this.fail(error),
+      next: () => {
+        this.recordNotice.set('Attendance saved as a draft.');
+        this.notice.set('Attendance saved as a draft.');
+        this.students.set([]);
+        this.refresh();
+      },
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.recordError.set(error instanceof Error ? error.message : 'Attendance draft could not be saved.');
+      },
     });
   }
 
   review(session: AttendanceSessionView, decision: 'approved' | 'rejected'): void {
-    const reviewNote = window.prompt(decision === 'rejected' ? 'Reason for rejection:' : 'Review note (optional):');
-    if (reviewNote === null) return;
-    this.http.post(`${this.api}/${session.id}/review`, { decision, review_note: reviewNote || null }).subscribe({
-      next: () => { this.notice.set(`Attendance ${decision}.`); this.refresh(); },
-      error: (error: unknown) => this.fail(error),
+    const isReject = decision === 'rejected';
+    this.activeDialog.set({
+      eyebrow: isReject ? 'Reject attendance' : 'Approve attendance',
+      title: `${isReject ? 'Reject' : 'Approve'} ${session.attendance_date} (${session.session_type})?`,
+      message: isReject
+        ? 'Provide a clear reason so the teacher can revise this attendance session.'
+        : 'Approved attendance sessions are included in school and regional attendance reports.',
+      confirmLabel: isReject ? 'Reject session' : 'Approve session',
+      tone: isReject ? 'danger' : 'primary',
+      showNote: true,
+      noteLabel: isReject ? 'Reason for rejection' : 'Review note (optional)',
+      notePlaceholder: isReject ? 'Explain why this attendance session is rejected' : 'Optional review note',
+      noteRequired: isReject,
     });
+    this.pendingDialogAction = (reviewNote) => {
+      this.busy.set(true);
+      this.error.set(null);
+      this.notice.set(null);
+      this.http.post(`${this.api}/${session.id}/review`, { decision, review_note: reviewNote }).subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.closeDialog();
+          this.notice.set(`Attendance ${decision}.`);
+          this.refresh();
+        },
+        error: (error: unknown) => {
+          this.closeDialog();
+          this.fail(error);
+        },
+      });
+    };
   }
 
   submit(session: AttendanceSessionView): void {
-    if (!window.confirm('Submit this attendance session for director review?')) return;
-    this.http.post(`${this.api}/${session.id}/submit`, {}).subscribe({
-      next: () => { this.notice.set('Attendance submitted for review.'); this.refresh(); },
-      error: (error: unknown) => this.fail(error),
+    this.activeDialog.set({
+      eyebrow: 'Confirm submission',
+      title: 'Submit attendance session for review?',
+      message: `Submit the ${session.attendance_date} (${session.session_type}) attendance session for Director review?`,
+      confirmLabel: 'Submit for review',
+      tone: 'primary',
     });
+    this.pendingDialogAction = () => {
+      this.busy.set(true);
+      this.error.set(null);
+      this.notice.set(null);
+      this.http.post(`${this.api}/${session.id}/submit`, {}).subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.closeDialog();
+          this.notice.set('Attendance submitted for review.');
+          this.refresh();
+        },
+        error: (error: unknown) => {
+          this.closeDialog();
+          this.fail(error);
+        },
+      });
+    };
+  }
+
+  confirmDialogAction(note: string | null): void {
+    const action = this.pendingDialogAction;
+    if (action) action(note);
+  }
+
+  closeDialog(): void {
+    this.activeDialog.set(null);
+    this.pendingDialogAction = null;
   }
 
   private isDeniedRecordOfficer(): boolean {

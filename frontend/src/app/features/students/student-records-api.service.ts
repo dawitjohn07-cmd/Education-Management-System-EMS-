@@ -38,6 +38,10 @@ export interface StudentIdCardView {
     last_name: string;
     school_id: number;
     school: string | null;
+    academic_year?: string | null;
+    grade?: string | null;
+    school_class?: string | null;
+    section?: string | null;
   };
   issued_by: { id: number; name: string };
   issued_on: string;

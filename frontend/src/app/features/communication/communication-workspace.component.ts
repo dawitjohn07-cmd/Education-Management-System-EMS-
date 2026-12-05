@@ -15,12 +15,13 @@ import { CommunicationApiService, CommunicationRecipient, EmsAnnouncement, EmsMe
   template: `
     <main class="page">
       <header><div><p class="eyebrow">School community</p><h1>Announcements and messages</h1></div><button type="button" class="secondary" (click)="refresh()">Refresh</button></header>
-      @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
-      @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
       @if (busy()) { <p role="status">Loading communication…</p> }
 
       @if (canPublish()) {
-        <section class="panel"><h2>Publish school announcement</h2><form class="form-grid" (ngSubmit)="publish()">
+        <section class="panel"><h2>Publish school announcement</h2>
+          @if (announcementError()) { <p class="notice error" role="alert">{{ announcementError() }}</p> }
+          @if (announcementNotice()) { <p class="notice success" role="status">{{ announcementNotice() }}</p> }
+          <form class="form-grid" (ngSubmit)="publish()">
           @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ schools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label>School<select name="school" [(ngModel)]="announcement.school_id" required><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
           <label>Title<input name="title" maxlength="180" [(ngModel)]="announcement.title" required></label>
           <label class="wide">Message<textarea name="announcement_body" rows="3" maxlength="10000" [(ngModel)]="announcement.body" required></textarea></label>
@@ -30,7 +31,10 @@ import { CommunicationApiService, CommunicationRecipient, EmsAnnouncement, EmsMe
       }
 
       @if (canMessage()) {
-        <section class="panel"><h2>Send a message</h2><div class="form-grid">
+        <section class="panel"><h2>Send a message</h2>
+          @if (messageError()) { <p class="notice error" role="alert">{{ messageError() }}</p> }
+          @if (messageNotice()) { <p class="notice success" role="status">{{ messageNotice() }}</p> }
+          <div class="form-grid">
           @if (isTeacher()) {
             <label>Assigned class and subject<select name="teachingAssignment" [(ngModel)]="selectedAssignmentKey" (ngModelChange)="loadTeacherRoster()"><option value="">Choose class</option>@for (item of assignments(); track key(item)) { <option [value]="key(item)">{{ item.grade }} · {{ item.school_class }} / {{ item.section }} · {{ item.subject }}</option> }</select></label>
             <label>Student<select name="teacherStudent" [(ngModel)]="studentId" (ngModelChange)="loadRecipients()"><option [ngValue]="null">Choose student</option>@for (student of roster(); track student.id) { <option [ngValue]="student.id">{{ student.registration_number }} · {{ student.first_name }} {{ student.last_name }}</option> }</select></label>
@@ -44,6 +48,7 @@ import { CommunicationApiService, CommunicationRecipient, EmsAnnouncement, EmsMe
       }
 
       <section class="panel"><h2>Announcements <small>{{ announcements().length }}</small></h2>
+        @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
         @if (!announcements().length && !busy()) { <p class="empty">No announcements are available for your role and school.</p> }
         @for (item of announcements(); track item.id) { <article class="panel"><p class="eyebrow">{{ item.school.name }} · {{ item.audience_roles.join(', ') }}</p><h3>{{ item.title }}</h3><p>{{ item.body }}</p><p class="help">{{ item.author.name }} · {{ item.published_at | date:'medium' }}</p></article> }
       </section>
@@ -88,6 +93,10 @@ export class CommunicationWorkspaceComponent {
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
+  readonly announcementError = signal<string | null>(null);
+  readonly announcementNotice = signal<string | null>(null);
+  readonly messageError = signal<string | null>(null);
+  readonly messageNotice = signal<string | null>(null);
   selectedAssignmentKey = '';
   studentId: number | null = null;
   recipientId: number | null = null;
@@ -168,10 +177,23 @@ export class CommunicationWorkspaceComponent {
       audience_roles: this.announcement.audience_roles,
     };
     this.busy.set(true);
-    this.error.set(null);
+    this.announcementError.set(null);
+    this.announcementNotice.set(null);
     this.api.publishAnnouncement(payload).subscribe({
-      next: () => { this.busy.set(false); this.notice.set('Announcement published.'); this.announcement.title = ''; this.announcement.body = ''; this.refresh(); },
-      error: (error: unknown) => this.fail(error),
+      next: () => {
+        this.busy.set(false);
+        this.announcementNotice.set('Announcement published.');
+        this.notice.set('Announcement published.');
+        this.announcement.title = '';
+        this.announcement.body = '';
+        this.refresh();
+      },
+      error: (error: unknown) => {
+        const msg = this.extractError(error);
+        this.busy.set(false);
+        this.announcementError.set(msg);
+        this.error.set(msg);
+      },
     });
   }
 
@@ -185,10 +207,22 @@ export class CommunicationWorkspaceComponent {
   sendMessage(): void {
     if (!this.studentId || !this.recipientId || !this.messageBody.trim()) return;
     this.busy.set(true);
-    this.error.set(null);
+    this.messageError.set(null);
+    this.messageNotice.set(null);
     this.api.sendMessage(this.studentId, this.recipientId, this.messageBody.trim()).subscribe({
-      next: () => { this.busy.set(false); this.notice.set('Message sent.'); this.messageBody = ''; this.refresh(); },
-      error: (error: unknown) => this.fail(error),
+      next: () => {
+        this.busy.set(false);
+        this.messageNotice.set('Message sent.');
+        this.notice.set('Message sent.');
+        this.messageBody = '';
+        this.refresh();
+      },
+      error: (error: unknown) => {
+        const msg = this.extractError(error);
+        this.busy.set(false);
+        this.messageError.set(msg);
+        this.error.set(msg);
+      },
     });
   }
 
@@ -210,8 +244,12 @@ export class CommunicationWorkspaceComponent {
 
   private fail(error: unknown): void {
     this.busy.set(false);
+    this.error.set(this.extractError(error));
+  }
+
+  private extractError(error: unknown): string {
     const response = error as HttpErrorResponse;
     const errors = response.error?.errors as Record<string, string[]> | undefined;
-    this.error.set(errors ? Object.values(errors).flat().join(' ') : response.error?.message ?? 'The communication request could not be completed.');
+    return errors ? Object.values(errors).flat().join(' ') : response.error?.message ?? 'The communication request could not be completed.';
   }
 }

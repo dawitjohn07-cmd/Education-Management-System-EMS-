@@ -2,6 +2,8 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
+import { ConfirmDialogComponent, ConfirmDialogState } from '../../shared/confirm-dialog.component';
+import { SubjectTone, subjectToneFor } from '../../shared/subject-tone';
 import { AcademicOptions } from '../students/student-api.service';
 import { TimetableApiService, TimetablePayload, TimetableView } from './timetable-api.service';
 
@@ -14,9 +16,6 @@ const WEEKDAYS = [
   { value: 6, label: 'Saturday' },
 ];
 
-const SUBJECT_TONES = ['teal', 'sky', 'amber', 'violet', 'rose', 'emerald'] as const;
-type SubjectTone = (typeof SUBJECT_TONES)[number];
-
 interface PlannerTimeSlot {
   key: string;
   starts_at: string;
@@ -26,25 +25,29 @@ interface PlannerTimeSlot {
 @Component({
   selector: 'app-timetable-workspace',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, ConfirmDialogComponent],
   template: `
     <main class="page">
       <header><div><p class="eyebrow">School operations</p><h1>Timetable</h1></div><button type="button" class="secondary" (click)="refresh()">Refresh</button></header>
-      @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
-      @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
-      @if (busy()) { <p role="status">Loading timetable…</p> }
+
+      <app-confirm-dialog
+        [dialog]="activeDialog()"
+        [busy]="busy()"
+        (confirmed)="confirmDialogAction($event)"
+        (cancelled)="closeDialog()">
+      </app-confirm-dialog>
 
       @if (isManager()) {
         <section class="panel filters">
           @if (isRecordOfficer() || schools().length === 1) {
             <p class="school-scope-label">Assigned school: <strong>{{ assignedSchool()?.name ?? 'Not assigned' }}</strong></p>
           } @else {
-            <label>School<select name="school" [(ngModel)]="schoolId" (ngModelChange)="schoolChanged()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
+            <label>School<select name="school" [ngModel]="schoolId" (ngModelChange)="schoolChanged($event)"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label>
           }
           <label>Academic year
             <select name="filterYear" [(ngModel)]="academicYearId" (ngModelChange)="load()" [disabled]="optionsLoading() || !academicYears().length">
               <option [ngValue]="null">All years</option>
-              @for (year of academicYears(); track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }
+              @for (year of academicYears(); track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }
             </select>
           </label>
           <label>Weekday
@@ -58,6 +61,8 @@ interface PlannerTimeSlot {
         @if (isRecordOfficer()) {
           <section class="panel" id="timetable-entry-form">
             <h2>{{ editingId() ? 'Edit timetable entry' : 'Add timetable entry' }}</h2>
+            @if (formError()) { <div class="notice error" role="alert">{{ formError() }}</div> }
+            @if (formNotice()) { <div class="notice success" role="status">{{ formNotice() }}</div> }
             @if (optionsLoading()) {
               <p class="loading" role="status">Loading school academic years, classes, subjects, and teachers…</p>
             } @else if (optionsError(); as optError) {
@@ -66,43 +71,46 @@ interface PlannerTimeSlot {
             } @else if (options(); as setup) {
               <form class="form-grid" (ngSubmit)="save()">
                 <label>Academic year
-                  <select name="year" [(ngModel)]="draft.academic_year_id" (ngModelChange)="yearChanged()" [disabled]="!academicYears().length" required>
+                  <select name="year" [ngModel]="draft.academic_year_id" (ngModelChange)="yearChanged($event)" [disabled]="!academicYears().length" required>
                     <option [ngValue]="null">Choose year</option>
-                    @for (year of academicYears(); track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }
+                    @for (year of academicYears(); track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }
                   </select>
                 </label>
                 <label>Term
-                  <select name="term" [(ngModel)]="draft.term_id" (ngModelChange)="touchDraft()" [disabled]="!draft.academic_year_id">
+                  <select name="term" [ngModel]="draft.term_id" (ngModelChange)="termChanged($event)" [disabled]="!draft.academic_year_id">
                     <option [ngValue]="null">Whole year</option>
                     @for (term of draftTerms(); track term.id) { <option [ngValue]="term.id">{{ term.name }}</option> }
                   </select>
                 </label>
                 <label>Class, section and subject
-                  <select name="classSubject" [(ngModel)]="draft.class_subject_id" (ngModelChange)="classSubjectChanged()" [disabled]="!draft.academic_year_id || !filteredClassSubjects().length" required>
+                  <select name="classSubject" [ngModel]="draft.class_subject_id" (ngModelChange)="classSubjectChanged($event)" [disabled]="!draft.academic_year_id || !filteredClassSubjects().length" required>
                     <option [ngValue]="null">Choose subject</option>
                     @for (item of filteredClassSubjects(); track item.id) { <option [ngValue]="item.id">{{ classLabel(setup, item.section.school_class_id) }} / {{ item.section.name }} · {{ item.subject.name }}</option> }
                   </select>
                 </label>
                 <label>Assigned teacher
-                  <select name="teacherAssignment" [(ngModel)]="draft.teacher_assignment_id" (ngModelChange)="touchDraft()" [disabled]="!draft.class_subject_id || !activeTeacherAssignments().length" required>
+                  <select name="teacherAssignment" [ngModel]="draft.teacher_assignment_id" (ngModelChange)="teacherAssignmentChanged($event)" [disabled]="!draft.class_subject_id || !activeTeacherAssignments().length" required>
                     <option [ngValue]="null">Choose teacher</option>
                     @for (assignment of activeTeacherAssignments(); track assignment.id) { <option [ngValue]="assignment.id">{{ assignment.teacher.first_name }} {{ assignment.teacher.last_name }} · {{ assignment.teacher.employee_number }}</option> }
                   </select>
                 </label>
                 <label>Weekday
-                  <select name="weekday" [(ngModel)]="draft.weekday" (ngModelChange)="touchDraft()" required>
+                  <select name="weekday" [ngModel]="draft.weekday" (ngModelChange)="weekdayChanged($event)" required>
                     @for (day of weekdays; track day.value) { <option [ngValue]="day.value">{{ day.label }}</option> }
                   </select>
                 </label>
-                <label>Period number<input type="number" name="period" min="1" max="20" [(ngModel)]="draft.period_number" required></label>
-                <label>Starts at<input type="time" name="starts_at" [(ngModel)]="draft.starts_at" required></label>
-                <label>Ends at<input type="time" name="ends_at" [(ngModel)]="draft.ends_at" required></label>
+                <label>Period number<input type="number" name="period" min="1" max="20" [ngModel]="draft.period_number" (ngModelChange)="periodChanged($event)" required></label>
+                <label>Starts at<input type="time" name="starts_at" [ngModel]="draft.starts_at" (ngModelChange)="startsAtChanged($event)" required></label>
+                <label>Ends at<input type="time" name="ends_at" [ngModel]="draft.ends_at" (ngModelChange)="endsAtChanged($event)" required></label>
                 @if (!academicYears().length) {
                   <p class="empty wide">No academic years are configured for your assigned school yet.</p>
                 } @else if (draft.academic_year_id !== null && !filteredClassSubjects().length) {
                   <p class="empty wide">No class, section, and subject assignments exist for the selected academic year. Assign subjects to sections on the Classes page first.</p>
                 } @else if (draft.class_subject_id !== null && !activeTeacherAssignments().length) {
                   <p class="empty wide">No active teacher is assigned to the selected class subject yet. Assign a teacher on the Classes page first.</p>
+                }
+                @if (draftConflict(); as conflictMessage) {
+                  <div class="notice error wide" role="alert">{{ conflictMessage }}</div>
                 }
                 <div class="wide form-actions">
                   <button type="submit" [disabled]="busy() || !canSubmitDraft()">{{ editingId() ? 'Save changes' : 'Save draft' }}</button>
@@ -115,7 +123,7 @@ interface PlannerTimeSlot {
           </section>
         }
       } @else if (isDirector()) {
-        <section class="panel filters"><label>School<select name="directorSchool" [(ngModel)]="schoolId" (ngModelChange)="load()"><option [ngValue]="null">All authorized schools</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label></section>
+        <section class="panel filters"><label>School<select name="directorSchool" [ngModel]="schoolId" (ngModelChange)="schoolChanged($event)"><option [ngValue]="null">All authorized schools</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label></section>
       }
 
       @if (isWeeklyPlannerView()) {
@@ -127,6 +135,9 @@ interface PlannerTimeSlot {
             </div>
             <p class="help">Monday–Saturday approved classes · Times are shown along the right side.</p>
           </div>
+
+          @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+          @if (busy()) { <p role="status">Loading timetable…</p> }
 
           @if (plannerSubjects().length) {
             <div class="planner-legend" aria-label="Subject color legend">
@@ -203,6 +214,9 @@ interface PlannerTimeSlot {
         </section>
       } @else {
         <section class="panel"><div class="panel-heading"><div><p class="eyebrow">Authorized schedule</p><h2>Weekly entries <small>{{ entries().length }}</small></h2></div></div>
+          @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+          @if (notice()) { <div class="notice success" role="status">{{ notice() }}</div> }
+          @if (busy()) { <p role="status">Loading timetable…</p> }
           @if (isManager()) { <p class="help">Draft and pending entries are visible only to Record Officers and Directors. Entries appear to Teachers, Students, and Parents after Director approval.</p> }
           @if (!entries().length && !busy()) { <p class="empty">No timetable entries are available for this view.</p> }
           <div class="table-wrap"><table><thead><tr><th>Day / Period</th><th>Time</th><th>Grade / Class</th><th>Section</th><th>Subject</th><th>Teacher</th><th>Status</th><th>Actions</th></tr></thead><tbody>
@@ -231,6 +245,7 @@ export class TimetableWorkspaceComponent {
   readonly isManager = computed(() => this.isRecordOfficer() || this.isDirector());
   readonly isWeeklyPlannerView = computed(() => (this.isStudent() || this.isParent()) && !this.isManager());
   readonly entries = signal<TimetableView[]>([]);
+  private readonly allKnownEntries = signal<TimetableView[]>([]);
   readonly plannerEntries = computed(() => this.entries().filter((entry) => entry.weekday >= 1 && entry.weekday <= 6));
   readonly plannerTimeSlots = computed<PlannerTimeSlot[]>(() => {
     const byKey = new Map<string, PlannerTimeSlot>();
@@ -245,12 +260,11 @@ export class TimetableWorkspaceComponent {
   readonly plannerSubjects = computed<Array<{ subject: string; tone: SubjectTone }>>(() => {
     const unique = [...new Set(this.plannerEntries().map((entry) => entry.subject).filter(Boolean))]
       .sort((a, b) => a.localeCompare(b));
-    return unique.map((subject, index) => ({
+    return unique.map((subject) => ({
       subject,
-      tone: SUBJECT_TONES[index % SUBJECT_TONES.length],
+      tone: subjectToneFor(subject),
     }));
   });
-  private readonly subjectToneMap = computed(() => new Map(this.plannerSubjects().map((item) => [item.subject, item.tone])));
   readonly options = signal<AcademicOptions | null>(null);
   readonly optionsLoading = signal(false);
   readonly optionsError = signal<string | null>(null);
@@ -258,6 +272,10 @@ export class TimetableWorkspaceComponent {
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
+  readonly formError = signal<string | null>(null);
+  readonly formNotice = signal<string | null>(null);
+  readonly activeDialog = signal<ConfirmDialogState | null>(null);
+  private pendingDialogAction: ((note: string | null) => void) | null = null;
   private readonly draftRevision = signal(0);
   readonly weekdays = WEEKDAYS;
   schoolId: number | null = this.schools()[0]?.id ?? null;
@@ -295,6 +313,45 @@ export class TimetableWorkspaceComponent {
     this.draftRevision();
     return (this.selectedSubject()?.teacher_assignments ?? []).filter((assignment) => assignment.teacher?.status === 'active');
   });
+  readonly draftConflict = computed<string | null>(() => {
+    this.draftRevision();
+    const subject = this.selectedSubject();
+    if (!subject || this.draft.academic_year_id === null || !this.draft.starts_at || !this.draft.ends_at) {
+      return null;
+    }
+    if (this.draft.ends_at <= this.draft.starts_at) {
+      return 'End time must be after start time.';
+    }
+
+    const pool = this.allKnownEntries().length ? this.allKnownEntries() : this.entries();
+    const currentId = this.editingId();
+    const selectedTeacherAssignment = this.activeTeacherAssignments().find((a) => Number(a.id) === Number(this.draft.teacher_assignment_id));
+    const draftTermId = this.draft.term_id;
+
+    for (const entry of pool) {
+      if (currentId !== null && Number(entry.id) === Number(currentId)) continue;
+      if (entry.status === 'rejected') continue;
+      if (Number(entry.academic_year_id) !== Number(this.draft.academic_year_id)) continue;
+      if (Number(entry.weekday) !== Number(this.draft.weekday)) continue;
+
+      const termsOverlap = draftTermId === null || entry.term_id === null || Number(entry.term_id) === Number(draftTermId);
+      if (!termsOverlap) continue;
+
+      const timeOverlaps = entry.starts_at < this.draft.ends_at && entry.ends_at > this.draft.starts_at;
+      const sameSection = Number(entry.section_id) === Number(subject.section_id);
+      const samePeriod = Number(entry.period_number) === Number(this.draft.period_number);
+
+      if (sameSection && (samePeriod || timeOverlaps)) {
+        return `Cannot save: this section already has ${entry.subject} at this time (${entry.starts_at}–${entry.ends_at}).`;
+      }
+
+      if (selectedTeacherAssignment && timeOverlaps && Number(entry.teacher?.id) === Number(selectedTeacherAssignment.teacher_id)) {
+        return `Cannot save: ${entry.teacher.name} is already scheduled for ${entry.subject} at this time (${entry.starts_at}–${entry.ends_at}).`;
+      }
+    }
+
+    return null;
+  });
 
   constructor() {
     if (this.isRecordOfficer() || (this.isDirector() && this.schools().length === 1)) {
@@ -314,20 +371,30 @@ export class TimetableWorkspaceComponent {
   load(): void {
     this.busy.set(true);
     this.error.set(null);
+    const hasFilter = this.academicYearId !== null || this.weekdayFilter !== null;
     this.api.index({
       school_id: this.isRecordOfficer() ? undefined : (this.isDirector() ? this.schoolId ?? undefined : undefined),
       academic_year_id: this.academicYearId ?? undefined,
       weekday: this.weekdayFilter ?? undefined,
       per_page: 100,
     }).subscribe({
-      next: (response) => { this.entries.set(response.data); this.busy.set(false); },
+      next: (response) => {
+        this.entries.set(response.data);
+        if (!hasFilter) {
+          this.allKnownEntries.set(response.data);
+        }
+        this.busy.set(false);
+      },
       error: (error: unknown) => this.fail(error),
     });
   }
 
-  schoolChanged(): void {
+  schoolChanged(nextSchoolId: number | null = this.schoolId): void {
+    this.schoolId = nextSchoolId;
     this.options.set(null);
     this.optionsError.set(null);
+    this.formError.set(null);
+    this.formNotice.set(null);
     this.academicYearId = null;
     this.draft = this.emptyDraft();
     this.draftRevision.update((value) => value + 1);
@@ -359,8 +426,17 @@ export class TimetableWorkspaceComponent {
 
   save(): void {
     const subject = this.selectedSubject();
-    if (!subject || !this.draft.academic_year_id || !this.draft.teacher_assignment_id) return;
+    if (!subject || !this.draft.academic_year_id || !this.draft.teacher_assignment_id) {
+      this.formError.set('Choose an academic year, class/subject, and assigned teacher.');
+      return;
+    }
     if (!this.isRecordOfficer() && !this.schoolId) return;
+
+    const localConflict = this.draftConflict();
+    if (localConflict) {
+      this.formError.set(localConflict);
+      return;
+    }
 
     const payload: TimetablePayload = {
       ...(this.isRecordOfficer() ? {} : { school_id: this.schoolId as number }),
@@ -376,20 +452,27 @@ export class TimetableWorkspaceComponent {
     };
     const id = this.editingId();
     this.busy.set(true);
-    this.error.set(null);
-    this.notice.set(null);
+    this.formError.set(null);
+    this.formNotice.set(null);
     const request = id ? this.api.update(id, payload) : this.api.create(payload);
     request.subscribe({
-      next: () => { this.busy.set(false); this.notice.set(id ? 'Timetable entry updated.' : 'Timetable draft created.'); this.cancelEdit(); this.load(); },
-      error: (error: unknown) => this.fail(error),
+      next: () => {
+        this.busy.set(false);
+        this.formNotice.set(id ? 'Timetable entry updated.' : 'Timetable draft created.');
+        this.cancelEdit(false);
+        this.load();
+      },
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.formError.set(this.extractErrorMessage(error, 'The timetable entry could not be saved.'));
+      },
     });
   }
 
   edit(entry: TimetableView): void {
     this.editingId.set(entry.id);
-    if (entry.weekday === 7) {
-      this.notice.set('Sunday is no longer selectable; choose Monday–Saturday before saving.');
-    }
+    this.formError.set(null);
+    this.formNotice.set(entry.weekday === 7 ? 'Sunday is no longer selectable; choose Monday–Saturday before saving.' : null);
     this.draft = {
       academic_year_id: entry.academic_year_id,
       term_id: entry.term_id,
@@ -403,8 +486,12 @@ export class TimetableWorkspaceComponent {
     this.draftRevision.update((value) => value + 1);
   }
 
-  cancelEdit(): void {
+  cancelEdit(clearMessages = true): void {
     this.editingId.set(null);
+    if (clearMessages) {
+      this.formError.set(null);
+      this.formNotice.set(null);
+    }
     this.draft = this.emptyDraft();
     const setup = this.options();
     if (setup) this.applyLoadedOptions(setup);
@@ -412,14 +499,76 @@ export class TimetableWorkspaceComponent {
   }
 
   submit(entry: TimetableView): void {
-    if (!window.confirm('Submit this timetable entry for director review?')) return;
-    this.api.submit(entry.id).subscribe({ next: () => { this.notice.set('Timetable submitted for review.'); this.load(); }, error: (error: unknown) => this.fail(error) });
+    this.activeDialog.set({
+      eyebrow: 'Confirm submission',
+      title: 'Submit timetable entry for review?',
+      message: `Submit ${entry.subject} (${this.dayName(entry.weekday)} ${entry.starts_at}–${entry.ends_at}) for Director approval?`,
+      confirmLabel: 'Submit for review',
+      tone: 'primary',
+    });
+    this.pendingDialogAction = () => {
+      this.busy.set(true);
+      this.error.set(null);
+      this.notice.set(null);
+      this.api.submit(entry.id).subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.closeDialog();
+          this.notice.set('Timetable submitted for review.');
+          this.load();
+        },
+        error: (error: unknown) => {
+          this.busy.set(false);
+          this.closeDialog();
+          this.fail(error);
+        },
+      });
+    };
   }
 
   review(entry: TimetableView, decision: 'approved' | 'rejected'): void {
-    const note = window.prompt(decision === 'rejected' ? 'Reason for rejection:' : 'Review note (optional):');
-    if (note === null) return;
-    this.api.review(entry.id, decision, note || null).subscribe({ next: () => { this.notice.set(`Timetable ${decision}.`); this.load(); }, error: (error: unknown) => this.fail(error) });
+    const isReject = decision === 'rejected';
+    this.activeDialog.set({
+      eyebrow: isReject ? 'Reject timetable entry' : 'Approve timetable entry',
+      title: `${isReject ? 'Reject' : 'Approve'} ${entry.subject}?`,
+      message: isReject
+        ? 'Provide a reason so the Record Officer can adjust this slot.'
+        : 'Once approved, this slot will become visible to assigned teachers, students, and linked parents.',
+      confirmLabel: isReject ? 'Reject entry' : 'Approve entry',
+      tone: isReject ? 'danger' : 'primary',
+      showNote: true,
+      noteLabel: isReject ? 'Reason for rejection' : 'Review note (optional)',
+      notePlaceholder: isReject ? 'Explain why this timetable slot is rejected' : 'Optional review note',
+      noteRequired: isReject,
+    });
+    this.pendingDialogAction = (note) => {
+      this.busy.set(true);
+      this.error.set(null);
+      this.notice.set(null);
+      this.api.review(entry.id, decision, note).subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.closeDialog();
+          this.notice.set(`Timetable ${decision}.`);
+          this.load();
+        },
+        error: (error: unknown) => {
+          this.busy.set(false);
+          this.closeDialog();
+          this.fail(error);
+        },
+      });
+    };
+  }
+
+  confirmDialogAction(note: string | null): void {
+    const action = this.pendingDialogAction;
+    if (action) action(note);
+  }
+
+  closeDialog(): void {
+    this.activeDialog.set(null);
+    this.pendingDialogAction = null;
   }
 
   classLabel(setup: AcademicOptions, classId: number): string {
@@ -427,15 +576,25 @@ export class TimetableWorkspaceComponent {
     return schoolClass ? `${schoolClass.grade_level.name} · ${schoolClass.name}` : 'Class';
   }
 
-  classSubjectChanged(): void {
+  classSubjectChanged(classSubjectId: number | null = this.draft.class_subject_id): void {
+    this.draft.class_subject_id = classSubjectId;
+    this.formError.set(null);
     this.draftRevision.update((value) => value + 1);
     const active = this.activeTeacherAssignments();
     this.draft.teacher_assignment_id = active[0]?.id ?? null;
     this.draftRevision.update((value) => value + 1);
   }
 
-  yearChanged(): void {
+  teacherAssignmentChanged(teacherAssignmentId: number | null): void {
+    this.draft.teacher_assignment_id = teacherAssignmentId;
+    this.formError.set(null);
+    this.draftRevision.update((value) => value + 1);
+  }
+
+  yearChanged(yearId: number | null = this.draft.academic_year_id): void {
+    this.draft.academic_year_id = yearId;
     this.draft.term_id = null;
+    this.formError.set(null);
     this.draftRevision.update((value) => value + 1);
     const eligible = this.filteredClassSubjects();
     if (!eligible.some((item) => Number(item.id) === Number(this.draft.class_subject_id))) {
@@ -447,7 +606,38 @@ export class TimetableWorkspaceComponent {
     this.draftRevision.update((value) => value + 1);
   }
 
+  termChanged(termId: number | null): void {
+    this.draft.term_id = termId;
+    this.formError.set(null);
+    this.draftRevision.update((value) => value + 1);
+  }
+
+  weekdayChanged(weekday: number): void {
+    this.draft.weekday = Number(weekday);
+    this.formError.set(null);
+    this.draftRevision.update((value) => value + 1);
+  }
+
+  periodChanged(periodNumber: number): void {
+    this.draft.period_number = Number(periodNumber);
+    this.formError.set(null);
+    this.draftRevision.update((value) => value + 1);
+  }
+
+  startsAtChanged(startsAt: string): void {
+    this.draft.starts_at = startsAt;
+    this.formError.set(null);
+    this.draftRevision.update((value) => value + 1);
+  }
+
+  endsAtChanged(endsAt: string): void {
+    this.draft.ends_at = endsAt;
+    this.formError.set(null);
+    this.draftRevision.update((value) => value + 1);
+  }
+
   touchDraft(): void {
+    this.formError.set(null);
     this.draftRevision.update((value) => value + 1);
   }
 
@@ -458,7 +648,8 @@ export class TimetableWorkspaceComponent {
       && this.draft.class_subject_id !== null
       && this.draft.teacher_assignment_id !== null
       && this.draft.weekday >= 1
-      && this.draft.weekday <= 6;
+      && this.draft.weekday <= 6
+      && this.draftConflict() === null;
   }
 
   dayName(day: number): string {
@@ -466,7 +657,7 @@ export class TimetableWorkspaceComponent {
   }
 
   subjectTone(subject: string): SubjectTone {
-    return this.subjectToneMap().get(subject) ?? 'teal';
+    return subjectToneFor(subject);
   }
 
   entriesForCell(weekday: number, slotKey: string): TimetableView[] {
@@ -496,7 +687,7 @@ export class TimetableWorkspaceComponent {
           ?? null;
         this.draft.academic_year_id = preferred?.id ?? null;
       }
-      this.yearChanged();
+      this.yearChanged(this.draft.academic_year_id);
       return;
     }
     this.draftRevision.update((value) => value + 1);

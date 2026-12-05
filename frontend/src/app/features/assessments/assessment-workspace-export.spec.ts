@@ -265,8 +265,52 @@ describe('Record Officer class result export filters', () => {
 
     // Export error decoded from Blob response
     fixture.componentInstance.exportReport();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 60));
     fixture.detectChanges();
     expect(fixture.componentInstance.error()).toContain('The selected section does not belong to the selected grade level.');
+    expect(fixture.nativeElement.querySelector('#class-result-export')?.textContent).toContain('The selected section does not belong to the selected grade level.');
+  });
+
+  it('auto-selects the current academic year, downloads populated CSV with row count, and reports empty CSV clearly inline', async () => {
+    const options = schoolAcademicOptions();
+    const studentApi = { academicOptions: vi.fn(() => of({ data: options })) };
+    const assessmentApi = {
+      exportClassResults: vi.fn()
+        .mockReturnValueOnce(of(new Blob(['Registration number,Student,Subject,Marks,Maximum,Percentage,Grade\nUGR/4343/19,Dawit Gebre,Physics,86.00,100.00,86,A\n'])))
+        .mockReturnValueOnce(of(new Blob(['Registration number,Student,Subject,Marks,Maximum,Percentage,Grade\n']))),
+    };
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    await TestBed.configureTestingModule({
+      imports: [AssessmentWorkspaceComponent],
+      providers: [
+        { provide: AuthService, useValue: recordOfficerAuth() },
+        { provide: StudentApiService, useValue: studentApi },
+        { provide: AssessmentApiService, useValue: assessmentApi },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(AssessmentWorkspaceComponent);
+    fixture.detectChanges();
+    const exportSection = fixture.nativeElement.querySelector('#class-result-export') as HTMLElement;
+
+    // Auto-selects active current year (id 4)
+    expect(fixture.componentInstance.report.academic_year_id).toBe(4);
+
+    // Populated export triggers download and shows row count inline
+    fixture.componentInstance.exportReport();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    fixture.detectChanges();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(exportSection.textContent).toContain('Class results CSV downloaded (1 row).');
+
+    // Header-only empty CSV shows clear empty notice inline and skips blank download
+    fixture.componentInstance.exportReport();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    fixture.detectChanges();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(exportSection.textContent).toContain('No published assessment results matched the selected filters.');
   });
 });

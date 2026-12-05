@@ -4,6 +4,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { forkJoin } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
+import { ConfirmDialogComponent, ConfirmDialogState } from '../../shared/confirm-dialog.component';
 import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { StudentApiService } from './student-api.service';
 import {
@@ -16,12 +17,17 @@ import {
 @Component({
   selector: 'app-student-records',
   standalone: true,
-  imports: [FormsModule, DatePipe],
+  imports: [FormsModule, DatePipe, ConfirmDialogComponent],
   template: `
     <main class="page">
       <header><div><p class="eyebrow">Student administration</p><h1>Documents and ID cards</h1></div><button type="button" class="secondary" (click)="refresh()" [disabled]="busy() || bulkIssueLoading()">Refresh</button></header>
+      <app-confirm-dialog
+        [dialog]="activeDialog()"
+        [busy]="busy() || bulkIssueLoading()"
+        (confirmed)="confirmDialogAction($event)"
+        (cancelled)="closeDialog()">
+      </app-confirm-dialog>
       @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
-      @if (notice()) { <div class="notice success" role="status">{{ notice() }}</div> }
       @if (busy()) { <p role="status">Loading student records…</p> }
 
       @if (isSchoolStaff()) {
@@ -48,8 +54,10 @@ import {
           }
         </section>
         @if (isRecordOfficer() && selectedSchoolId !== null) {
-          <section class="panel">
+          <section class="panel" id="bulk-id-issue-panel">
             <div class="panel-heading"><div><p class="eyebrow">Record Officer · {{ selectedBulkStudentIds().length }} selected</p><h2>Issue ID cards in bulk</h2></div></div>
+            @if (bulkIssueError()) { <div class="notice error" role="alert">{{ bulkIssueError() }}</div> }
+            @if (bulkIssueNotice()) { <div class="notice success" role="status">{{ bulkIssueNotice() }}</div> }
             <p class="help">Choose up to 100 students from the current school search results. Existing active cards for selected students will be revoked and replaced.</p>
             @if (students().length) {
               <form class="form-grid" (ngSubmit)="issueBulkIdCards()">
@@ -74,7 +82,41 @@ import {
             @if (!bulkCards().length && !bulkCardLoading()) { <p class="empty">No active, unexpired ID cards are available for this school.</p> }
             @if (bulkCards().length) {
               <div class="bulk-id-card-grid">@for (card of bulkCards(); track card.id) {
-                <article class="id-card"><p class="eyebrow">{{ card.student.school || 'Education Management System' }}</p><h3>{{ card.student.first_name }} {{ card.student.middle_name || '' }} {{ card.student.last_name }}</h3><p>{{ card.student.registration_number }}</p><p>Card number: <strong>{{ card.card_number }}</strong></p><p>Issued {{ card.issued_on | date:'mediumDate' }}</p>@if (card.expires_on) { <p>Expires {{ card.expires_on | date:'mediumDate' }}</p> }</article>
+                <article class="school-id-card" aria-label="Student ID card">
+                  <header class="id-card-header">
+                    <div class="id-card-school">
+                      <span class="id-card-emblem" aria-hidden="true">{{ schoolMonogram(card) }}</span>
+                      <div class="id-card-school-copy">
+                        <span class="id-card-school-name">{{ card.student.school || 'Education Management System' }}</span>
+                        <span class="id-card-subtitle">Student Identity Card</span>
+                      </div>
+                    </div>
+                    <span class="id-card-status" [attr.data-state]="validityState(card)">{{ validityLabel(card) }}</span>
+                  </header>
+                  <div class="id-card-body">
+                    <div class="id-card-photo" role="img" [attr.aria-label]="'Photo placeholder for ' + fullName(card)">
+                      <span class="id-card-photo-initials" aria-hidden="true">{{ studentInitials(card) }}</span>
+                      <span class="id-card-photo-caption" aria-hidden="true">Photo</span>
+                    </div>
+                    <div class="id-card-identity">
+                      <h3 class="id-card-name">{{ fullName(card) }}</h3>
+                      <div class="id-card-placement">
+                        @if (gradeSection(card); as placement) { <span class="id-card-pill">{{ placement }}</span> }
+                        @if (card.student.academic_year) { <span class="id-card-pill year">{{ card.student.academic_year }}</span> }
+                      </div>
+                    </div>
+                  </div>
+                  <dl class="id-card-details">
+                    <div><dt>Registration No.</dt><dd>{{ card.student.registration_number }}</dd></div>
+                    <div><dt>Card Number</dt><dd class="id-card-code">{{ card.card_number }}</dd></div>
+                    <div><dt>Issued</dt><dd>{{ card.issued_on | date:'mediumDate' }}</dd></div>
+                    <div><dt>Expires</dt><dd>{{ card.expires_on ? (card.expires_on | date:'mediumDate') : 'No expiry' }}</dd></div>
+                  </dl>
+                  <footer class="id-card-footer">
+                    <span>School Student ID</span>
+                    @if (card.issued_by?.name) { <span>Issued by {{ card.issued_by.name }}</span> }
+                  </footer>
+                </article>
               }</div>
               <p class="help">Page {{ bulkCardPage() }} of {{ bulkCardLastPage() }} · {{ bulkCardTotal() }} active cards. Only issued cards are printed; this action does not issue or replace cards.</p>
               @if (bulkCardLastPage() > 1) { <div class="wide form-actions"><button type="button" class="secondary" (click)="loadBulkCards(bulkCardPage() - 1)" [disabled]="bulkCardPage() <= 1 || bulkCardLoading()">Previous</button><button type="button" class="secondary" (click)="loadBulkCards(bulkCardPage() + 1)" [disabled]="bulkCardPage() >= bulkCardLastPage() || bulkCardLoading()">Next</button></div> }
@@ -94,8 +136,10 @@ import {
       }
 
       @if (selectedStudent(); as student) {
-        <section class="panel">
+        <section class="panel" id="student-documents-panel">
           <div class="panel-heading"><div><p class="eyebrow">{{ student.registration_number }}</p><h2>Student documents</h2></div><span>{{ documents().length }} record(s)</span></div>
+          @if (docError()) { <div class="notice error" role="alert">{{ docError() }}</div> }
+          @if (docNotice()) { <div class="notice success" role="status">{{ docNotice() }}</div> }
           @if (canUpload()) {
             <form class="form-grid" (ngSubmit)="uploadDocument(documentFile)">
               <label>Document type<select name="documentType" [(ngModel)]="documentType" required>
@@ -121,12 +165,45 @@ import {
           }
         </section>
 
-        <section class="panel">
+        <section class="panel" id="student-id-card-panel">
           <div class="panel-heading"><div><p class="eyebrow">Issued by the school</p><h2>Student ID card</h2></div></div>
+          @if (idCardError()) { <div class="notice error" role="alert">{{ idCardError() }}</div> }
+          @if (idCardNotice()) { <div class="notice success" role="status">{{ idCardNotice() }}</div> }
           @if (idCard(); as card) {
-            <article class="id-card"><p class="eyebrow">{{ card.student.school || 'Education Management System' }}</p><h3>{{ card.student.first_name }} {{ card.student.middle_name || '' }} {{ card.student.last_name }}</h3>
-              <p>{{ card.student.registration_number }}</p><p>Card number: <strong>{{ card.card_number }}</strong></p>
-              <p>Issued {{ card.issued_on | date:'mediumDate' }}@if (card.expires_on) { · Expires {{ card.expires_on | date:'mediumDate' }} }</p>
+            <article class="school-id-card" aria-label="Student ID card">
+              <header class="id-card-header">
+                <div class="id-card-school">
+                  <span class="id-card-emblem" aria-hidden="true">{{ schoolMonogram(card) }}</span>
+                  <div class="id-card-school-copy">
+                    <span class="id-card-school-name">{{ card.student.school || 'Education Management System' }}</span>
+                    <span class="id-card-subtitle">Student Identity Card</span>
+                  </div>
+                </div>
+                <span class="id-card-status" [attr.data-state]="validityState(card)">{{ validityLabel(card) }}</span>
+              </header>
+              <div class="id-card-body">
+                <div class="id-card-photo" role="img" [attr.aria-label]="'Photo placeholder for ' + fullName(card)">
+                  <span class="id-card-photo-initials" aria-hidden="true">{{ studentInitials(card) }}</span>
+                  <span class="id-card-photo-caption" aria-hidden="true">Photo</span>
+                </div>
+                <div class="id-card-identity">
+                  <h3 class="id-card-name">{{ fullName(card) }}</h3>
+                  <div class="id-card-placement">
+                    @if (gradeSection(card); as placement) { <span class="id-card-pill">{{ placement }}</span> }
+                    @if (card.student.academic_year) { <span class="id-card-pill year">{{ card.student.academic_year }}</span> }
+                  </div>
+                </div>
+              </div>
+              <dl class="id-card-details">
+                <div><dt>Registration No.</dt><dd>{{ card.student.registration_number }}</dd></div>
+                <div><dt>Card Number</dt><dd class="id-card-code">{{ card.card_number }}</dd></div>
+                <div><dt>Issued</dt><dd>{{ card.issued_on | date:'mediumDate' }}</dd></div>
+                <div><dt>Expires</dt><dd>{{ card.expires_on ? (card.expires_on | date:'mediumDate') : 'No expiry' }}</dd></div>
+              </dl>
+              <footer class="id-card-footer">
+                <span>School Student ID</span>
+                @if (card.issued_by?.name) { <span>Issued by {{ card.issued_by.name }}</span> }
+              </footer>
             </article>
           } @else if (!busy()) { <p class="empty">No current ID card has been issued.</p> }
           @if (canIssue()) {
@@ -141,7 +218,7 @@ import {
       }
     </main>
   `,
-  styleUrl: './student-operations.component.scss',
+  styleUrls: ['./student-operations.component.scss', './student-records.component.scss'],
 })
 export class StudentRecordsComponent {
   private readonly auth = inject(AuthService);
@@ -173,6 +250,14 @@ export class StudentRecordsComponent {
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
+  readonly docError = signal<string | null>(null);
+  readonly docNotice = signal<string | null>(null);
+  readonly idCardError = signal<string | null>(null);
+  readonly idCardNotice = signal<string | null>(null);
+  readonly bulkIssueError = signal<string | null>(null);
+  readonly bulkIssueNotice = signal<string | null>(null);
+  readonly activeDialog = signal<ConfirmDialogState | null>(null);
+  private pendingDialogAction: ((note: string | null) => void) | null = null;
   readonly selectedFile = signal<File | null>(null);
 
   selectedSchoolId: number | null = null;
@@ -192,7 +277,12 @@ export class StudentRecordsComponent {
       this.assessmentApi.children().subscribe({
         next: (response) => {
           this.students.set(response.data);
-          this.busy.set(false);
+          if (this.selectedStudentId === null && response.data.length > 0) {
+            this.selectedStudentId = response.data[0].id;
+            this.loadRecords();
+          } else {
+            this.busy.set(false);
+          }
         },
         error: (error: unknown) => this.fail(error),
       });
@@ -284,37 +374,41 @@ export class StudentRecordsComponent {
     const studentId = this.selectedStudentId;
     const file = this.selectedFile();
     if (!studentId || !file) {
-      this.error.set('Choose a student and a document file first.');
+      this.docError.set('Choose a student and a document file first.');
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      this.error.set('The file must be 10 MB or smaller.');
+      this.docError.set('The file must be 10 MB or smaller.');
       return;
     }
     const extension = file.name.split('.').pop()?.toLocaleLowerCase();
     if (!extension || !['pdf', 'jpg', 'jpeg', 'png'].includes(extension)) {
-      this.error.set('Choose a PDF, JPG, or PNG file.');
+      this.docError.set('Choose a PDF, JPG, or PNG file.');
       return;
     }
 
     this.busy.set(true);
-    this.error.set(null);
-    this.notice.set(null);
+    this.docError.set(null);
+    this.docNotice.set(null);
     this.recordsApi.uploadDocument(studentId, this.documentType, file).subscribe({
       next: () => {
         this.busy.set(false);
         this.selectedFile.set(null);
         if (fileInput) fileInput.value = '';
+        this.docNotice.set('Document uploaded and sent for review.');
         this.notice.set('Document uploaded and sent for review.');
         this.loadRecords();
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.docError.set(this.errorMessage(error));
+      },
     });
   }
 
   download(document: StudentDocumentView): void {
     this.busy.set(true);
-    this.error.set(null);
+    this.docError.set(null);
     this.recordsApi.downloadDocument(document.id).subscribe({
       next: (file) => {
         const objectUrl = URL.createObjectURL(file);
@@ -325,49 +419,97 @@ export class StudentRecordsComponent {
         window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
         this.busy.set(false);
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.docError.set(this.errorMessage(error));
+      },
     });
   }
 
   review(document: StudentDocumentView, decision: 'verified' | 'rejected'): void {
-    let reviewNote: string | null = null;
     if (decision === 'rejected') {
-      const note = window.prompt('Enter a reason for rejecting this document:');
-      if (!note?.trim()) return;
-      reviewNote = note.trim();
+      this.activeDialog.set({
+        eyebrow: 'Reject student document',
+        title: `Reject ${document.original_name}?`,
+        message: 'Enter a clear reason so the Record Officer can upload a corrected copy.',
+        confirmLabel: 'Reject document',
+        tone: 'danger',
+        showNote: true,
+        noteLabel: 'Reason for rejection',
+        notePlaceholder: 'Explain why this document is rejected',
+        noteRequired: true,
+      });
+      this.pendingDialogAction = (note) => this.performDocumentReview(document, decision, note);
+      return;
     }
 
+    this.performDocumentReview(document, decision, null);
+  }
+
+  private performDocumentReview(document: StudentDocumentView, decision: 'verified' | 'rejected', reviewNote: string | null): void {
     this.busy.set(true);
-    this.error.set(null);
-    this.notice.set(null);
+    this.docError.set(null);
+    this.docNotice.set(null);
     this.recordsApi.reviewDocument(document.id, decision, reviewNote).subscribe({
       next: () => {
         this.busy.set(false);
-        this.notice.set(decision === 'verified' ? 'Document verified.' : 'Document rejected.');
+        this.closeDialog();
+        const message = decision === 'verified' ? 'Document verified.' : 'Document rejected.';
+        this.docNotice.set(message);
+        this.notice.set(message);
         this.loadRecords();
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.closeDialog();
+        this.docError.set(this.errorMessage(error));
+      },
     });
   }
 
   issueIdCard(): void {
     const studentId = this.selectedStudentId;
     if (!studentId || !this.issuedOn) {
-      this.error.set('Choose a student and issue date.');
+      this.idCardError.set('Choose a student and issue date.');
       return;
     }
-    if (this.idCard() && !window.confirm('This will revoke the active card and issue a replacement. Continue?')) return;
+    if (this.expiresOn && this.expiresOn <= this.issuedOn) {
+      this.idCardError.set('The expiry date must be after the issue date.');
+      return;
+    }
+    if (this.idCard()) {
+      this.activeDialog.set({
+        eyebrow: 'Replace active ID card',
+        title: 'Revoke active card and issue a replacement?',
+        message: 'Issuing a replacement card will automatically revoke the student’s current active ID card.',
+        confirmLabel: 'Issue replacement card',
+        tone: 'primary',
+      });
+      this.pendingDialogAction = () => this.performIssueIdCard(studentId);
+      return;
+    }
 
+    this.performIssueIdCard(studentId);
+  }
+
+  private performIssueIdCard(studentId: number): void {
     this.busy.set(true);
-    this.error.set(null);
-    this.notice.set(null);
+    this.idCardError.set(null);
+    this.idCardNotice.set(null);
     this.recordsApi.issueIdCard(studentId, this.issuedOn, this.expiresOn || null).subscribe({
       next: () => {
         this.busy.set(false);
+        this.closeDialog();
+        this.idCardNotice.set('Student ID card issued.');
         this.notice.set('Student ID card issued.');
         this.loadRecords();
+        if (this.isRecordOfficer() && this.selectedSchoolId !== null) this.loadBulkCards(1);
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.closeDialog();
+        this.idCardError.set(this.errorMessage(error));
+      },
     });
   }
 
@@ -385,31 +527,53 @@ export class StudentRecordsComponent {
     const schoolId = this.selectedSchoolId;
     const studentIds = this.selectedBulkStudentIds();
     if (!schoolId || studentIds.length === 0 || !this.issuedOn) {
-      this.error.set('Choose one or more students and an issue date.');
+      this.bulkIssueError.set('Choose one or more students and an issue date.');
       return;
     }
     if (this.expiresOn && this.expiresOn <= this.issuedOn) {
-      this.error.set('The expiry date must be after the issue date.');
+      this.bulkIssueError.set('The expiry date must be after the issue date.');
       return;
     }
-    if (!window.confirm(`Issue ${studentIds.length} card(s)? Any active cards for these students will be revoked and replaced.`)) return;
 
-    this.bulkIssueLoading.set(true);
-    this.error.set(null);
-    this.notice.set(null);
-    this.recordsApi.issueBulkIdCards(schoolId, studentIds, this.issuedOn, this.expiresOn || null).subscribe({
-      next: (response) => {
-        this.bulkIssueLoading.set(false);
-        this.selectedBulkStudentIds.set([]);
-        this.notice.set(`${response.data.length} ID card(s) issued successfully.`);
-        this.loadBulkCards(1);
-        if (this.selectedStudentId !== null && studentIds.includes(this.selectedStudentId)) this.loadRecords();
-      },
-      error: (error: unknown) => {
-        this.bulkIssueLoading.set(false);
-        this.error.set(this.errorMessage(error));
-      },
+    this.activeDialog.set({
+      eyebrow: 'Confirm bulk issuance',
+      title: `Issue ${studentIds.length} student ID card(s)?`,
+      message: 'Any existing active ID cards for the selected students will be revoked and replaced.',
+      confirmLabel: `Issue ${studentIds.length} card(s)`,
+      tone: 'primary',
     });
+    this.pendingDialogAction = () => {
+      this.bulkIssueLoading.set(true);
+      this.bulkIssueError.set(null);
+      this.bulkIssueNotice.set(null);
+      this.recordsApi.issueBulkIdCards(schoolId, studentIds, this.issuedOn, this.expiresOn || null).subscribe({
+        next: (response) => {
+          this.bulkIssueLoading.set(false);
+          this.closeDialog();
+          this.selectedBulkStudentIds.set([]);
+          const message = `${response.data.length} ID card(s) issued successfully.`;
+          this.bulkIssueNotice.set(message);
+          this.notice.set(message);
+          this.loadBulkCards(1);
+          if (this.selectedStudentId !== null && studentIds.includes(this.selectedStudentId)) this.loadRecords();
+        },
+        error: (error: unknown) => {
+          this.bulkIssueLoading.set(false);
+          this.closeDialog();
+          this.bulkIssueError.set(this.errorMessage(error));
+        },
+      });
+    };
+  }
+
+  confirmDialogAction(note: string | null): void {
+    const action = this.pendingDialogAction;
+    if (action) action(note);
+  }
+
+  closeDialog(): void {
+    this.activeDialog.set(null);
+    this.pendingDialogAction = null;
   }
 
   loadBulkCards(page: number): void {
@@ -436,6 +600,52 @@ export class StudentRecordsComponent {
     window.document.body.classList.add('ems-id-card-printing');
     window.addEventListener('afterprint', () => window.document.body.classList.remove('ems-id-card-printing'), { once: true });
     window.print();
+  }
+
+  fullName(card: StudentIdCardView): string {
+    return [card.student.first_name, card.student.middle_name, card.student.last_name]
+      .filter((part): part is string => Boolean(part && part.trim()))
+      .join(' ');
+  }
+
+  studentInitials(card: StudentIdCardView): string {
+    const parts = [card.student.first_name, card.student.last_name].filter(Boolean);
+    return parts.map((part) => part.trim().charAt(0).toUpperCase()).join('') || 'ST';
+  }
+
+  schoolMonogram(card: StudentIdCardView): string {
+    const school = (card.student.school ?? 'EMS').trim();
+    const words = school.split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      return `${words[0].charAt(0)}${words[1].charAt(0)}`.toUpperCase();
+    }
+    return school.slice(0, 2).toUpperCase();
+  }
+
+  gradeSection(card: StudentIdCardView): string | null {
+    const gradeOrClass = (card.student.grade || card.student.school_class || '').trim();
+    const rawSection = (card.student.section || '').trim();
+    const formattedSection = rawSection
+      ? (/^section\b/i.test(rawSection) ? rawSection : `Section ${rawSection}`)
+      : '';
+    if (gradeOrClass && formattedSection) {
+      return `${gradeOrClass} · ${formattedSection}`;
+    }
+    return gradeOrClass || formattedSection || null;
+  }
+
+  validityState(card: StudentIdCardView): 'active' | 'expired' | 'revoked' {
+    if (card.status === 'revoked') return 'revoked';
+    if (card.status === 'expired') return 'expired';
+    if (card.expires_on && card.expires_on < this.localDateString(new Date())) return 'expired';
+    return 'active';
+  }
+
+  validityLabel(card: StudentIdCardView): string {
+    const state = this.validityState(card);
+    if (state === 'revoked') return 'Revoked';
+    if (state === 'expired') return 'Expired';
+    return 'Active';
   }
 
   private clearRecords(): void {

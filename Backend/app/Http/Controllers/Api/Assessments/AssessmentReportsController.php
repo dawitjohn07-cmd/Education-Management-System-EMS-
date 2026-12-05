@@ -122,6 +122,7 @@ class AssessmentReportsController extends Controller
             ->whereColumn('enrollments.section_id', 'assessments.section_id')
             ->where('batches.status', 'published')
             ->whereNull('assessments.deleted_at')
+            ->whereNull('students.deleted_at')
             ->when(isset($filters['term_id']), fn ($query) => $query->where('assessments.term_id', $filters['term_id']))
             ->when(isset($filters['grade_level_id']), fn ($query) => $query->where('school_classes.grade_level_id', $filters['grade_level_id']))
             ->when(isset($filters['section_id']), fn ($query) => $query->where('enrollments.section_id', $filters['section_id']))
@@ -158,7 +159,11 @@ class AssessmentReportsController extends Controller
                 ]);
             }
             fclose($output);
-        }, 'ems-class-results.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, 'ems-class-results.csv', [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'X-Export-Row-Count' => (string) $rows->count(),
+            'Access-Control-Expose-Headers' => 'Content-Disposition, X-Export-Row-Count',
+        ]);
     }
 
     public function regionalSummary(Request $request): JsonResponse

@@ -38,7 +38,7 @@ class StudentRecordsController extends Controller
             ->where('status', 'active')
             ->where(fn (Builder $query) => $query->whereNull('expires_on')->orWhereDate('expires_on', '>=', today()))
             ->whereHas('student', fn (Builder $query) => $query->where('school_id', $school->id))
-            ->with(['student', 'school', 'issuer:id,name'])
+            ->with($this->idCardRelations())
             ->orderBy('student_id')
             ->paginate($filters['per_page'] ?? 50);
 
@@ -83,7 +83,7 @@ class StudentRecordsController extends Controller
             });
         });
 
-        return StudentIdCardResource::collection($cards->load(['student', 'school', 'issuer:id,name']))
+        return StudentIdCardResource::collection($cards->load($this->idCardRelations()))
             ->response()
             ->setStatusCode(201);
     }
@@ -186,7 +186,7 @@ class StudentRecordsController extends Controller
             ->where('school_id', $student->school_id)
             ->where('status', 'active')
             ->where(fn (Builder $query) => $query->whereNull('expires_on')->orWhereDate('expires_on', '>=', today()))
-            ->with(['student', 'school', 'issuer:id,name'])
+            ->with($this->idCardRelations())
             ->latest('issued_on')->first();
 
         return response()->json(['data' => $card === null ? null : new StudentIdCardResource($card)]);
@@ -208,8 +208,26 @@ class StudentRecordsController extends Controller
             return $this->createIssuedIdCard($lockedStudent, $user, $validated);
         });
 
-        return (new StudentIdCardResource($card->load(['student', 'school', 'issuer:id,name'])))
+        return (new StudentIdCardResource($card->load($this->idCardRelations())))
             ->response()->setStatusCode(201);
+    }
+
+    /** @return array<int|string, mixed> */
+    private function idCardRelations(): array
+    {
+        return [
+            'student.enrollments' => fn ($query) => $query
+                ->where('status', 'active')
+                ->with([
+                    'academicYear:id,name',
+                    'schoolClass:id,grade_level_id,name',
+                    'schoolClass.gradeLevel:id,name',
+                    'section:id,name',
+                ])
+                ->orderByDesc('academic_year_id'),
+            'school:id,name',
+            'issuer:id,name',
+        ];
     }
 
     /**

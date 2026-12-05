@@ -155,6 +155,20 @@ class TimetableController extends Controller
         $timetable = DB::transaction(function () use ($timetable, $user): Timetable {
             $locked = Timetable::query()->whereKey($timetable->id)->lockForUpdate()->firstOrFail();
             abort_unless(in_array($locked->status, ['draft', 'rejected'], true), 409);
+            $scheduleData = [
+                'school_id' => (int) $locked->school_id,
+                'academic_year_id' => (int) $locked->academic_year_id,
+                'term_id' => $locked->term_id !== null ? (int) $locked->term_id : null,
+                'section_id' => (int) $locked->section_id,
+                'class_subject_id' => (int) $locked->class_subject_id,
+                'teacher_assignment_id' => (int) $locked->teacher_assignment_id,
+                'weekday' => (int) $locked->weekday,
+                'period_number' => (int) $locked->period_number,
+                'starts_at' => substr((string) $locked->starts_at, 0, 5),
+                'ends_at' => substr((string) $locked->ends_at, 0, 5),
+            ];
+            $this->lockScheduleScope($scheduleData);
+            $this->assertNoConflicts($scheduleData, (int) $locked->id);
             $locked->forceFill([
                 'status' => 'pending',
                 'submitted_by' => $user->id,
@@ -319,17 +333,8 @@ class TimetableController extends Controller
     /** @param array<string, mixed> $data */
     private function assertNoConflicts(array $data, ?int $exceptId = null): void
     {
-        $query = Timetable::query()
-            ->where('academic_year_id', $data['academic_year_id'])
-            ->where('weekday', $data['weekday'])
-            ->when(! empty($data['term_id']), fn (Builder $builder) => $builder->where(
-                fn (Builder $termQuery) => $termQuery->whereNull('term_id')->orWhere('term_id', $data['term_id']),
-            ))
-            ->where('status', '!=', 'rejected')
-            ->where('starts_at', '<', $data['ends_at'])
-            ->where('ends_at', '>', $data['starts_at'])
-            ->when($exceptId !== null, fn (Builder $builder) => $builder->where('id', '!=', $exceptId));
         $sectionConflict = Timetable::query()
+            ->with(['classSubject.subject'])
             ->where('academic_year_id', $data['academic_year_id'])
             ->where('section_id', $data['section_id'])
             ->where('weekday', $data['weekday'])
@@ -349,13 +354,58 @@ class TimetableController extends Controller
                     });
             })
             ->when($exceptId !== null, fn (Builder $builder) => $builder->where('id', '!=', $exceptId))
-            ->exists();
-        $assignment = TeacherAssignment::query()->whereKey($data['teacher_assignment_id'])->lockForUpdate()->firstOrFail();
-        $teacherConflict = (clone $query)->whereHas('teacherAssignment', fn (Builder $builder) => $builder->where('teacher_id', $assignment->teacher_id))->exists();
+            ->first();
 
-        if ($sectionConflict || $teacherConflict) {
-            throw ValidationException::withMessages(['starts_at' => 'This period conflicts with another class or teacher schedule.']);
+        if ($sectionConflict instanceof Timetable) {
+            $subjectName = $sectionConflict->classSubject?->subject?->name ?? 'another subject';
+            $start = substr((string) $sectionConflict->starts_at, 0, 5);
+            $end = substr((string) $sectionConflict->ends_at, 0, 5);
+            $dayName = $this->weekdayName((int) $data['weekday']);
+
+            throw ValidationException::withMessages([
+                'starts_at' => "Cannot save: this section already has {$subjectName} scheduled on {$dayName} ({$start}–{$end}).",
+            ]);
         }
+
+        $assignment = TeacherAssignment::query()->with('teacher')->whereKey($data['teacher_assignment_id'])->lockForUpdate()->firstOrFail();
+        $teacherConflict = Timetable::query()
+            ->with(['classSubject.subject'])
+            ->where('academic_year_id', $data['academic_year_id'])
+            ->where('weekday', $data['weekday'])
+            ->when(! empty($data['term_id']), fn (Builder $builder) => $builder->where(
+                fn (Builder $termQuery) => $termQuery->whereNull('term_id')->orWhere('term_id', $data['term_id']),
+            ))
+            ->where('status', '!=', 'rejected')
+            ->where('starts_at', '<', $data['ends_at'])
+            ->where('ends_at', '>', $data['starts_at'])
+            ->when($exceptId !== null, fn (Builder $builder) => $builder->where('id', '!=', $exceptId))
+            ->whereHas('teacherAssignment', fn (Builder $builder) => $builder->where('teacher_id', $assignment->teacher_id))
+            ->first();
+
+        if ($teacherConflict instanceof Timetable) {
+            $teacherName = trim(($assignment->teacher?->first_name ?? '').' '.($assignment->teacher?->last_name ?? '')) ?: 'This teacher';
+            $subjectName = $teacherConflict->classSubject?->subject?->name ?? 'another class';
+            $start = substr((string) $teacherConflict->starts_at, 0, 5);
+            $end = substr((string) $teacherConflict->ends_at, 0, 5);
+            $dayName = $this->weekdayName((int) $data['weekday']);
+
+            throw ValidationException::withMessages([
+                'starts_at' => "Cannot save: {$teacherName} is already scheduled for {$subjectName} on {$dayName} ({$start}–{$end}).",
+            ]);
+        }
+    }
+
+    private function weekdayName(int $weekday): string
+    {
+        return match ($weekday) {
+            1 => 'Monday',
+            2 => 'Tuesday',
+            3 => 'Wednesday',
+            4 => 'Thursday',
+            5 => 'Friday',
+            6 => 'Saturday',
+            default => 'Day '.$weekday,
+        };
     }
 
     private function authorizeManage(User $user, int $schoolId): void

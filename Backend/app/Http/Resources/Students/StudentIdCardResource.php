@@ -10,6 +10,10 @@ class StudentIdCardResource extends JsonResource
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
+        $activeEnrollment = $this->relationLoaded('student') && $this->student->relationLoaded('enrollments')
+            ? $this->student->enrollments->first()
+            : null;
+
         return [
             'id' => $this->id,
             'card_number' => $this->card_number,
@@ -21,6 +25,10 @@ class StudentIdCardResource extends JsonResource
                 'last_name' => $this->student->last_name,
                 'school_id' => $this->school_id,
                 'school' => $this->school?->name,
+                'academic_year' => $activeEnrollment?->academicYear?->name,
+                'grade' => $activeEnrollment?->schoolClass?->gradeLevel?->name,
+                'school_class' => $activeEnrollment?->schoolClass?->name,
+                'section' => $activeEnrollment?->section?->name,
             ]),
             'issued_by' => $this->whenLoaded('issuer', fn (): array => [
                 'id' => $this->issuer->id,

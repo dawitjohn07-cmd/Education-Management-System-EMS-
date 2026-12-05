@@ -934,4 +934,59 @@ describe('separate student and parent registration workflows', () => {
     fixture.componentInstance.confirmDelete();
     expect(api.deleteAccount).toHaveBeenCalledWith(account.id);
   });
+
+  it('orders the Record Officer Students page cards as registration -> search/filters -> authorized roster and renders registration feedback inline', async () => {
+    const setupOptions: AcademicOptions = {
+      school: { id: 5, name: 'Menelik' },
+      academic_years: [{ id: 53, name: '2026-2027', is_current: true, status: 'active' }],
+      grade_levels: [{ id: 56, name: 'Grade 6', sequence: 6 }],
+      subjects: [],
+      class_subjects: [],
+      teachers: [],
+      classes: [
+        {
+          id: 56,
+          name: 'Class 6',
+          grade_level_id: 56,
+          academic_year_id: 53,
+          grade_level: { id: 56, name: 'Grade 6', sequence: 6 },
+          academic_year: { id: 53, name: '2026-2027' },
+          sections: [{ id: 71, name: 'B', capacity: 40 }],
+        },
+      ],
+    };
+    const api = {
+      academicOptions: vi.fn(() => of({ data: setupOptions })),
+      list: vi.fn(() => of({ data: [], meta: { current_page: 1, last_page: 1, total: 0 } })),
+      registerStudent: vi.fn(() => of({ data: { id: 99 }, message: 'Student registered and enrolled.' })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [StudentOperationsComponent],
+      providers: [
+        { provide: StudentApiService, useValue: api },
+        { provide: AssessmentApiService, useValue: { options: vi.fn(() => of({ data: { assignments: [], assessment_types: [] } })) } },
+        { provide: AuthService, useValue: recordOfficerAuth() },
+        provideRouter([]),
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(StudentOperationsComponent);
+    fixture.detectChanges();
+
+    const regPanel = fixture.nativeElement.querySelector('#student-registration') as HTMLElement | null;
+    const filterPanel = fixture.nativeElement.querySelector('#student-search-filters') as HTMLElement | null;
+    const rosterPanel = fixture.nativeElement.querySelector('#student-roster-panel') as HTMLElement | null;
+    expect(regPanel).not.toBeNull();
+    expect(filterPanel).not.toBeNull();
+    expect(rosterPanel).not.toBeNull();
+    // Registration card precedes Search/Filter card, which precedes Authorized Roster card
+    expect(Boolean((regPanel?.compareDocumentPosition(filterPanel as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean((filterPanel?.compareDocumentPosition(rosterPanel as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    // Registration validation error renders inside #student-registration
+    fixture.componentInstance.register();
+    fixture.detectChanges();
+    expect(regPanel?.textContent).toContain('Choose a grade level and section before registering the student.');
+  });
 });
