@@ -72,10 +72,10 @@ import { AccountAuditEvent, AccountDraft, AccountOptions, AccountScope, AccountM
         }
       }
 
-      <section class="panel"><h2>Staff accounts <small>{{ accounts().length }}</small></h2><p class="help">Initial passwords are sent directly to each account holder by email. They are never shown or made available here.</p>
+      <section class="panel staff-accounts-panel"><h2>Staff accounts <small>{{ accounts().length }}</small></h2><p class="help">Initial passwords are sent directly to each account holder by email. They are never shown or made available here.</p>
         @if (!accounts().length && !loading()) { <p class="empty">No staff accounts are available.</p> }
-        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>Status</th><th>First sign-in</th><th>Action</th></tr></thead><tbody>
-          @for (account of accounts(); track account.id) { <tr><td>{{ account.name }}</td><td>{{ account.email }}</td><td>{{ account.roles.join(', ') }}</td><td>{{ scopeLabel(account.scope, account.roles[0]) }}</td><td><span class="badge" [attr.data-tone]="account.is_active ? 'ok' : 'bad'">{{ account.is_active ? 'Active' : 'Inactive' }}</span></td><td><span class="badge" [attr.data-tone]="account.must_change_password ? 'warn' : 'ok'">{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</span></td><td>@if (account.id !== currentUserId()) { <div class="table-actions"><button type="button" class="secondary" (click)="edit(account)">Change access</button><button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button><button type="button" class="danger" (click)="deleteAccount(account)" [disabled]="loading()">Delete</button></div> } @else { <span>You</span> }</td></tr> }
+        <div class="table-wrap staff-accounts-table-wrap"><table class="staff-accounts-table"><colgroup><col class="col-name"><col class="col-email"><col class="col-role"><col class="col-scope"><col class="col-status"><col class="col-signin"><col class="col-actions"></colgroup><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>Status</th><th>First sign-in</th><th>Action</th></tr></thead><tbody>
+          @for (account of accounts(); track account.id) { <tr><td data-label="Name">{{ account.name }}</td><td data-label="Email">{{ account.email }}</td><td data-label="Role">{{ account.roles.join(', ') }}</td><td data-label="Scope">{{ scopeLabel(account.scope, account.roles[0]) }}</td><td data-label="Status"><span class="badge" [attr.data-tone]="account.is_active ? 'ok' : 'bad'">{{ account.is_active ? 'Active' : 'Inactive' }}</span></td><td data-label="First sign-in"><span class="badge" [attr.data-tone]="account.must_change_password ? 'warn' : 'ok'">{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</span></td><td data-label="Action">@if (account.id !== currentUserId()) { <div class="table-actions"><button type="button" class="secondary" (click)="edit(account)">Change access</button><button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button><button type="button" class="danger" (click)="deleteAccount(account)" [disabled]="loading()">Delete</button></div> } @else { <span>You</span> }</td></tr> }
         </tbody></table></div>
       </section>
 
@@ -93,7 +93,7 @@ import { AccountAuditEvent, AccountDraft, AccountOptions, AccountScope, AccountM
       </section>
     </main>
   `,
-  styleUrl: '../students/student-operations.component.scss',
+  styleUrls: ['../students/student-operations.component.scss', './account-management.component.scss'],
 })
 export class AccountManagementComponent {
   private readonly api = inject(AccountManagementService);
