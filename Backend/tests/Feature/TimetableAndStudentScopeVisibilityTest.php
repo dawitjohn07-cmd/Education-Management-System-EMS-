@@ -407,6 +407,75 @@ class TimetableAndStudentScopeVisibilityTest extends TestCase
             ->assertJsonValidationErrors(['starts_at']);
     }
 
+    public function test_parent_timetable_student_id_filter_scopes_to_linked_child_and_denies_unlinked_child(): void
+    {
+        $first = $this->createAttendanceScenario();
+        $second = $this->createAttendanceScenario();
+
+        $firstStudentUser = $this->attachStudentUser($first['student']);
+        $parentUser = $this->attachParentUser($first['student'], $first['school']);
+
+        $firstRecordOfficer = $this->createSchoolStaff($first['school'], 'record_officer', 'Record Officer');
+        $firstDirector = $this->createSchoolStaff($first['school'], 'director', 'Director');
+        $secondRecordOfficer = $this->createSchoolStaff($second['school'], 'record_officer', 'Record Officer');
+        $secondDirector = $this->createSchoolStaff($second['school'], 'director', 'Director');
+
+        $firstClassSubject = ClassSubject::query()->where('section_id', $first['section']->id)->firstOrFail();
+        $firstAssignment = $first['teacher']->assignments()->where('class_subject_id', $firstClassSubject->id)->firstOrFail();
+        $firstEntryId = (int) $this->actingAs($firstRecordOfficer, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $first['academic_year']->id,
+            'section_id' => $first['section']->id,
+            'class_subject_id' => $firstClassSubject->id,
+            'teacher_assignment_id' => $firstAssignment->id,
+            'weekday' => 1,
+            'period_number' => 1,
+            'starts_at' => '08:00',
+            'ends_at' => '08:45',
+        ])->assertCreated()->json('data.id');
+        $this->actingAs($firstRecordOfficer, 'sanctum')->postJson("/api/timetables/{$firstEntryId}/submit")->assertOk();
+        $this->actingAs($firstDirector, 'sanctum')->postJson("/api/timetables/{$firstEntryId}/review", ['decision' => 'approved'])->assertOk();
+
+        $secondClassSubject = ClassSubject::query()->where('section_id', $second['section']->id)->firstOrFail();
+        $secondAssignment = $second['teacher']->assignments()->where('class_subject_id', $secondClassSubject->id)->firstOrFail();
+        $secondEntryId = (int) $this->actingAs($secondRecordOfficer, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $second['academic_year']->id,
+            'section_id' => $second['section']->id,
+            'class_subject_id' => $secondClassSubject->id,
+            'teacher_assignment_id' => $secondAssignment->id,
+            'weekday' => 2,
+            'period_number' => 2,
+            'starts_at' => '09:00',
+            'ends_at' => '09:45',
+        ])->assertCreated()->json('data.id');
+        $this->actingAs($secondRecordOfficer, 'sanctum')->postJson("/api/timetables/{$secondEntryId}/submit")->assertOk();
+        $this->actingAs($secondDirector, 'sanctum')->postJson("/api/timetables/{$secondEntryId}/review", ['decision' => 'approved'])->assertOk();
+
+        // Linked parent sees only linked child's approved timetable when filtering by student_id
+        $this->actingAs($parentUser, 'sanctum')
+            ->getJson('/api/timetables?student_id='.$first['student']->id)
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $firstEntryId);
+
+        // Requesting an unlinked student's timetable returns 404
+        $this->actingAs($parentUser, 'sanctum')
+            ->getJson('/api/timetables?student_id='.$second['student']->id)
+            ->assertNotFound();
+
+        // Student & assigned teacher scopes remain intact
+        $this->actingAs($firstStudentUser, 'sanctum')
+            ->getJson('/api/timetables')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $firstEntryId);
+
+        $this->actingAs($first['teacher_user'], 'sanctum')
+            ->getJson('/api/timetables')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $firstEntryId);
+    }
+
     private function createSchoolStaff(School $school, string $roleName, string $label): User
     {
         $user = User::factory()->create();

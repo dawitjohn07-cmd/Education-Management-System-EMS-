@@ -46,16 +46,10 @@
 .brand-mark {
   display: flex;
   flex: 0 0 auto;
-  width: 46px;
+  width: 38px;
   height: 36px;
   align-items: center;
   justify-content: center;
-  padding: 3px 4px;
-  border-radius: 10px;
-  background: #f3f6fb;
-  border: 1px solid var(--line);
-  box-shadow: 0 1px 3px rgba(15, 31, 28, 0.08);
-  overflow: hidden;
 }
 
 .brand-mark img {
@@ -288,14 +282,10 @@ p {
 .preview-logo {
   display: flex;
   flex: 0 0 auto;
-  width: 38px;
+  width: 30px;
   height: 28px;
   align-items: center;
   justify-content: center;
-  padding: 2px 3px;
-  border-radius: 8px;
-  background: #f3f6fb;
-  overflow: hidden;
 }
 
 .preview-logo img {
@@ -670,10 +660,8 @@ p {
 }
 
 .footer-brand .brand-mark {
-  width: 36px;
-  height: 28px;
-  padding: 2px 3px;
-  border-radius: 8px;
+  width: 28px;
+  height: 26px;
 }
 
 .site-footer > a:last-child {

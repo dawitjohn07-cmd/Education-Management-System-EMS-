@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 200" fill="none" aria-hidden="true">
+  <!-- Subtle concentric ambient rings -->
+  <circle cx="132" cy="100" r="88" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.25" />
+  <ellipse cx="128" cy="102" rx="108" ry="44" transform="rotate(-14 128 102)" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.4" />
+
+  <!-- Book outer cover / lower thickness -->
+  <path d="M36 109 L106 144 L204 111 L195 101 L106 130 L42 100 Z" fill="#A9C4BD" />
+  <path d="M106 130 L106 144 L204 111 L199 101 Z" fill="#89ABA2" />
+
+  <!-- Left page stack & page -->
+  <path d="M40 99 L51 54 C74 52 96 63 112 83 L106 130 C84 114 60 105 40 99 Z" fill="#DCEAE6" />
+  <path d="M46 95 L57 52 C79 52 98 63 112 83 L106 127 C86 111 66 101 46 95 Z" fill="#FFFFFF" />
+  <!-- Left page subtle margin & lines -->
+  <path d="M46 95 L57 52 L65 53 L54 97 Z" fill="#C9DDD7" opacity="0.7" />
+  <path d="M67 74 C78 75 89 80 99 88" stroke="#BDD2CC" stroke-width="2" stroke-linecap="round" />
+  <path d="M64 84 C75 85 86 90 96 98" stroke="#BDD2CC" stroke-width="2" stroke-linecap="round" />
+
+  <!-- Right page back white curl -->
+  <path d="M112 83 C129 61 153 47 177 50 L199 98 C174 101 143 112 106 127 Z" fill="#FFFFFF" />
+
+  <!-- Right page warm gold highlight & shading -->
+  <path d="M112 83 C126 65 147 55 167 59 L180 96 L199 98 L201 104 C173 106 140 117 106 132 Z" fill="#F2BE4F" />
+  <path d="M112 83 C120 73 130 66 141 62 L123 122 L106 132 Z" fill="#DC9F27" />
+  <!-- Subtle cool fold accent on far right -->
+  <path d="M174 82 C182 79 190 80 195 86 L199 98 L179 96 Z" fill="#B5CEC7" />
+
+  <!-- Center spine crease -->
+  <path d="M112 83 L106 132" stroke="#184940" stroke-opacity="0.22" stroke-width="1.2" />
+
+  <!-- Upper-right gold sparkle -->
+  <path d="M206 42 L208.8 49.2 L216 52 L208.8 54.8 L206 62 L203.2 54.8 L196 52 L203.2 49.2 Z" fill="#F5C242" />
+
+  <!-- Lower-left white sparkle -->
+  <path d="M40 129 L42.2 134.8 L48 137 L42.2 139.2 L40 145 L37.8 139.2 L32 137 L37.8 134.8 Z" fill="#FFFFFF" />
+</svg>

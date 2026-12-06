@@ -24,7 +24,7 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
     vi.restoreAllMocks();
   });
 
-  it('uses images/ems-logo.png across sidebar, landing page, sign-in, first-login, and password reset brand areas', async () => {
+  it('uses images/ems-logo.svg across sidebar, landing page, sign-in, first-login, and password reset brand areas', async () => {
     // 1. Sidebar (App)
     await TestBed.configureTestingModule({
       imports: [App],
@@ -55,7 +55,7 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
 
     const sidebarLogo = appFixture.nativeElement.querySelector('.drawer-brand-mark img') as HTMLImageElement | null;
     expect(sidebarLogo).not.toBeNull();
-    expect(sidebarLogo?.getAttribute('src')).toBe('images/ems-logo.png');
+    expect(sidebarLogo?.getAttribute('src')).toBe('images/ems-logo.svg');
     expect(appFixture.nativeElement.querySelector('.drawer-brand-mark')?.textContent?.trim()).toBe('');
 
     // 2. Landing page (header, hero preview, footer)
@@ -68,7 +68,7 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
     const landingFixture = TestBed.createComponent(LandingPageComponent);
     landingFixture.detectChanges();
     const landingLogos = Array.from(
-      landingFixture.nativeElement.querySelectorAll('img[src="images/ems-logo.png"]') as NodeListOf<HTMLImageElement>,
+      landingFixture.nativeElement.querySelectorAll('img[src="images/ems-logo.svg"]') as NodeListOf<HTMLImageElement>,
     );
     expect(landingLogos.length).toBe(3);
 
@@ -84,7 +84,7 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
 
     const loginFixture = TestBed.createComponent(LoginPageComponent);
     loginFixture.detectChanges();
-    expect(loginFixture.nativeElement.querySelector('.auth-brand .brand-mark img')?.getAttribute('src')).toBe('images/ems-logo.png');
+    expect(loginFixture.nativeElement.querySelector('.auth-brand .brand-mark img')?.getAttribute('src')).toBe('images/ems-logo.svg');
 
     // 4. First-login password page
     TestBed.resetTestingModule();
@@ -98,7 +98,7 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
 
     const firstLoginFixture = TestBed.createComponent(FirstLoginPasswordComponent);
     firstLoginFixture.detectChanges();
-    expect(firstLoginFixture.nativeElement.querySelector('.auth-brand .brand-mark img')?.getAttribute('src')).toBe('images/ems-logo.png');
+    expect(firstLoginFixture.nativeElement.querySelector('.auth-brand .brand-mark img')?.getAttribute('src')).toBe('images/ems-logo.svg');
 
     // 5. Password reset page
     TestBed.resetTestingModule();
@@ -112,7 +112,7 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
 
     const resetFixture = TestBed.createComponent(PasswordResetComponent);
     resetFixture.detectChanges();
-    expect(resetFixture.nativeElement.querySelector('.auth-brand .brand-mark img')?.getAttribute('src')).toBe('images/ems-logo.png');
+    expect(resetFixture.nativeElement.querySelector('.auth-brand .brand-mark img')?.getAttribute('src')).toBe('images/ems-logo.svg');
   });
 
   it('renders the decorative open-book illustration in the welcome card for every role dashboard', async () => {
@@ -164,7 +164,7 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
       expect(artContainer, `welcome-art missing for ${role}`).not.toBeNull();
       expect(artContainer?.getAttribute('aria-hidden')).toBe('true');
       expect(img, `book illustration missing for ${role}`).not.toBeNull();
-      expect(img?.getAttribute('src')).toBe('images/dashboard-book.png');
+      expect(img?.getAttribute('src')).toBe('images/dashboard-book.svg');
       expect(img?.getAttribute('alt')).toBe('');
     }
   });

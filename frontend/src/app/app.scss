@@ -51,17 +51,11 @@
 
 .drawer-brand-mark {
   display: flex;
-  flex: 0 0 46px;
-  width: 46px;
+  flex: 0 0 38px;
+  width: 38px;
   height: 36px;
   align-items: center;
   justify-content: center;
-  padding: 3px 4px;
-  border-radius: 10px;
-  background: #f3f6fb;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
-  overflow: hidden;
 }
 
 .drawer-brand-mark img {
@@ -435,9 +429,9 @@
   }
 
   .drawer-brand-mark {
-    width: 42px;
+    width: 34px;
     height: 32px;
-    flex-basis: 42px;
+    flex-basis: 34px;
   }
 
   .drawer-toggle {

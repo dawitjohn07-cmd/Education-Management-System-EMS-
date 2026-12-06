@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../core/auth/auth.service';
+import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { AcademicOptions } from '../students/student-api.service';
 import { TimetableApiService, TimetableView } from './timetable-api.service';
 import { TimetableWorkspaceComponent } from './timetable-workspace.component';
@@ -98,6 +99,7 @@ describe('Record Officer Timetable page', () => {
       providers: [
         { provide: AuthService, useValue: recordOfficerAuth() },
         { provide: TimetableApiService, useValue: api },
+        { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [{ id: 257, registration_number: 'UGR/4343/19', first_name: 'Dawit', last_name: 'Gebre' }] })) } },
       ],
     }).compileComponents();
 
@@ -193,6 +195,7 @@ describe('Record Officer Timetable page', () => {
       providers: [
         { provide: AuthService, useValue: recordOfficerAuth() },
         { provide: TimetableApiService, useValue: api },
+        { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [{ id: 257, registration_number: 'UGR/4343/19', first_name: 'Dawit', last_name: 'Gebre' }] })) } },
       ],
     }).compileComponents();
 
@@ -311,6 +314,7 @@ describe('Record Officer Timetable page', () => {
             },
           },
           { provide: TimetableApiService, useValue: api },
+        { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [{ id: 257, registration_number: 'UGR/4343/19', first_name: 'Dawit', last_name: 'Gebre' }] })) } },
         ],
       }).compileComponents();
 
@@ -318,6 +322,14 @@ describe('Record Officer Timetable page', () => {
       fixture.detectChanges();
 
       expect(api.index).toHaveBeenCalledWith(expect.objectContaining({ per_page: 100 }));
+      if (role === 'parent') {
+        // Parent planner is scoped to the selected linked child
+        expect(api.index).toHaveBeenCalledWith(expect.objectContaining({ student_id: 257 }));
+        expect(fixture.nativeElement.querySelector('select[name="plannerChild"]')).not.toBeNull();
+      } else {
+        expect(api.index).toHaveBeenCalledWith(expect.not.objectContaining({ student_id: expect.anything() }));
+        expect(fixture.nativeElement.querySelector('select[name="plannerChild"]')).toBeNull();
+      }
 
       const headers = Array.from(fixture.nativeElement.querySelectorAll('.planner-grid [role="columnheader"]'))
         .map((el) => (el as HTMLElement).textContent?.trim());
@@ -380,6 +392,7 @@ describe('Record Officer Timetable page', () => {
       providers: [
         { provide: AuthService, useValue: recordOfficerAuth() },
         { provide: TimetableApiService, useValue: api },
+        { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [{ id: 257, registration_number: 'UGR/4343/19', first_name: 'Dawit', last_name: 'Gebre' }] })) } },
       ],
     }).compileComponents();
 

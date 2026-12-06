@@ -66,6 +66,7 @@ class TimetableController extends Controller
             'academic_year_id' => ['sometimes', 'integer', 'exists:academic_years,id'],
             'section_id' => ['sometimes', 'integer', 'exists:sections,id'],
             'weekday' => ['sometimes', 'integer', 'between:1,7'],
+            'student_id' => ['sometimes', 'integer'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
@@ -77,12 +78,28 @@ class TimetableController extends Controller
             }
         }
 
+        // Parents may narrow the planner to one linked child; unlinked children are never revealed.
+        $selectedChildSections = null;
+        if (isset($filters['student_id'])) {
+            abort_unless(
+                $user->hasRole('parent')
+                && $user->parentProfile !== null
+                && $user->parentProfile->students()->whereKey($filters['student_id'])->exists(),
+                404,
+            );
+            $selectedChildSections = StudentEnrollment::query()
+                ->where('student_id', $filters['student_id'])
+                ->where('status', 'active')
+                ->select('section_id');
+        }
+
         $schedules = $this->visibleTo($user)
             ->when(
                 $recordOfficerSchoolId !== null,
                 fn (Builder $query) => $query->where('school_id', $recordOfficerSchoolId),
                 fn (Builder $query) => $query->when(isset($filters['school_id']), fn (Builder $filterQuery) => $filterQuery->where('school_id', $filters['school_id'])),
             )
+            ->when($selectedChildSections !== null, fn (Builder $query) => $query->whereIn('section_id', $selectedChildSections))
             ->when(isset($filters['academic_year_id']), fn (Builder $query) => $query->where('academic_year_id', $filters['academic_year_id']))
             ->when(isset($filters['section_id']), fn (Builder $query) => $query->where('section_id', $filters['section_id']))
             ->when(isset($filters['weekday']), fn (Builder $query) => $query->where('weekday', $filters['weekday']))

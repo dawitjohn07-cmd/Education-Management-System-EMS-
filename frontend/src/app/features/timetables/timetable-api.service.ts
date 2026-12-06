@@ -55,7 +55,7 @@ export class TimetableApiService {
     return this.http.get<TimetableApiEnvelope<AcademicOptions>>(`${this.endpoint}/options`, { params });
   }
 
-  index(filters: { school_id?: number; academic_year_id?: number; weekday?: number; per_page?: number }): Observable<TimetablePage<TimetableView>> {
+  index(filters: { school_id?: number; academic_year_id?: number; weekday?: number; student_id?: number; per_page?: number }): Observable<TimetablePage<TimetableView>> {
     let params = new HttpParams();
     for (const [key, value] of Object.entries(filters)) {
       if (value !== undefined && value !== null) params = params.set(key, value);

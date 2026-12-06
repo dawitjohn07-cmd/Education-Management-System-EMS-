@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import { ConfirmDialogComponent, ConfirmDialogState } from '../../shared/confirm-dialog.component';
 import { SubjectTone, subjectToneFor } from '../../shared/subject-tone';
+import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { AcademicOptions } from '../students/student-api.service';
 import { TimetableApiService, TimetablePayload, TimetableView } from './timetable-api.service';
 
@@ -136,6 +137,17 @@ interface PlannerTimeSlot {
             <p class="help">Monday–Saturday approved classes · Times are shown along the right side.</p>
           </div>
 
+          @if (isParent()) {
+            <label class="planner-child-select">Linked child
+              <select name="plannerChild" [ngModel]="selectedChildId()" (ngModelChange)="childChanged($event)" [disabled]="childrenLoading() || !children().length">
+                @if (!children().length) { <option [ngValue]="null">No linked children</option> }
+                @for (child of children(); track child.id) { <option [ngValue]="child.id">{{ child.first_name }} {{ child.last_name }} · {{ child.registration_number }}</option> }
+              </select>
+            </label>
+            @if (childrenLoading()) { <p role="status">Loading linked children…</p> }
+            @if (!childrenLoading() && !children().length) { <p class="empty">No student is linked to your parent account yet.</p> }
+          }
+
           @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
           @if (busy()) { <p role="status">Loading timetable…</p> }
 
@@ -150,8 +162,8 @@ interface PlannerTimeSlot {
             </div>
           }
 
-          @if (!plannerEntries().length && !busy()) {
-            <p class="empty">No approved timetable entries are available for your authorized schedule yet.</p>
+          @if (!plannerEntries().length && !busy() && (!isParent() || children().length)) {
+            <p class="empty">No approved timetable entries are available for {{ isParent() ? 'the selected child’s' : 'your' }} current active enrollment yet.</p>
           } @else if (plannerTimeSlots().length) {
             <div class="planner-scroll">
               <div class="planner-grid" role="table" aria-label="Weekly timetable grid">
@@ -235,6 +247,7 @@ interface PlannerTimeSlot {
 export class TimetableWorkspaceComponent {
   private readonly auth = inject(AuthService);
   private readonly api = inject(TimetableApiService);
+  private readonly assessmentApi = inject(AssessmentApiService);
   private readonly user = computed(() => this.auth.currentUser());
   readonly schools = computed(() => this.user()?.schools ?? []);
   readonly assignedSchool = computed(() => this.schools()[0] ?? null);
@@ -275,6 +288,9 @@ export class TimetableWorkspaceComponent {
   readonly formError = signal<string | null>(null);
   readonly formNotice = signal<string | null>(null);
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
+  readonly children = signal<Array<{ id: number; registration_number: string; first_name: string; last_name: string }>>([]);
+  readonly childrenLoading = signal(false);
+  readonly selectedChildId = signal<number | null>(null);
   private pendingDialogAction: ((note: string | null) => void) | null = null;
   private readonly draftRevision = signal(0);
   readonly weekdays = WEEKDAYS;
@@ -356,16 +372,54 @@ export class TimetableWorkspaceComponent {
   constructor() {
     if (this.isRecordOfficer() || (this.isDirector() && this.schools().length === 1)) {
       this.schoolChanged();
+    } else if (this.isParent() && !this.isManager()) {
+      this.loadChildren();
     } else {
       this.load();
     }
   }
 
   refresh(): void {
+    if (this.isParent() && !this.isManager()) {
+      this.loadChildren();
+      return;
+    }
     this.load();
     if (this.isRecordOfficer() || (this.isDirector() && this.schoolId !== null)) {
       this.loadOptions();
     }
+  }
+
+  loadChildren(): void {
+    this.childrenLoading.set(true);
+    this.error.set(null);
+    this.assessmentApi.children().subscribe({
+      next: (response) => {
+        this.children.set(response.data);
+        this.childrenLoading.set(false);
+        const current = this.selectedChildId();
+        const keep = current !== null && response.data.some((child) => child.id === current);
+        this.selectedChildId.set(keep ? current : (response.data[0]?.id ?? null));
+        if (this.selectedChildId() !== null) {
+          this.load();
+        } else {
+          this.entries.set([]);
+        }
+      },
+      error: (error: unknown) => {
+        this.childrenLoading.set(false);
+        this.fail(error);
+      },
+    });
+  }
+
+  childChanged(childId: number | null): void {
+    this.selectedChildId.set(childId);
+    if (childId === null) {
+      this.entries.set([]);
+      return;
+    }
+    this.load();
   }
 
   load(): void {
@@ -376,6 +430,7 @@ export class TimetableWorkspaceComponent {
       school_id: this.isRecordOfficer() ? undefined : (this.isDirector() ? this.schoolId ?? undefined : undefined),
       academic_year_id: this.academicYearId ?? undefined,
       weekday: this.weekdayFilter ?? undefined,
+      student_id: this.isParent() && !this.isManager() ? this.selectedChildId() ?? undefined : undefined,
       per_page: 100,
     }).subscribe({
       next: (response) => {

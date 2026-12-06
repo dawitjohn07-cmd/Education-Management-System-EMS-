@@ -9,7 +9,7 @@ import { RouterLink } from '@angular/router';
     <main class="landing">
       <header class="site-header">
         <a class="brand" routerLink="/home" aria-label="EMS home">
-          <span class="brand-mark" aria-hidden="true"><img src="images/ems-logo.png" alt="" width="106" height="66" /></span>
+          <span class="brand-mark" aria-hidden="true"><img src="images/ems-logo.svg" alt="" width="36" height="34" /></span>
           <span><strong>EMS</strong><small>Education Management System</small></span>
         </a>
         <nav aria-label="Main navigation">
@@ -33,7 +33,7 @@ import { RouterLink } from '@angular/router';
         <div class="hero-art" aria-label="Illustration of connected school information">
           <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
           <article class="preview-card preview-main">
-            <div class="preview-top"><span class="preview-logo" aria-hidden="true"><img src="images/ems-logo.png" alt="" width="106" height="66" /></span><span class="preview-label">SCHOOL OVERVIEW</span><span class="preview-dots">•••</span></div>
+            <div class="preview-top"><span class="preview-logo" aria-hidden="true"><img src="images/ems-logo.svg" alt="" width="30" height="28" /></span><span class="preview-label">SCHOOL OVERVIEW</span><span class="preview-dots">•••</span></div>
             <p class="preview-greeting">A clearer view of today</p>
             <div class="preview-stat-grid"><div><strong>Learning</strong><span>Assessments & results</span></div><div><strong>Students</strong><span>Records & enrollment</span></div></div>
             <div class="preview-progress"><span><i></i></span><b>Connected workflows</b><small>Across your school community</small></div>
@@ -61,7 +61,7 @@ import { RouterLink } from '@angular/router';
 
       <section class="closing-cta"><div><p class="eyebrow">Ready to continue?</p><h2>Your school workspace is one sign-in away.</h2><p>Use the account provided by your school or authorized administrator.</p></div><a class="button light" routerLink="/login">Go to sign in <span aria-hidden="true">→</span></a></section>
 
-      <footer class="site-footer"><a class="footer-brand" routerLink="/home"><span class="brand-mark" aria-hidden="true"><img src="images/ems-logo.png" alt="" width="106" height="66" /></span><strong>EMS</strong></a><span>Education Management System</span><a routerLink="/login">Sign in</a></footer>
+      <footer class="site-footer"><a class="footer-brand" routerLink="/home"><span class="brand-mark" aria-hidden="true"><img src="images/ems-logo.svg" alt="" width="28" height="26" /></span><strong>EMS</strong></a><span>Education Management System</span><a routerLink="/login">Sign in</a></footer>
     </main>
   `,
   styleUrl: './landing-page.component.scss',

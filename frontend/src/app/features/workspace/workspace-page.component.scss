@@ -117,13 +117,8 @@
   position: relative;
   z-index: 1;
   flex: 0 0 auto;
-  width: clamp(168px, 23vw, 232px);
-  aspect-ratio: 547 / 424;
-  border-radius: 16px;
-  overflow: hidden;
-  background: #2c69a5;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 12px 26px -12px rgba(9, 25, 22, 0.5);
+  width: clamp(160px, 22vw, 224px);
+  aspect-ratio: 260 / 200;
   pointer-events: none;
 }
 
