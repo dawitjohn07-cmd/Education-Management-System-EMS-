@@ -25,6 +25,7 @@
   min-height: 11.5rem;
   align-items: center;
   justify-content: space-between;
+  gap: 24px;
   overflow: hidden;
   padding: 26px 28px;
   border-radius: var(--r-lg);
@@ -41,11 +42,14 @@
   height: 260px;
   border-radius: 50%;
   border: 38px solid rgba(233, 168, 27, 0.18);
+  pointer-events: none;
 }
 
 .welcome-copy {
   position: relative;
   z-index: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   max-width: 44rem;
 }
 
@@ -112,61 +116,22 @@
 .welcome-art {
   position: relative;
   z-index: 1;
-  width: 9rem;
-  height: 8rem;
-  margin-right: 0.75rem;
-}
-
-.welcome-orbit {
-  position: absolute;
-  top: 50%;
-  left: 50%;
+  flex: 0 0 auto;
+  width: clamp(168px, 23vw, 232px);
+  aspect-ratio: 547 / 424;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #2c69a5;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
+  box-shadow: 0 12px 26px -12px rgba(9, 25, 22, 0.5);
+  pointer-events: none;
 }
 
-.orbit-outer {
-  width: 8rem;
-  height: 8rem;
-}
-
-.orbit-inner {
-  width: 5.5rem;
-  height: 5.5rem;
-  border-style: dashed;
-}
-
-.welcome-book {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  display: grid;
-  width: 3.4rem;
-  height: 3.4rem;
-  place-items: center;
-  border-radius: 14px;
-  background: var(--gold);
-  color: var(--gold-ink-on);
-  font-size: 1.45rem;
-  font-weight: 700;
-  transform: translate(-50%, -50%) rotate(-6deg);
-}
-
-.welcome-spark {
-  position: absolute;
-  color: var(--gold);
-}
-
-.spark-one {
-  top: 0.4rem;
-  right: 0.2rem;
-}
-
-.spark-two {
-  bottom: 0.35rem;
-  left: -0.1rem;
-  color: var(--side-ink);
+.welcome-illustration {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .dashboard-section {
@@ -482,12 +447,12 @@
 
 @media (max-width: 900px) {
   .welcome-banner {
+    gap: 18px;
     padding: 22px;
   }
 
   .welcome-art {
-    margin-right: 0;
-    transform: scale(0.85);
+    width: clamp(144px, 24vw, 186px);
   }
 }
 
@@ -497,15 +462,18 @@
   }
 
   .welcome-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
     min-height: 10rem;
     padding: 20px;
   }
 
   .welcome-art {
-    position: absolute;
-    right: -14px;
-    bottom: -14px;
-    opacity: 0.35;
+    position: static;
+    width: min(200px, 100%);
+    align-self: flex-end;
+    opacity: 1;
   }
 
   .metric-grid {

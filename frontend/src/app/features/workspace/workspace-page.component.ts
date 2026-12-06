@@ -32,7 +32,9 @@ interface AttendanceSummaryPage {
           <div class="dashboard-content">
             <section class="welcome-banner">
               <div class="welcome-copy"><p class="eyebrow">{{ primaryRole(user.roles) }} workspace</p><h1>Good to see you, {{ firstName(user.name) }}.</h1><p>Your school tools and updates, organized in one place.</p>@if (user.roles.includes('record_officer')) { <p class="assigned-school">Assigned school: <strong>{{ user.schools?.[0]?.name ?? 'No school assigned' }}</strong></p> }<div class="role-list" aria-label="Assigned roles">@for (role of user.roles; track role) { <span>{{ roleLabel(role) }}</span> }</div></div>
-              <div class="welcome-art" aria-hidden="true"><span class="welcome-orbit orbit-outer"></span><span class="welcome-orbit orbit-inner"></span><span class="welcome-book">✦</span><span class="welcome-spark spark-one">✳</span><span class="welcome-spark spark-two">✦</span></div>
+              <div class="welcome-art" aria-hidden="true">
+                <img class="welcome-illustration" src="images/dashboard-book.png" alt="" width="547" height="424" decoding="async" />
+              </div>
             </section>
 
             @if (user.roles.includes('system_admin')) {

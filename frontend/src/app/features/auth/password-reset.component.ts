@@ -12,7 +12,7 @@ import { AuthService } from '../../core/auth/auth.service';
     <main class="auth-split">
       <aside class="auth-side">
         <a class="auth-brand" routerLink="/home">
-          <span class="brand-mark" aria-hidden="true">E</span>
+          <span class="brand-mark" aria-hidden="true"><img src="images/ems-logo.png" alt="" width="106" height="66" /></span>
           <span><strong>EMS</strong><small>Education Management System</small></span>
         </a>
         <div class="auth-side-copy">
