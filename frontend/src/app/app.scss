@@ -7,7 +7,9 @@
   display: block;
   min-height: 100dvh;
   padding-left: 276px;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: var(--mesh);
+  background-attachment: fixed;
 }
 
 .app-drawer {
@@ -23,8 +25,12 @@
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
-  padding: 18px 14px;
-  background: var(--side);
+  padding: 20px 0 18px;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  background:
+    radial-gradient(125% 55% at 0% 0%, rgba(20, 105, 92, 0.52) 0%, transparent 62%),
+    radial-gradient(90% 42% at 100% 100%, rgba(233, 168, 27, 0.12), transparent 70%),
+    linear-gradient(180deg, #0E3B34, var(--side));
   color: var(--side-ink);
 }
 
@@ -34,6 +40,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  padding: 0 14px;
 }
 
 .drawer-brand {
@@ -88,13 +95,13 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px 2px 12px;
+  padding: 4px 14px 12px;
   scrollbar-color: rgba(213, 229, 224, 0.25) transparent;
   scrollbar-width: thin;
 }
 
 .drawer-group {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .drawer-group:first-child {
@@ -105,93 +112,78 @@
   margin: 0 0 6px;
   padding: 0 10px;
   font-family: var(--font);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--side-muted);
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
 }
 
 .drawer-link {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 11px;
+  padding: 9px 10px;
   margin: 2px 0;
   border-radius: 10px;
   color: var(--side-ink);
+  font-size: 14px;
+  font-weight: 500;
   text-decoration: none;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.16s ease, color 0.16s ease, padding-left 0.16s ease;
 }
 
 .drawer-link:hover {
-  background: var(--side-2);
+  padding-left: 13px;
+  background: rgba(255, 255, 255, 0.08);
   color: #fff;
   text-decoration: none;
 }
 
 .drawer-link.active {
-  background: var(--side-2);
+  background: linear-gradient(90deg, rgba(233, 168, 27, 0.18), rgba(255, 255, 255, 0.08) 72%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   color: #fff;
+  font-weight: 600;
 }
 
 .drawer-link.active::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 9px;
-  bottom: 9px;
+  left: -14px;
+  top: 8px;
+  bottom: 8px;
   width: 4px;
   border-radius: 0 4px 4px 0;
   background: var(--gold);
+  box-shadow: 0 0 12px 1px rgba(233, 168, 27, 0.65);
 }
 
-.drawer-link-mark {
-  display: grid;
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--side-ink);
-  font-family: var(--font-head);
-  font-size: 12px;
-  font-weight: 700;
+.drawer-link-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.78;
 }
 
-.drawer-link.active .drawer-link-mark {
-  background: rgba(233, 168, 27, 0.2);
+.drawer-link:hover .drawer-link-icon {
+  opacity: 0.96;
+}
+
+.drawer-link.active .drawer-link-icon {
+  opacity: 1;
   color: var(--gold);
 }
 
-.drawer-link-copy {
-  display: grid;
-  min-width: 0;
-  gap: 1px;
-}
-
-.drawer-link-copy strong {
+.drawer-link-label {
   overflow: hidden;
-  color: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.drawer-link-copy small {
-  overflow: hidden;
-  color: var(--side-muted);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.drawer-chevron {
-  margin-left: auto;
-  color: var(--side-muted);
-  font-size: 16px;
 }
 
 .drawer-account {
@@ -199,10 +191,12 @@
   flex-shrink: 0;
   align-items: center;
   gap: 10px;
-  margin-top: 10px;
+  margin: 10px 14px 0;
   padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 12px;
-  background: var(--side-2);
+  background: rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(6px);
 }
 
 .account-avatar {
@@ -260,9 +254,10 @@
   justify-content: space-between;
   gap: 14px;
   padding: 10px clamp(16px, 3vw, 32px);
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
-  backdrop-filter: blur(10px);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  background: var(--glass);
+  backdrop-filter: saturate(1.5) blur(14px);
+  -webkit-backdrop-filter: saturate(1.5) blur(14px);
 }
 
 .topbar-context {
@@ -304,9 +299,10 @@
   align-items: center;
   gap: 8px;
   padding: 5px 12px;
-  border: 1px dashed var(--line-2);
+  border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 31, 28, 0.05);
   font-size: 13px;
 }
 
@@ -317,9 +313,17 @@
   place-items: center;
   border-radius: 50%;
   background: var(--brand-tint);
-  color: var(--brand-ink);
-  font-size: 11px;
-  font-weight: 700;
+  color: var(--brand-2);
+}
+
+.school-badge-icon svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .assigned-school-badge > span:last-child {
@@ -390,14 +394,27 @@
   display: inline-flex;
   min-height: 36px;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   padding: 6px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-2);
   border-radius: 10px;
   background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 31, 28, 0.04);
   color: var(--ink);
   font-size: 13px;
   font-weight: 600;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.signout-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .topbar-signout:hover {
@@ -422,6 +439,10 @@
     min-height: 0;
     overflow: visible;
     padding: 10px 14px;
+  }
+
+  .drawer-header {
+    padding: 0;
   }
 
   .drawer-brand {
@@ -452,8 +473,12 @@
     display: none;
     max-height: min(65dvh, 32rem);
     margin-top: 10px;
-    padding-top: 8px;
+    padding: 8px 0 4px;
     border-top: 1px solid rgba(213, 229, 224, 0.14);
+  }
+
+  .drawer-link.active::before {
+    left: 0;
   }
 
   .drawer-navigation.mobile-open {

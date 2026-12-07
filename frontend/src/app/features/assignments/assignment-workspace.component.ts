@@ -1,4 +1,4 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, HttpEventType } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -7,6 +7,9 @@ import { ConfirmDialogComponent, ConfirmDialogState } from '../../shared/confirm
 import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { AssessmentAssignment } from '../assessments/assessment.models';
 import { AssignmentApiService, AssignmentPayload, AssignmentSubmissionView, AssignmentView } from './assignment-api.service';
+
+const ALLOWED_EXTENSIONS = ['pdf', 'doc', 'docx', 'txt', 'jpg', 'jpeg', 'png'] as const;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 @Component({
   selector: 'app-assignment-workspace',
@@ -36,7 +39,7 @@ import { AssignmentApiService, AssignmentPayload, AssignmentSubmissionView, Assi
             <label class="wide">Instructions<textarea name="instructions" rows="4" maxlength="20000" [(ngModel)]="draft.instructions" required></textarea></label>
             <div class="wide form-actions"><button type="submit" [disabled]="busy()">{{ editingId() ? 'Save draft' : 'Create draft' }}</button>@if (editingId()) { <button type="button" class="secondary" (click)="cancelEdit()">Cancel</button> }</div>
           </form>
-          <p class="help">Assignment answers are submitted as text. Drafts are not visible to students until published.</p>
+          <p class="help">Students can submit a text answer, upload a file (PDF, DOC, DOCX, TXT, JPG, or PNG up to 10 MB), or both. Drafts are not visible to students until published.</p>
         </section>
       }
 
@@ -57,11 +60,78 @@ import { AssignmentApiService, AssignmentPayload, AssignmentSubmissionView, Assi
               </div>
             }
             @if (isStudent()) {
-              @if (ownSubmission(item); as submission) { <p class="notice success">{{ submission.status }}@if (submission.score !== null) { · Score {{ submission.score }} }@if (submission.feedback) { · {{ submission.feedback }} }</p> }
+              @if (ownSubmission(item); as submission) {
+                <div class="notice success submission-summary">
+                  <div>
+                    <strong>{{ submission.status }}</strong>@if (submission.score !== null) { · Score {{ submission.score }} }@if (submission.feedback) { · {{ submission.feedback }} }
+                    @if (submission.attachment; as attachment) {
+                      <div class="submission-attachment-row">
+                        <span>Attached file: <strong>{{ attachment.original_name }}</strong>@if (attachment.size_bytes !== null) { ({{ formatFileSize(attachment.size_bytes) }}) }</span>
+                        <button type="button" class="secondary" (click)="downloadAttachment(item, submission, 'card')" [disabled]="downloadingSubmissionId() === submission.id">
+                          {{ downloadingSubmissionId() === submission.id ? 'Downloading…' : 'Download file' }}
+                        </button>
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
               @if (cardFeedback()[item.id]; as feedback) { <p class="notice" [class.error]="feedback.tone === 'error'" [class.success]="feedback.tone === 'success'" [attr.role]="feedback.tone === 'error' ? 'alert' : 'status'">{{ feedback.message }}</p> }
-              @if (item.status === 'published' && !isGraded(item)) { <form class="form-grid" (ngSubmit)="submit(item)"><label class="wide">Your answer<textarea [name]="'answer-' + item.id" rows="4" [(ngModel)]="answers[item.id]" maxlength="50000" required></textarea></label><button type="submit">Submit answer</button></form> }
+              @if (item.status === 'published' && !isGraded(item)) {
+                <form class="form-grid submission-form" (ngSubmit)="submit(item, fileInput)">
+                  <label class="wide">Your answer
+                    <textarea [name]="'answer-' + item.id" rows="4" [(ngModel)]="answers[item.id]" maxlength="50000" placeholder="Write your answer here, or attach a file below (or both)" [disabled]="submitting()[item.id] ?? false"></textarea>
+                  </label>
+                  <div class="wide submission-file-box">
+                    <label [attr.for]="'attachment-' + item.id">Attach file (optional)
+                      <input
+                        #fileInput
+                        type="file"
+                        [id]="'attachment-' + item.id"
+                        [name]="'attachment-' + item.id"
+                        [accept]="acceptedFileTypes"
+                        [disabled]="submitting()[item.id] ?? false"
+                        (change)="fileSelected(item.id, $event)"
+                      >
+                    </label>
+                    <p class="help">Allowed file types: PDF, DOC, DOCX, TXT, JPG, PNG · Maximum size: 10 MB. You can submit text, a file, or both.</p>
+                    @if (selectedFiles()[item.id]; as selectedFile) {
+                      <div class="selected-file-row">
+                        <span>Selected file: <strong>{{ selectedFile.name }}</strong> ({{ formatFileSize(selectedFile.size) }})</span>
+                        <button type="button" class="secondary" (click)="clearSelectedFile(item.id, fileInput)" [disabled]="submitting()[item.id] ?? false">Remove file</button>
+                      </div>
+                    }
+                    @if (submitting()[item.id]) {
+                      <div class="upload-progress" role="progressbar" aria-label="Submission upload progress" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="uploadProgress()[item.id] ?? 0">
+                        <div class="upload-progress-head">
+                          <span>{{ selectedFiles()[item.id] ? 'Uploading submission…' : 'Submitting answer…' }}</span>
+                          <strong>{{ uploadProgress()[item.id] ?? 0 }}%</strong>
+                        </div>
+                        <div class="upload-progress-track"><span class="upload-progress-bar" [style.width.%]="uploadProgress()[item.id] ?? 0"></span></div>
+                      </div>
+                    }
+                  </div>
+                  <div class="wide form-actions">
+                    <button type="submit" [disabled]="submitting()[item.id] ?? false">{{ submitting()[item.id] ? 'Submitting…' : 'Submit answer' }}</button>
+                  </div>
+                </form>
+              }
             }
-            @if (isParent()) { @for (submission of item.submissions ?? []; track submission.id) { <p class="help">{{ submission.student.name }}: {{ submission.status }}@if (submission.score !== null) { · Score {{ submission.score }} }@if (submission.feedback) { · {{ submission.feedback }} }</p> } }
+            @if (isDirector() && item.submissions?.length) {
+              <div class="director-submissions">
+                <p class="help"><strong>Submissions ({{ item.submissions?.length }})</strong></p>
+                @for (submission of item.submissions ?? []; track submission.id) {
+                  <div class="submission-attachment-row">
+                    <span>{{ submission.student.name }} ({{ submission.student.registration_number }}) · {{ submission.status }}@if (submission.attachment) { · {{ submission.attachment.original_name }} }</span>
+                    @if (submission.attachment) {
+                      <button type="button" class="secondary" (click)="downloadAttachment(item, submission, 'page')" [disabled]="downloadingSubmissionId() === submission.id">
+                        {{ downloadingSubmissionId() === submission.id ? 'Downloading…' : 'Download attachment' }}
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+            }
+            @if (isParent()) { @for (submission of item.submissions ?? []; track submission.id) { <p class="help">{{ submission.student.name }}: {{ submission.status }}@if (submission.attachment) { · File: {{ submission.attachment.original_name }} }@if (submission.score !== null) { · Score {{ submission.score }} }@if (submission.feedback) { · {{ submission.feedback }} }</p> } }
           </article>
         }
       </section>
@@ -70,7 +140,17 @@ import { AssignmentApiService, AssignmentPayload, AssignmentSubmissionView, Assi
         @if (gradingError()) { <p class="notice error" role="alert">{{ gradingError() }}</p> }
         @if (gradingNotice()) { <p class="notice success" role="status">{{ gradingNotice() }}</p> }
         @if (!submissions().length) { <p class="empty">No submissions have been received.</p> }
-        @for (submission of submissions(); track submission.id) { <article class="panel submission-card"><h3>{{ submission.student.name }} · {{ submission.student.registration_number }}</h3><p>{{ submission.answer }}</p><p class="help">{{ submission.submitted_at }} · {{ submission.status }}</p>
+        @for (submission of submissions(); track submission.id) { <article class="panel submission-card"><h3>{{ submission.student.name }} · {{ submission.student.registration_number }}</h3>
+          @if (submission.answer) { <p>{{ submission.answer }}</p> } @else { <p class="help">No written text provided — review the attached file below.</p> }
+          @if (submission.attachment; as attachment) {
+            <div class="submission-attachment-row">
+              <span>Attachment: <strong>{{ attachment.original_name }}</strong>@if (attachment.size_bytes !== null) { ({{ formatFileSize(attachment.size_bytes) }}) }</span>
+              <button type="button" class="secondary" (click)="downloadAttachment(selected, submission, 'grading')" [disabled]="downloadingSubmissionId() === submission.id">
+                {{ downloadingSubmissionId() === submission.id ? 'Downloading…' : 'Download attachment' }}
+              </button>
+            </div>
+          }
+          <p class="help">{{ submission.submitted_at | date:'medium' }} · {{ submission.status }}</p>
           <form class="form-grid" (ngSubmit)="grade(selected, submission)"><label>Score<input type="number" min="0" step="0.01" [name]="'score-' + submission.id" [(ngModel)]="grades[submission.id].score"></label><label class="wide">Feedback<textarea rows="2" [name]="'feedback-' + submission.id" [(ngModel)]="grades[submission.id].feedback"></textarea></label><button type="submit">Save feedback</button></form>
         </article> }
       </section> }
@@ -84,8 +164,10 @@ export class AssignmentWorkspaceComponent {
   private readonly api = inject(AssignmentApiService);
   private readonly user = computed(() => this.auth.currentUser());
   readonly isTeacher = computed(() => this.hasRole('teacher'));
+  readonly isDirector = computed(() => this.hasRole('director'));
   readonly isStudent = computed(() => this.hasRole('student'));
   readonly isParent = computed(() => this.hasRole('parent'));
+  readonly acceptedFileTypes = '.pdf,.doc,.docx,.txt,.jpg,.jpeg,.png';
   readonly assignments = signal<AssignmentView[]>([]);
   readonly teachingAssignments = signal<AssessmentAssignment[]>([]);
   readonly submissions = signal<AssignmentSubmissionView[]>([]);
@@ -99,6 +181,10 @@ export class AssignmentWorkspaceComponent {
   readonly gradingError = signal<string | null>(null);
   readonly gradingNotice = signal<string | null>(null);
   readonly cardFeedback = signal<Record<number, { tone: 'success' | 'error'; message: string }>>({});
+  readonly selectedFiles = signal<Record<number, File | null>>({});
+  readonly submitting = signal<Record<number, boolean>>({});
+  readonly uploadProgress = signal<Record<number, number>>({});
+  readonly downloadingSubmissionId = signal<number | null>(null);
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
   private pendingDialogAction: (() => void) | null = null;
   answers: Record<number, string> = {};
@@ -250,19 +336,138 @@ export class AssignmentWorkspaceComponent {
     this.pendingDialogAction = null;
   }
 
-  submit(item: AssignmentView): void {
-    const answer = this.answers[item.id]?.trim();
-    if (!answer) return;
-    this.api.submit(item.id, answer).subscribe({
-      next: () => {
-        this.cardFeedback.update((prev) => ({ ...prev, [item.id]: { tone: 'success', message: 'Answer submitted.' } }));
-        this.answers[item.id] = '';
-        this.load();
+  fileSelected(assignmentId: number, event: Event): void {
+    const input = event.target as HTMLInputElement | null;
+    const file = input?.files?.[0] ?? null;
+    if (!file) {
+      this.selectedFiles.update((prev) => ({ ...prev, [assignmentId]: null }));
+      return;
+    }
+
+    const validationError = this.validateAttachment(file);
+    if (validationError) {
+      if (input) input.value = '';
+      this.selectedFiles.update((prev) => ({ ...prev, [assignmentId]: null }));
+      this.cardFeedback.update((prev) => ({ ...prev, [assignmentId]: { tone: 'error', message: validationError } }));
+      return;
+    }
+
+    this.selectedFiles.update((prev) => ({ ...prev, [assignmentId]: file }));
+    this.cardFeedback.update((prev) => {
+      const next = { ...prev };
+      delete next[assignmentId];
+      return next;
+    });
+  }
+
+  clearSelectedFile(assignmentId: number, fileInput?: HTMLInputElement): void {
+    this.selectedFiles.update((prev) => ({ ...prev, [assignmentId]: null }));
+    if (fileInput) fileInput.value = '';
+  }
+
+  submit(item: AssignmentView, fileInput?: HTMLInputElement): void {
+    const answer = this.answers[item.id]?.trim() ?? '';
+    const attachment = this.selectedFiles()[item.id] ?? null;
+    if (!answer && !attachment) {
+      this.cardFeedback.update((prev) => ({
+        ...prev,
+        [item.id]: { tone: 'error', message: 'Enter a text answer or attach a file before submitting.' },
+      }));
+      return;
+    }
+    if (attachment) {
+      const validationError = this.validateAttachment(attachment);
+      if (validationError) {
+        this.cardFeedback.update((prev) => ({ ...prev, [item.id]: { tone: 'error', message: validationError } }));
+        return;
+      }
+    }
+
+    this.submitting.update((prev) => ({ ...prev, [item.id]: true }));
+    this.uploadProgress.update((prev) => ({ ...prev, [item.id]: 0 }));
+    this.cardFeedback.update((prev) => {
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
+
+    this.api.submit(item.id, answer, attachment).subscribe({
+      next: (event) => {
+        if (event.type === HttpEventType.UploadProgress) {
+          const percent = event.total ? Math.min(99, Math.round((event.loaded / event.total) * 100)) : 50;
+          this.uploadProgress.update((prev) => ({ ...prev, [item.id]: percent }));
+          return;
+        }
+        if (event.type === HttpEventType.Response) {
+          this.uploadProgress.update((prev) => ({ ...prev, [item.id]: 100 }));
+          this.submitting.update((prev) => ({ ...prev, [item.id]: false }));
+          const message = attachment
+            ? (answer ? 'Answer and file uploaded successfully.' : 'File submitted successfully.')
+            : 'Answer submitted.';
+          this.cardFeedback.update((prev) => ({ ...prev, [item.id]: { tone: 'success', message } }));
+          this.answers[item.id] = '';
+          this.clearSelectedFile(item.id, fileInput);
+          this.load();
+        }
       },
       error: (error: unknown) => {
+        this.submitting.update((prev) => ({ ...prev, [item.id]: false }));
+        this.uploadProgress.update((prev) => ({ ...prev, [item.id]: 0 }));
         this.cardFeedback.update((prev) => ({ ...prev, [item.id]: { tone: 'error', message: this.extractErrorMessage(error) } }));
       },
     });
+  }
+
+  downloadAttachment(
+    assignment: AssignmentView,
+    submission: AssignmentSubmissionView,
+    target: 'card' | 'grading' | 'page',
+  ): void {
+    const attachment = submission.attachment;
+    if (!attachment) return;
+    this.downloadingSubmissionId.set(submission.id);
+    if (target === 'grading') this.gradingError.set(null);
+    if (target === 'page') this.error.set(null);
+
+    this.api.downloadAttachment(assignment.id, submission.id).subscribe({
+      next: (blob) => {
+        const objectUrl = URL.createObjectURL(blob);
+        const link = window.document.createElement('a');
+        link.href = objectUrl;
+        link.download = attachment.original_name;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        this.downloadingSubmissionId.set(null);
+      },
+      error: (error: unknown) => {
+        this.downloadingSubmissionId.set(null);
+        const message = this.extractErrorMessage(error);
+        if (target === 'grading') {
+          this.gradingError.set(message);
+        } else if (target === 'card') {
+          this.cardFeedback.update((prev) => ({ ...prev, [assignment.id]: { tone: 'error', message } }));
+        } else {
+          this.error.set(message);
+        }
+      },
+    });
+  }
+
+  formatFileSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  private validateAttachment(file: File): string | null {
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      return 'The attachment must not be larger than 10 MB.';
+    }
+    const extension = file.name.split('.').pop()?.toLocaleLowerCase() ?? '';
+    if (!ALLOWED_EXTENSIONS.includes(extension as (typeof ALLOWED_EXTENSIONS)[number])) {
+      return 'Choose a PDF, DOC, DOCX, TXT, JPG, or PNG file.';
+    }
+    return null;
   }
 
   ownSubmission(item: AssignmentView): AssignmentSubmissionView | undefined { return item.submissions?.[0]; }

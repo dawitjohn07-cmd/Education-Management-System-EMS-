@@ -4,18 +4,34 @@
 }
 
 .landing {
+  position: relative;
   overflow: hidden;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(48% 55% at 12% 4%, rgba(20, 105, 92, 0.14), transparent 70%),
+    radial-gradient(40% 50% at 92% 10%, rgba(233, 168, 27, 0.16), transparent 70%),
+    radial-gradient(45% 45% at 62% 55%, rgba(47, 127, 181, 0.08), transparent 70%);
 }
 
 .site-header {
-  width: min(100% - 3rem, 1280px);
-  height: 5.25rem;
-  margin: auto;
+  width: min(100% - 3rem, 1200px);
+  height: auto;
+  min-height: 4.5rem;
+  margin: 16px auto 0;
+  padding: 10px 14px 10px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 2rem;
+  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  border-radius: 999px;
+  background: var(--glass);
+  backdrop-filter: saturate(1.5) blur(14px);
+  -webkit-backdrop-filter: saturate(1.5) blur(14px);
+  box-shadow: var(--shadow);
+  position: sticky;
+  top: 12px;
+  z-index: 30;
 }
 
 .brand,
@@ -43,7 +59,8 @@
   font-size: 11.5px;
 }
 
-.brand-mark {
+.brand-mark,
+.preview-logo {
   display: flex;
   flex: 0 0 auto;
   width: 38px;
@@ -52,7 +69,13 @@
   justify-content: center;
 }
 
-.brand-mark img {
+.preview-logo {
+  width: 30px;
+  height: 28px;
+}
+
+.brand-mark img,
+.preview-logo img {
   display: block;
   width: 100%;
   height: 100%;
@@ -84,13 +107,14 @@
   min-height: 42px;
   padding: 10px 16px;
   border-radius: var(--r-sm);
-  background: var(--brand);
+  background: linear-gradient(180deg, var(--brand-2), var(--brand));
   color: #fff;
   font-weight: 650;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 14px -8px rgba(13, 77, 67, 0.55);
 }
 
 .site-header nav .sign-in-link:hover {
-  background: var(--brand-2);
+  background: linear-gradient(180deg, var(--brand-3), var(--brand-2));
   color: #fff;
 }
 
@@ -103,6 +127,15 @@
   width: min(100% - 3rem, 1280px);
   margin: auto;
   padding: 2.5rem 0 4.25rem;
+}
+
+.hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ink) 8%, transparent) 1px, transparent 0) 0 0 / 24px 24px;
+  mask-image: radial-gradient(ellipse 68% 64% at 50% 45%, #000 10%, transparent 74%);
+  pointer-events: none;
 }
 
 .hero-copy,
@@ -119,8 +152,7 @@
   color: var(--brand-2);
   font-size: 13px;
   font-weight: 650;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
 }
 
 .live-dot {
@@ -141,7 +173,6 @@ p {
 .hero h1 {
   max-width: 18ch;
   margin-bottom: 18px;
-  font-family: var(--font-head);
   color: var(--ink);
   font-size: clamp(2.4rem, 5vw, 3.75rem);
   font-weight: 700;
@@ -187,13 +218,16 @@ p {
   text-decoration: none;
 }
 
-.button.primary {
-  background: var(--gold);
+.button.primary,
+.button.light {
+  background: linear-gradient(180deg, #F8CB52, var(--gold));
   color: var(--gold-ink-on);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48), var(--glow-gold);
 }
 
-.button.primary:hover {
-  background: var(--gold-hover);
+.button.primary:hover,
+.button.light:hover {
+  background: linear-gradient(180deg, #FBD468, var(--gold-hover));
 }
 
 .text-link {
@@ -266,33 +300,20 @@ p {
   position: relative;
   z-index: 1;
   width: min(100%, 25rem);
-  padding: 22px;
+  padding: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 26px;
-  background: var(--side);
+  background:
+    radial-gradient(80% 70% at 100% 0%, rgba(233, 168, 27, 0.18), transparent 60%),
+    linear-gradient(160deg, #104940, var(--side));
   color: #fff;
-  box-shadow: var(--shadow-pop);
+  box-shadow: 0 34px 70px -28px rgba(11, 45, 40, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 .preview-top {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.preview-logo {
-  display: flex;
-  flex: 0 0 auto;
-  width: 30px;
-  height: 28px;
-  align-items: center;
-  justify-content: center;
-}
-
-.preview-logo img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
 }
 
 .preview-label {
@@ -383,9 +404,10 @@ p {
   align-items: center;
   gap: 11px;
   padding: 12px 16px;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   border-radius: 16px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(12px);
   color: var(--ink);
   box-shadow: var(--shadow-pop);
 }
@@ -406,13 +428,13 @@ p {
 }
 
 .attendance-float {
-  bottom: 24px;
-  left: -18px;
+  bottom: -18px;
+  left: -24px;
 }
 
 .learning-float {
-  top: 26px;
-  right: -12px;
+  top: -16px;
+  right: -14px;
 }
 
 .float-icon {
@@ -470,7 +492,6 @@ p {
 .section-intro h2,
 .community-section h2 {
   margin-bottom: 10px;
-  font-family: var(--font-head);
   color: var(--ink);
   font-size: clamp(1.7rem, 3vw, 2.25rem);
   letter-spacing: -0.02em;
@@ -492,18 +513,43 @@ p {
 }
 
 .feature-card {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding: 24px;
-  border: 1px solid var(--line);
+  padding: 26px;
+  border: 1px solid color-mix(in srgb, var(--line) 86%, transparent);
   border-radius: var(--r-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow);
-  transition: transform 0.15s ease;
+  background: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--surface) 97%, var(--bg)));
+  box-shadow: var(--shadow), inset 0 1px 0 var(--hl);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.feature-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--brand), var(--brand-2));
+}
+
+.feature-card.feature-amber::before {
+  background: linear-gradient(90deg, var(--gold), #F6C445);
+}
+
+.feature-card.feature-violet::before {
+  background: linear-gradient(90deg, var(--blue), #5AA6D6);
+}
+
+.feature-card.feature-green::before {
+  background: linear-gradient(90deg, var(--green), #58B883);
 }
 
 .feature-card:hover {
-  transform: translateY(-2px);
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-lift), inset 0 1px 0 var(--hl);
 }
 
 .feature-icon {
@@ -537,7 +583,6 @@ p {
 
 .feature-card h3 {
   margin-bottom: 8px;
-  font-family: var(--font-head);
   color: var(--ink);
   font-size: 17px;
 }
@@ -581,13 +626,19 @@ p {
 
 .role-grid span {
   padding: 15px 16px;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--line) 86%, transparent);
   border-radius: var(--r);
-  background: var(--surface);
+  background: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--surface) 97%, var(--bg)));
   color: var(--ink);
   font-size: 14px;
   font-weight: 650;
   box-shadow: var(--shadow);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.role-grid span:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-lift);
 }
 
 .role-grid span::before {
@@ -601,16 +652,34 @@ p {
 }
 
 .closing-cta {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
   width: min(100% - 3rem, 1280px);
   margin: 16px auto 48px;
-  padding: 40px 44px;
+  padding: 44px 48px;
   border-radius: 28px;
-  background: var(--brand);
+  background:
+    radial-gradient(60% 120% at 100% 0%, rgba(233, 168, 27, 0.28), transparent 60%),
+    radial-gradient(60% 100% at 0% 100%, rgba(20, 105, 92, 0.45), transparent 62%),
+    linear-gradient(135deg, var(--brand), #082F29);
   color: #fff;
+  box-shadow: var(--glow-brand);
+}
+
+.closing-cta::after {
+  content: '';
+  position: absolute;
+  right: -70px;
+  top: -90px;
+  width: 280px;
+  height: 280px;
+  border-radius: 50%;
+  border: 42px solid rgba(233, 168, 27, 0.14);
+  pointer-events: none;
 }
 
 .closing-cta .eyebrow {
@@ -620,7 +689,6 @@ p {
 
 .closing-cta h2 {
   margin-bottom: 8px;
-  font-family: var(--font-head);
   color: #fff;
   font-size: clamp(1.5rem, 2.8vw, 2rem);
 }
@@ -632,13 +700,9 @@ p {
 }
 
 .button.light {
+  position: relative;
+  z-index: 1;
   flex: 0 0 auto;
-  background: var(--gold);
-  color: var(--gold-ink-on);
-}
-
-.button.light:hover {
-  background: var(--gold-hover);
 }
 
 .site-footer {
@@ -698,14 +762,13 @@ p {
 
 @media (max-width: 640px) {
   .site-header {
-    width: min(100% - 2rem, 1280px);
-    height: 4.5rem;
+    width: min(100% - 1.5rem, 1200px);
+    min-height: 4rem;
+    margin-top: 10px;
+    padding: 8px 12px 8px 14px;
   }
 
-  .site-header nav a:not(.sign-in-link) {
-    display: none;
-  }
-
+  .site-header nav a:not(.sign-in-link),
   .brand small {
     display: none;
   }

@@ -1,13 +1,20 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpEvent, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
+
+export interface AssignmentSubmissionAttachmentView {
+  original_name: string;
+  mime_type: string;
+  size_bytes: number | null;
+}
 
 export interface AssignmentSubmissionView {
   id: number;
   student_enrollment_id: number;
   student: { id: number; registration_number: string; name: string };
-  answer: string;
+  answer: string | null;
+  attachment: AssignmentSubmissionAttachmentView | null;
   status: string;
   submitted_at: string;
   score: string | null;
@@ -76,8 +83,31 @@ export class AssignmentApiService {
   remove(id: number): Observable<{ message: string }> { return this.http.delete<{ message: string }>(`${this.endpoint}/${id}`); }
   publish(id: number): Observable<AssignmentEnvelope<AssignmentView>> { return this.http.post<AssignmentEnvelope<AssignmentView>>(`${this.endpoint}/${id}/publish`, {}); }
 
-  submit(id: number, answer: string): Observable<AssignmentEnvelope<AssignmentSubmissionView>> {
-    return this.http.post<AssignmentEnvelope<AssignmentSubmissionView>>(`${this.endpoint}/${id}/submissions`, { answer });
+  submit(
+    id: number,
+    answer: string,
+    attachment: File | null = null,
+  ): Observable<HttpEvent<AssignmentEnvelope<AssignmentSubmissionView>>> {
+    const form = new FormData();
+    const trimmed = answer.trim();
+    if (trimmed) {
+      form.append('answer', trimmed);
+    }
+    if (attachment) {
+      form.append('attachment', attachment, attachment.name);
+    }
+
+    return this.http.post<AssignmentEnvelope<AssignmentSubmissionView>>(
+      `${this.endpoint}/${id}/submissions`,
+      form,
+      { reportProgress: true, observe: 'events' },
+    );
+  }
+
+  downloadAttachment(assignmentId: number, submissionId: number): Observable<Blob> {
+    return this.http.get(`${this.endpoint}/${assignmentId}/submissions/${submissionId}/attachment`, {
+      responseType: 'blob',
+    });
   }
 
   submissions(id: number): Observable<AssignmentPage<AssignmentSubmissionView>> {

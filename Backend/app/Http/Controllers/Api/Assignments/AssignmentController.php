@@ -17,11 +17,19 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 class AssignmentController extends Controller
 {
+    public const ATTACHMENT_MAX_KB = 10240;
+
+    public const ATTACHMENT_ALLOWED_MIMES = 'pdf,doc,docx,txt,jpg,jpeg,png';
     public function index(Request $request): AnonymousResourceCollection
     {
         $user = $request->user();
@@ -143,47 +151,98 @@ class AssignmentController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         abort_unless($user->hasRole('student') && $user->studentProfile !== null, 403);
-        $validated = $request->validate(['answer' => ['required', 'string', 'max:50000']]);
+        $validated = $request->validate([
+            'answer' => ['nullable', 'string', 'max:50000', 'required_without:attachment'],
+            'attachment' => ['nullable', 'file', 'mimes:'.self::ATTACHMENT_ALLOWED_MIMES, 'max:'.self::ATTACHMENT_MAX_KB, 'required_without:answer'],
+        ], [
+            'answer.required_without' => 'Enter a text answer or attach a file before submitting.',
+            'attachment.required_without' => 'Enter a text answer or attach a file before submitting.',
+            'attachment.mimes' => 'The attachment must be a PDF, DOC, DOCX, TXT, JPG, or PNG file.',
+            'attachment.max' => 'The attachment must not be larger than 10 MB.',
+        ]);
 
-        $submission = DB::transaction(function () use ($assignment, $user, $validated): AssignmentSubmission {
-            $lockedAssignment = Assignment::query()->whereKey($assignment->id)->lockForUpdate()->firstOrFail();
-            abort_unless($lockedAssignment->status === 'published', 404);
-            $lockedAssignment->loadMissing('section');
-            $enrollment = StudentEnrollment::query()
-                ->where('student_id', $user->studentProfile->id)
-                ->where('academic_year_id', $lockedAssignment->academic_year_id)
-                ->where('school_class_id', $lockedAssignment->section->school_class_id)
-                ->where('section_id', $lockedAssignment->section_id)
-                ->where('status', 'active')
-                ->whereHas('student', fn (Builder $query) => $query->where('school_id', $lockedAssignment->school_id))
-                ->firstOrFail();
-            $submission = AssignmentSubmission::query()
-                ->where('assignment_id', $lockedAssignment->id)
-                ->where('student_enrollment_id', $enrollment->id)
-                ->lockForUpdate()->first();
-            abort_if($submission?->status === 'graded', 409, 'A graded submission cannot be replaced.');
-            abort_if($submission !== null && $lockedAssignment->due_at->isPast(), 409, 'A submitted answer cannot be edited after the deadline.');
-            $isLate = $lockedAssignment->due_at->isPast();
+        $answerText = isset($validated['answer']) ? trim((string) $validated['answer']) : null;
+        if ($answerText === '') {
+            $answerText = null;
+        }
+        $uploadedFile = $request->file('attachment');
+        if ($answerText === null && ! ($uploadedFile instanceof UploadedFile)) {
+            throw ValidationException::withMessages([
+                'answer' => ['Enter a text answer or attach a file before submitting.'],
+            ]);
+        }
 
-            if ($submission === null) {
-                $submission = new AssignmentSubmission([
-                    'assignment_id' => $lockedAssignment->id,
-                    'student_enrollment_id' => $enrollment->id,
-                ]);
+        $newStoragePath = null;
+        $previousStoragePath = null;
+
+        try {
+            $submission = DB::transaction(function () use ($assignment, $user, $answerText, $uploadedFile, &$newStoragePath, &$previousStoragePath): AssignmentSubmission {
+                $lockedAssignment = Assignment::query()->whereKey($assignment->id)->lockForUpdate()->firstOrFail();
+                abort_unless($lockedAssignment->status === 'published', 404);
+                $lockedAssignment->loadMissing('section');
+                $enrollment = StudentEnrollment::query()
+                    ->where('student_id', $user->studentProfile->id)
+                    ->where('academic_year_id', $lockedAssignment->academic_year_id)
+                    ->where('school_class_id', $lockedAssignment->section->school_class_id)
+                    ->where('section_id', $lockedAssignment->section_id)
+                    ->where('status', 'active')
+                    ->whereHas('student', fn (Builder $query) => $query->where('school_id', $lockedAssignment->school_id))
+                    ->firstOrFail();
+                $submission = AssignmentSubmission::query()
+                    ->where('assignment_id', $lockedAssignment->id)
+                    ->where('student_enrollment_id', $enrollment->id)
+                    ->lockForUpdate()->first();
+                abort_if($submission?->status === 'graded', 409, 'A graded submission cannot be replaced.');
+                abort_if($submission !== null && $lockedAssignment->due_at->isPast(), 409, 'A submitted answer cannot be edited after the deadline.');
+                $isLate = $lockedAssignment->due_at->isPast();
+
+                if ($submission === null) {
+                    $submission = new AssignmentSubmission([
+                        'assignment_id' => $lockedAssignment->id,
+                        'student_enrollment_id' => $enrollment->id,
+                    ]);
+                }
+
+                $attachmentAttributes = [];
+                if ($uploadedFile instanceof UploadedFile) {
+                    $storedPath = $uploadedFile->store(
+                        'assignment-submissions/'.$lockedAssignment->school_id.'/'.$lockedAssignment->id.'/'.$enrollment->id,
+                        'local',
+                    );
+                    abort_unless(is_string($storedPath) && $storedPath !== '', 500, 'The attachment could not be stored.');
+                    $newStoragePath = $storedPath;
+                    $previousStoragePath = $submission->attachment_storage_path;
+                    $attachmentAttributes = [
+                        'attachment_original_name' => $this->safeOriginalName($uploadedFile->getClientOriginalName()),
+                        'attachment_storage_path' => $storedPath,
+                        'attachment_mime_type' => $uploadedFile->getMimeType() ?? 'application/octet-stream',
+                        'attachment_size_bytes' => (int) $uploadedFile->getSize(),
+                    ];
+                }
+
+                $submission->fill([
+                    'answer' => $answerText,
+                    ...$attachmentAttributes,
+                    'status' => $isLate ? 'late' : 'submitted',
+                    'submitted_at' => now(),
+                    'score' => null,
+                    'feedback' => null,
+                    'graded_by' => null,
+                    'graded_at' => null,
+                ])->save();
+
+                return $submission;
+            });
+        } catch (Throwable $exception) {
+            if (is_string($newStoragePath) && $newStoragePath !== '') {
+                Storage::disk('local')->delete($newStoragePath);
             }
+            throw $exception;
+        }
 
-            $submission->fill([
-                'answer' => $validated['answer'],
-                'status' => $isLate ? 'late' : 'submitted',
-                'submitted_at' => now(),
-                'score' => null,
-                'feedback' => null,
-                'graded_by' => null,
-                'graded_at' => null,
-            ])->save();
-
-            return $submission;
-        });
+        if (is_string($previousStoragePath) && $previousStoragePath !== '' && $previousStoragePath !== $newStoragePath) {
+            Storage::disk('local')->delete($previousStoragePath);
+        }
 
         $teacherUser = $assignment->teacherAssignment()->with('teacher.user')->first()?->teacher?->user;
         if ($teacherUser !== null) {
@@ -198,6 +257,38 @@ class AssignmentController extends Controller
         return (new AssignmentSubmissionResource($submission->load('studentEnrollment.student')))
             ->response()
             ->setStatusCode(201);
+    }
+
+    public function downloadAttachment(Request $request, Assignment $assignment, AssignmentSubmission $submission): StreamedResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
+        abort_unless((int) $submission->assignment_id === (int) $assignment->id, 404);
+        $submission->loadMissing('studentEnrollment');
+
+        abort_unless(
+            $this->canDownloadSubmissionAttachment($user, $assignment, $submission),
+            403,
+            'You are not authorized to access this submission attachment.',
+        );
+
+        abort_unless(
+            is_string($submission->attachment_storage_path)
+            && $submission->attachment_storage_path !== ''
+            && Storage::disk('local')->exists($submission->attachment_storage_path),
+            404,
+            'Submission attachment not found.',
+        );
+
+        return Storage::disk('local')->download(
+            $submission->attachment_storage_path,
+            $submission->attachment_original_name ?: 'assignment-submission',
+            [
+                'Content-Type' => $submission->attachment_mime_type ?: 'application/octet-stream',
+                'X-Content-Type-Options' => 'nosniff',
+            ],
+        );
     }
 
     public function submissions(Request $request, Assignment $assignment): AnonymousResourceCollection
@@ -343,6 +434,55 @@ class AssignmentController extends Controller
             'academic_year_id' => $assignment->academic_year_id,
             'term_id' => $assignment->term_id,
         ]);
+    }
+
+    private function canDownloadSubmissionAttachment(User $user, Assignment $assignment, AssignmentSubmission $submission): bool
+    {
+        if ($this->isTeacherOwner($user, $assignment)) {
+            return true;
+        }
+
+        if ($user->hasRole('director') && $user->hasPermissionTo('assignments.view_school')) {
+            return $user->schools()
+                ->where('schools.id', $assignment->school_id)
+                ->wherePivot('status', 'active')
+                ->exists();
+        }
+
+        if ($user->hasRole('student') && $user->studentProfile !== null && $assignment->status === 'published') {
+            return (int) $submission->studentEnrollment->student_id === (int) $user->studentProfile->id;
+        }
+
+        return false;
+    }
+
+    private function isTeacherOwner(User $user, Assignment $assignment): bool
+    {
+        $teacher = $user->teacherProfile;
+        if ($teacher === null || $teacher->status !== 'active' || ! $user->hasRole('teacher') || ! $user->hasPermissionTo('assignments.manage')) {
+            return false;
+        }
+
+        $teacherAssignment = TeacherAssignment::query()
+            ->with(['classSubject.section.schoolClass.gradeLevel', 'classSubject.subject'])
+            ->whereKey($assignment->teacher_assignment_id)
+            ->first();
+        if ($teacherAssignment === null) {
+            return false;
+        }
+
+        return (int) $teacherAssignment->teacher_id === (int) $teacher->id
+            && (int) $teacherAssignment->class_subject_id === (int) $assignment->class_subject_id
+            && (int) $assignment->school_id === (int) $teacher->school_id
+            && $user->schools()->where('schools.id', $teacher->school_id)->wherePivot('status', 'active')->exists();
+    }
+
+    private function safeOriginalName(string $filename): string
+    {
+        $name = basename(str_replace('\\', '/', $filename));
+        $name = preg_replace('/[\x00-\x1F\x7F]/u', '', $name) ?: 'assignment-submission';
+
+        return mb_substr($name, 0, 255);
     }
 
     /** @return array<int, string> */

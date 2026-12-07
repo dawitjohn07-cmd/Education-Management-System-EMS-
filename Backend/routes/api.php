@@ -188,6 +188,7 @@ Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->pre
     Route::post('/{assignment}/publish', [AssignmentController::class, 'publish'])->name('publish');
     Route::get('/{assignment}/submissions', [AssignmentController::class, 'submissions'])->name('submissions.index');
     Route::post('/{assignment}/submissions', [AssignmentController::class, 'submit'])->name('submissions.store');
+    Route::get('/{assignment}/submissions/{submission}/attachment', [AssignmentController::class, 'downloadAttachment'])->name('submissions.attachment.download');
     Route::post('/{assignment}/submissions/{submission}/grade', [AssignmentController::class, 'grade'])->name('submissions.grade');
 });
 

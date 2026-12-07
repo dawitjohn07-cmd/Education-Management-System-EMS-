@@ -18,8 +18,20 @@
   justify-content: space-between;
   overflow: hidden;
   padding: 48px;
-  background: var(--side);
+  background:
+    radial-gradient(80% 60% at 100% 0%, rgba(233, 168, 27, 0.24), transparent 62%),
+    radial-gradient(90% 70% at 0% 100%, rgba(20, 105, 92, 0.42), transparent 65%),
+    linear-gradient(160deg, #104940, var(--side));
   color: #fff;
+}
+
+.auth-side::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.08) 1px, transparent 0) 0 0 / 22px 22px;
+  mask-image: linear-gradient(155deg, #000 10%, transparent 72%);
+  pointer-events: none;
 }
 
 .auth-side::after {
@@ -80,8 +92,8 @@
 
 .auth-side-copy h2 {
   font-family: var(--font-head);
-  font-size: 34px;
-  line-height: 1.08;
+  font-size: clamp(32px, 3.4vw, 42px);
+  line-height: 1.06;
   color: #fff;
   max-width: 16ch;
 }
@@ -103,15 +115,17 @@
   display: grid;
   place-items: center;
   padding: 32px;
+  background-color: var(--bg);
+  background-image: var(--mesh);
 }
 
 .login-card {
   width: min(100%, 440px);
-  padding: 28px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  padding: 34px;
+  border: 1px solid color-mix(in srgb, var(--line) 84%, transparent);
+  border-radius: 26px;
   background: var(--surface);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-lift), inset 0 1px 0 var(--hl);
 }
 
 .back-home {
@@ -128,10 +142,9 @@
 .eyebrow {
   margin: 0 0 6px;
   color: var(--brand-2);
-  font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
 }
 
 h1 {
@@ -207,7 +220,7 @@ input:not([type='checkbox']):focus {
 }
 
 .field-error {
-  color: var(--red);
+  color: var(--red-ink);
   font-size: 12.5px;
   font-weight: 500;
 }
@@ -216,9 +229,10 @@ input:not([type='checkbox']):focus {
   margin: 4px 0;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--red) 30%, transparent);
+  border-left: 3.5px solid var(--red);
   border-radius: var(--r-sm);
   background: var(--red-tint);
-  color: var(--red);
+  color: var(--red-ink);
   font-size: 13.5px;
 }
 
@@ -226,9 +240,10 @@ input:not([type='checkbox']):focus {
   margin: 0 0 14px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--green) 30%, transparent);
+  border-left: 3.5px solid var(--green);
   border-radius: var(--r-sm);
   background: var(--green-tint);
-  color: var(--brand-ink);
+  color: var(--green-ink);
   font-size: 13.5px;
 }
 
@@ -238,15 +253,16 @@ button[type='submit'] {
   padding: 10px 16px;
   border: 1px solid transparent;
   border-radius: var(--r-sm);
-  background: var(--brand);
+  background: linear-gradient(180deg, var(--brand-2), var(--brand));
   color: #fff;
   font: inherit;
   font-weight: 650;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 14px -8px rgba(13, 77, 67, 0.55);
   cursor: pointer;
 }
 
 button[type='submit']:not(:disabled):hover {
-  background: var(--brand-2);
+  background: linear-gradient(180deg, var(--brand-3), var(--brand-2));
 }
 
 button[type='submit']:disabled {

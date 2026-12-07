@@ -11,6 +11,7 @@
 
   --brand: #0D4D43;
   --brand-2: #14695C;
+  --brand-3: #1B7E6E;
   --brand-tint: #E3F0EC;
   --brand-ink: #0A3A33;
 
@@ -36,11 +37,21 @@
   --side-ink: #D5E5E0;
   --side-muted: #8FAEA6;
 
+  --hl: rgba(255, 255, 255, 0.85);
+  --glass: color-mix(in srgb, var(--bg) 86%, transparent);
+  --mesh:
+    radial-gradient(55% 45% at 6% 0%, rgba(20, 105, 92, 0.08), transparent 70%),
+    radial-gradient(42% 38% at 96% 4%, rgba(233, 168, 27, 0.1), transparent 70%),
+    radial-gradient(48% 45% at 75% 100%, rgba(47, 127, 181, 0.06), transparent 70%);
+
   --r-sm: 10px;
   --r: 14px;
   --r-lg: 20px;
-  --shadow: 0 1px 2px rgba(15, 31, 28, 0.05), 0 6px 20px -8px rgba(15, 31, 28, 0.1);
-  --shadow-pop: 0 18px 50px -12px rgba(15, 31, 28, 0.3);
+  --shadow: 0 1px 2px rgba(15, 31, 28, 0.05), 0 3px 6px rgba(15, 31, 28, 0.03), 0 14px 28px -14px rgba(15, 31, 28, 0.12);
+  --shadow-lift: 0 2px 4px rgba(15, 31, 28, 0.05), 0 20px 38px -16px rgba(15, 31, 28, 0.18);
+  --shadow-pop: 0 18px 50px -12px rgba(15, 31, 28, 0.30);
+  --glow-brand: 0 16px 34px -16px rgba(13, 77, 67, 0.55);
+  --glow-gold: 0 8px 20px -8px rgba(233, 168, 27, 0.58);
 
   --font-head: 'Bricolage Grotesque', 'Figtree', system-ui, sans-serif;
   --font: 'Figtree', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -48,6 +59,8 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
 }
 
 html {
@@ -60,11 +73,14 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: var(--mesh);
+  background-attachment: fixed;
   color: var(--ink);
   font-family: var(--font);
   font-size: 15px;
   line-height: 1.5;
+  letter-spacing: 0.002em;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -114,8 +130,8 @@ button:disabled {
 }
 
 ::selection {
-  background: var(--brand-tint);
-  color: var(--ink);
+  background: var(--gold-tint);
+  color: var(--gold-ink-on);
 }
 
 /* Shared workspace tokens across all authenticated pages. */
@@ -144,10 +160,11 @@ app-root .app-content :is(
 }
 
 app-root .app-content .page {
-  width: min(100% - 2rem, 1280px);
+  width: 100%;
+  max-width: 1280px;
   min-width: 0;
   margin: 0 auto;
-  padding: clamp(1.35rem, 2.8vw, 2rem) 0 3.75rem;
+  padding: clamp(1.5rem, 2.8vw, 2rem) clamp(16px, 3vw, 32px) 3.75rem;
 }
 
 app-root .app-content :is(.page > header, .topbar, .page-head) {
@@ -159,19 +176,29 @@ app-root .app-content :is(.page > header, .topbar, .page-head) {
   margin-bottom: 1.5rem;
 }
 
+app-root .app-content :is(.page > header, .topbar, .page-head) > div > a[routerLink] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.45rem;
+  color: var(--brand-2);
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
 app-root .app-content :is(h1, .page h1) {
   font-family: var(--font-head);
   color: var(--ink);
-  font-size: clamp(1.6rem, 2.7vw, 1.95rem);
+  font-size: clamp(1.7rem, 2.8vw, 2.05rem);
   font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.15;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
 }
 
 app-root .app-content :is(h2, .page h2) {
   font-family: var(--font-head);
   color: var(--ink);
-  font-size: 1.1875rem;
+  font-size: 1.2rem;
   font-weight: 650;
   letter-spacing: -0.015em;
 }
@@ -193,10 +220,11 @@ app-root .app-content :is(h3, .page h3) {
 
 app-root .app-content h2 small {
   margin-left: 0.45rem;
-  padding: 0.14rem 0.58rem;
+  padding: 0.14rem 0.6rem;
   border-radius: 999px;
-  background: var(--brand-tint);
+  background: linear-gradient(180deg, var(--brand-tint), color-mix(in srgb, var(--brand-tint) 82%, var(--brand-2)));
   color: var(--brand-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand-2) 18%, transparent);
   font-family: var(--font);
   font-size: 0.78rem;
   font-weight: 700;
@@ -232,10 +260,10 @@ app-root .app-content :is(.eyebrow, .page .eyebrow) {
   margin: 0 0 0.35rem;
   color: var(--brand-2);
   font-family: var(--font);
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  text-transform: none;
 }
 
 /* White cards, panels, dialogs, and summary containers. */
@@ -250,22 +278,51 @@ app-root .app-content :is(
   .admin-notice
 ) {
   min-width: 0;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--line) 86%, transparent);
   border-radius: var(--r-lg);
-  background-color: var(--surface);
-  box-shadow: var(--shadow);
+  background: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--surface) 97%, var(--bg)));
+  box-shadow: var(--shadow), inset 0 1px 0 var(--hl);
 }
 
 app-root .app-content .panel {
   margin: 0 0 1.25rem;
-  padding: clamp(1.15rem, 2.5vw, 1.5rem);
+  padding: clamp(1.2rem, 2.5vw, 1.55rem);
 }
 
 app-root .app-content .panel .panel {
-  margin: 0.9rem 0 0;
+  margin: 0.85rem 0 0;
+  padding: clamp(0.95rem, 2vw, 1.2rem);
+  border: 1px solid var(--line);
   border-radius: var(--r);
+  background: var(--surface);
   box-shadow: none;
-  background-color: var(--surface);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+app-root .app-content :is(.panel .panel, .assessment-card, .assignment-card, .submission-card) {
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+app-root .app-content :is(.panel .panel, .assessment-card, .assignment-card, .submission-card):hover {
+  border-color: var(--line-2);
+  box-shadow: var(--shadow);
+}
+
+app-root .app-content .panel .table-wrap + :is(button, .form-actions, .actions, h3, .help) {
+  margin-top: 1rem;
+}
+
+app-root .app-content .panel :is(h3, .help, .notice, p) + .table-wrap {
+  margin-top: 0.75rem;
+}
+
+app-root .app-content .panel ul:not(.audit-details ul) {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.65rem 0 0;
+  padding-left: 1.25rem;
+  color: var(--ink);
+  font-size: 0.9rem;
 }
 
 app-root .app-content :is(.panel-head, .panel-heading, .section-heading) {
@@ -282,10 +339,11 @@ app-root .app-content .school-scope-label {
   align-items: center;
   gap: 0.45rem;
   margin: 0;
-  padding: 0.42rem 0.82rem;
-  border: 1px dashed var(--line-2);
+  padding: 0.42rem 0.85rem;
+  border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface-2);
+  box-shadow: 0 1px 2px rgba(15, 31, 28, 0.04);
   color: var(--muted);
   font-size: 0.82rem;
   width: fit-content;
@@ -293,7 +351,7 @@ app-root .app-content .school-scope-label {
 }
 
 app-root .app-content .school-scope-label strong {
-  color: var(--ink);
+  color: var(--brand-ink);
   font-weight: 650;
 }
 
@@ -312,6 +370,7 @@ app-root .app-content :is(input:not([type='checkbox']):not([type='radio']):not([
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   background-color: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 31, 28, 0.03) inset;
   color: var(--ink);
   font-weight: 400;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -367,6 +426,19 @@ app-root .app-content fieldset {
   border-radius: var(--r-sm);
 }
 
+app-root .app-content label:has(> input[type='search']) {
+  flex: 0 1 260px;
+  min-width: min(240px, 100%);
+}
+
+app-root .app-content :is(input[type='search']):not([type='checkbox']):not([type='radio']):not([type='file']) {
+  min-width: min(240px, 100%);
+}
+
+app-root .app-content .form-grid > button[type='submit'] {
+  justify-self: start;
+}
+
 /* Unified button hierarchy and action spacing. */
 app-root .app-content :is(.form-actions, .actions, .card-actions, .dialog-actions, .report-actions, .parent-link-actions) {
   display: flex;
@@ -375,36 +447,43 @@ app-root .app-content :is(.form-actions, .actions, .card-actions, .dialog-action
   gap: 0.65rem;
 }
 
-app-root .app-content button:not(.secondary):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button) {
+app-root .app-content button:not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button) {
   display: inline-flex;
   min-height: 40px;
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  padding: 0.52rem 0.95rem;
+  padding: 0.52rem 1rem;
   border: 1px solid transparent;
   border-radius: var(--r-sm);
-  background: var(--brand);
+  background: linear-gradient(180deg, var(--brand-2), var(--brand));
   color: #fff;
   font-size: 0.875rem;
   font-weight: 650;
   line-height: 1.2;
   white-space: nowrap;
-  box-shadow: none;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 14px -8px rgba(13, 77, 67, 0.55);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.08s ease, box-shadow 0.15s ease;
 }
 
-app-root .app-content button:not(:disabled):not(.secondary):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):hover {
-  background: var(--brand-2);
+app-root .app-content button:not(:disabled):not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):hover {
+  background: linear-gradient(180deg, var(--brand-3), var(--brand-2));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 10px 18px -8px rgba(13, 77, 67, 0.6);
+}
+
+app-root .app-content button:not(:disabled):not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):active {
+  transform: translateY(1px);
+  box-shadow: none;
 }
 
 app-root .app-content button.gold:not(:disabled) {
-  background: var(--gold);
+  background: linear-gradient(180deg, #F8CB52, var(--gold));
   color: var(--gold-ink-on);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48), var(--glow-gold);
 }
 
 app-root .app-content button.gold:not(:disabled):hover {
-  background: var(--gold-hover);
+  background: linear-gradient(180deg, #FBD468, var(--gold-hover));
 }
 
 app-root .app-content button.secondary,
@@ -416,7 +495,7 @@ app-root .app-content .student-quick-actions button {
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  padding: 0.52rem 0.9rem;
+  padding: 0.52rem 0.92rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   background: var(--surface);
@@ -425,9 +504,9 @@ app-root .app-content .student-quick-actions button {
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
-  box-shadow: none;
+  box-shadow: 0 1px 2px rgba(15, 31, 28, 0.04);
   text-decoration: none;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 app-root .app-content button.secondary:not(:disabled):hover,
@@ -481,11 +560,15 @@ app-root .app-content button:disabled {
 /* Tables, consistent table action cells, empty states, alerts, and status pills. */
 app-root .app-content .table-wrap {
   max-width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  border: 1px solid var(--line);
+  overflow-x: hidden;
+  border: 1px solid color-mix(in srgb, var(--line) 86%, transparent);
   border-radius: var(--r);
   background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 31, 28, 0.04), 0 8px 20px -14px rgba(15, 31, 28, 0.14);
+}
+
+app-root .app-content .table-wrap:has(tbody:not(:has(tr))) {
+  display: none;
 }
 
 app-root .app-content table {
@@ -497,23 +580,24 @@ app-root .app-content table {
 }
 
 app-root .app-content th {
-  padding: 0.72rem 0.9rem;
+  padding: 0.68rem 0.78rem;
   border-bottom: 1px solid var(--line);
-  background: var(--surface-2);
+  background: linear-gradient(180deg, var(--surface-2), color-mix(in srgb, var(--surface-2) 74%, var(--line)));
   color: var(--muted);
   font-size: 0.78rem;
   font-weight: 650;
   letter-spacing: 0.01em;
   text-transform: none;
   text-align: left;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 
 app-root .app-content td {
-  padding: 0.72rem 0.9rem;
+  padding: 0.68rem 0.78rem;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
   line-height: 1.4;
+  overflow-wrap: break-word;
 }
 
 app-root .app-content td small {
@@ -554,9 +638,9 @@ app-root .app-content td > button + button {
 app-root .app-content :is(.status, .badge, .audit-badge) {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.22rem 0.65rem;
-  border: 1px solid transparent;
+  gap: 0.38rem;
+  padding: 0.24rem 0.68rem;
+  border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--muted);
@@ -567,32 +651,50 @@ app-root .app-content :is(.status, .badge, .audit-badge) {
   text-transform: capitalize;
 }
 
+app-root .app-content :is(.status, .badge):not(.staff-accounts-table .badge)::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
 app-root .app-content :is(.status, .badge)[data-tone='ok'],
 app-root .app-content .audit-badge {
+  border-color: transparent;
   background: var(--green-tint);
   color: var(--green-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 22%, transparent);
 }
 
 app-root .app-content :is(.status, .badge)[data-tone='warn'] {
+  border-color: transparent;
   background: var(--gold-tint);
   color: var(--gold-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 40%, transparent);
 }
 
 app-root .app-content :is(.status, .badge)[data-tone='bad'] {
+  border-color: transparent;
   background: var(--red-tint);
   color: var(--red-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 25%, transparent);
 }
 
 app-root .app-content :is(.status, .badge)[data-tone='info'] {
+  border-color: transparent;
   background: var(--blue-tint);
   color: var(--blue-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 25%, transparent);
 }
 
 app-root .app-content .notice {
   margin: 0.9rem 0;
-  padding: 0.78rem 0.95rem;
+  padding: 0.82rem 1rem;
   border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent);
-  border-radius: var(--r-sm);
+  border-left: 3.5px solid var(--blue);
+  border-radius: 12px;
   background: var(--blue-tint);
   color: var(--ink);
   font-size: 0.875rem;
@@ -602,6 +704,7 @@ app-root .app-content .notice {
 app-root .app-content .notice.success,
 app-root .app-content .form-success {
   border-color: color-mix(in srgb, var(--green) 32%, transparent);
+  border-left-color: var(--green);
   background: var(--green-tint);
   color: var(--green-ink);
 }
@@ -610,6 +713,7 @@ app-root .app-content .notice.error,
 app-root .app-content .form-error,
 app-root .app-content .notice[role='alert'] {
   border-color: color-mix(in srgb, var(--red) 32%, transparent);
+  border-left-color: var(--red);
   background: var(--red-tint);
   color: var(--red-ink);
 }
@@ -617,15 +721,16 @@ app-root .app-content .notice[role='alert'] {
 app-root .app-content .notice.warning,
 app-root .app-content .notice[role='note'] {
   border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+  border-left-color: var(--gold);
   background: var(--gold-tint);
   color: var(--ink);
 }
 
 app-root .app-content :is(.empty, .empty-state) {
-  padding: 1.35rem 1rem;
+  padding: 1.45rem 1rem;
   border: 1.5px dashed var(--line-2);
   border-radius: var(--r);
-  background: var(--surface-2);
+  background: linear-gradient(180deg, var(--surface-2), var(--surface));
   color: var(--muted);
   text-align: center;
   font-size: 0.9rem;
@@ -638,15 +743,15 @@ app-root .app-content .dialog-backdrop {
   display: grid;
   place-items: center;
   padding: 1.25rem;
-  background: rgba(7, 20, 17, 0.55);
-  backdrop-filter: blur(3px);
+  background: rgba(11, 45, 40, 0.52);
+  backdrop-filter: blur(6px);
 }
 
 app-root .app-content .confirmation-dialog {
   width: min(100%, 33rem);
-  padding: 1.65rem;
+  padding: 1.75rem;
   border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  border-radius: 24px;
   background: var(--surface);
   box-shadow: var(--shadow-pop);
 }
@@ -663,8 +768,13 @@ app-root .app-content :is(.account-id, .student-id, .registration-number, .metri
 
 @media (max-width: 720px) {
   app-root .app-content .page {
-    width: min(100% - 1rem, 1280px);
-    padding: 1rem 0 2rem;
+    width: 100%;
+    padding: 1rem 14px 2rem;
+  }
+
+  app-root .app-content .table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   app-root .app-content .panel {

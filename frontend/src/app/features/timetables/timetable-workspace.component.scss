@@ -42,7 +42,7 @@
 }
 
 .planner-scroll {
-  overflow-x: auto;
+  overflow-x: hidden;
   border: 1px solid var(--line);
   border-radius: var(--r);
   background: var(--surface-2);
@@ -50,21 +50,24 @@
 
 .planner-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(145px, 1fr)) 108px;
-  min-width: 980px;
+  grid-template-columns: repeat(6, minmax(0, 1fr)) 74px;
+  min-width: 0;
+  width: 100%;
 }
 
 .planner-day-head,
 .planner-time-head {
-  padding: 0.8rem 0.75rem;
+  padding: 0.68rem 0.5rem;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   border-right: 1px solid var(--line);
   font-family: var(--font-head);
-  font-size: 0.88rem;
+  font-size: 0.82rem;
   font-weight: 700;
   color: var(--ink);
   letter-spacing: -0.01em;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .planner-time-head {
@@ -76,14 +79,15 @@
 }
 
 .planner-cell {
-  min-height: 108px;
-  padding: 0.55rem;
+  min-width: 0;
+  min-height: 98px;
+  padding: 0.38rem;
   border-bottom: 1px solid var(--line);
   border-right: 1px solid var(--line);
   background: var(--surface);
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.38rem;
 }
 
 .planner-cell.is-empty {
@@ -91,7 +95,8 @@
 }
 
 .planner-time-cell {
-  padding: 0.65rem 0.75rem;
+  min-width: 0;
+  padding: 0.5rem 0.48rem;
   border-bottom: 1px solid var(--line);
   border-left: 2px solid var(--line-2);
   background: var(--surface);
@@ -99,32 +104,33 @@
   flex-direction: column;
   justify-content: center;
   align-items: flex-end;
-  gap: 0.15rem;
+  gap: 0.12rem;
   text-align: right;
   white-space: nowrap;
 }
 
 .planner-time-start {
   font-weight: 700;
-  font-size: 0.88rem;
+  font-size: 0.8rem;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 
 .planner-time-end {
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .planner-card {
   display: flex;
+  min-width: 0;
   flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.65rem 0.7rem;
+  gap: 0.18rem;
+  padding: 0.48rem 0.52rem;
   border-radius: var(--r-sm);
   border: 1px solid transparent;
-  border-left: 4px solid currentColor;
+  border-left: 3.5px solid currentColor;
   box-shadow: 0 1px 2px rgba(15, 31, 28, 0.04);
   transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
@@ -136,28 +142,31 @@
 
 .planner-card-subject {
   font-family: var(--font-head);
-  font-size: 0.92rem;
+  font-size: 0.82rem;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .planner-card-time {
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   opacity: 0.88;
 }
 
 .planner-card-meta {
-  font-size: 0.78rem;
-  line-height: 1.35;
+  font-size: 0.72rem;
+  line-height: 1.3;
   opacity: 0.92;
+  overflow-wrap: break-word;
 }
 
 .planner-card-teacher {
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 500;
   opacity: 0.88;
+  overflow-wrap: break-word;
 }
 
 /* Light, distinct, high-contrast subject tones (WCAG AAA contrast >= 7:1) */
