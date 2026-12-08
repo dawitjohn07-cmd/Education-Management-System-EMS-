@@ -6,7 +6,13 @@ import { AuthService } from '../../core/auth/auth.service';
 import { ConfirmDialogComponent, ConfirmDialogState } from '../../shared/confirm-dialog.component';
 import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { AssessmentAssignment } from '../assessments/assessment.models';
-import { AssignmentApiService, AssignmentPayload, AssignmentSubmissionView, AssignmentView } from './assignment-api.service';
+import {
+  AssignmentApiService,
+  AssignmentAttachmentView,
+  AssignmentPayload,
+  AssignmentSubmissionView,
+  AssignmentView,
+} from './assignment-api.service';
 
 const ALLOWED_EXTENSIONS = ['pdf', 'doc', 'docx', 'txt', 'jpg', 'jpeg', 'png'] as const;
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -30,16 +36,64 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
         <section class="panel"><h2>{{ editingId() ? 'Edit assignment draft' : 'Create an assignment' }}</h2>
           @if (formError()) { <p class="notice error" role="alert">{{ formError() }}</p> }
           @if (formNotice()) { <p class="notice success" role="status">{{ formNotice() }}</p> }
-          <form class="form-grid" (ngSubmit)="save()">
-            <label>Assigned class and subject<select name="assignment" [(ngModel)]="draft.assignmentKey" required><option value="">Choose assignment</option>@for (item of teachingAssignments(); track key(item)) { <option [value]="key(item)">{{ item.grade }} · {{ item.school_class }} / {{ item.section }} · {{ item.subject }}</option> }</select></label>
-            @if (selectedTeachingAssignment(); as teaching) { <label>Term<select name="term" [(ngModel)]="draft.term_id"><option [ngValue]="null">Whole year</option>@for (term of teaching.terms; track term.id) { <option [ngValue]="term.id">{{ term.name }}</option> }</select></label> }
-            <label>Title<input name="title" [(ngModel)]="draft.title" maxlength="180" required></label>
-            <label>Due date and time<input name="due_at" type="datetime-local" [(ngModel)]="draft.due_at" required></label>
-            <label>Maximum score (optional)<input name="maximum_score" type="number" min="0.01" step="0.01" [(ngModel)]="draft.maximum_score"></label>
-            <label class="wide">Instructions<textarea name="instructions" rows="4" maxlength="20000" [(ngModel)]="draft.instructions" required></textarea></label>
-            <div class="wide form-actions"><button type="submit" [disabled]="busy()">{{ editingId() ? 'Save draft' : 'Create draft' }}</button>@if (editingId()) { <button type="button" class="secondary" (click)="cancelEdit()">Cancel</button> }</div>
+          <form class="form-grid" (ngSubmit)="save(draftFileInput)">
+            <label>Assigned class and subject<select name="assignment" [(ngModel)]="draft.assignmentKey" [disabled]="savingDraft()" required><option value="">Choose assignment</option>@for (item of teachingAssignments(); track key(item)) { <option [value]="key(item)">{{ item.grade }} · {{ item.school_class }} / {{ item.section }} · {{ item.subject }}</option> }</select></label>
+            @if (selectedTeachingAssignment(); as teaching) { <label>Term<select name="term" [(ngModel)]="draft.term_id" [disabled]="savingDraft()"><option [ngValue]="null">Whole year</option>@for (term of teaching.terms; track term.id) { <option [ngValue]="term.id">{{ term.name }}</option> }</select></label> }
+            <label>Title<input name="title" [(ngModel)]="draft.title" maxlength="180" [disabled]="savingDraft()" required></label>
+            <label>Due date and time<input name="due_at" type="datetime-local" [(ngModel)]="draft.due_at" [disabled]="savingDraft()" required></label>
+            <label>Maximum score (optional)<input name="maximum_score" type="number" min="0.01" step="0.01" [(ngModel)]="draft.maximum_score" [disabled]="savingDraft()"></label>
+            <label class="wide">Instructions<textarea name="instructions" rows="4" maxlength="20000" [(ngModel)]="draft.instructions" [disabled]="savingDraft()" required></textarea></label>
+            <div class="wide submission-file-box">
+              <label for="draft-attachment">Assignment file (optional)
+                <input
+                  #draftFileInput
+                  id="draft-attachment"
+                  name="draftAttachment"
+                  type="file"
+                  [accept]="acceptedFileTypes"
+                  [disabled]="savingDraft()"
+                  (change)="draftFileSelected($event)"
+                >
+              </label>
+              <p class="help">Allowed file types: PDF, DOC, DOCX, TXT, JPG, PNG · Maximum size: 10 MB. Files are stored privately and shared only after you publish.</p>
+              @if (draftSelectedFile(); as selectedFile) {
+                <div class="selected-file-row">
+                  <span>Selected file: <strong>{{ selectedFile.name }}</strong> ({{ formatFileSize(selectedFile.size) }})</span>
+                  <button type="button" class="secondary" (click)="clearDraftFile(draftFileInput)" [disabled]="savingDraft()">Remove selected file</button>
+                </div>
+              } @else if (existingDraftAttachment(); as existingAttachment) {
+                <div class="selected-file-row">
+                  <span>
+                    Current file: <strong>{{ existingAttachment.original_name }}</strong>
+                    @if (existingAttachment.size_bytes !== null) { ({{ formatFileSize(existingAttachment.size_bytes) }}) }
+                    @if (removeDraftAttachment()) { · <em>will be removed on save</em> }
+                  </span>
+                  <button
+                    type="button"
+                    class="secondary"
+                    (click)="toggleRemoveDraftAttachment()"
+                    [disabled]="savingDraft()"
+                  >
+                    {{ removeDraftAttachment() ? 'Keep current file' : 'Remove file' }}
+                  </button>
+                </div>
+              }
+              @if (savingDraft()) {
+                <div class="upload-progress" role="progressbar" aria-label="Assignment file upload progress" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="draftUploadProgress()">
+                  <div class="upload-progress-head">
+                    <span>{{ draftSelectedFile() ? 'Uploading assignment file…' : 'Saving assignment draft…' }}</span>
+                    <strong>{{ draftUploadProgress() }}%</strong>
+                  </div>
+                  <div class="upload-progress-track"><span class="upload-progress-bar" [style.width.%]="draftUploadProgress()"></span></div>
+                </div>
+              }
+            </div>
+            <div class="wide form-actions">
+              <button type="submit" [disabled]="busy() || savingDraft()">{{ savingDraft() ? 'Saving…' : (editingId() ? 'Save draft' : 'Create draft') }}</button>
+              @if (editingId()) { <button type="button" class="secondary" (click)="cancelEdit(draftFileInput)" [disabled]="savingDraft()">Cancel</button> }
+            </div>
           </form>
-          <p class="help">Students can submit a text answer, upload a file (PDF, DOC, DOCX, TXT, JPG, or PNG up to 10 MB), or both. Drafts are not visible to students until published.</p>
+          <p class="help">Assignments remain drafts until you publish them. Drafts are hidden from students and parents until published.</p>
         </section>
       }
 
@@ -52,18 +106,61 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
         @for (item of assignments(); track item.id) {
           <article class="panel assignment-card">
             <div class="panel-heading"><div><p class="eyebrow">{{ item.grade || item.school_class }} · {{ item.section }} · {{ item.subject }}</p><h3>{{ item.title }}</h3></div><span class="status" [attr.data-tone]="item.status === 'published' ? 'ok' : ''">{{ item.status }}</span></div>
-            <p>{{ item.instructions }}</p><p class="help">Due {{ item.due_at | date:'medium' }}@if (item.maximum_score) { · Maximum {{ item.maximum_score }} }</p>
+            @if (isParent() && linkedChildrenLabel(item); as childLabel) {
+              <p class="help"><strong>For child:</strong> {{ childLabel }}</p>
+            }
+            <p>{{ item.instructions }}</p>
+            <p class="help">Due {{ item.due_at | date:'medium' }}@if (item.maximum_score) { · Maximum {{ item.maximum_score }} }@if (item.teacher) { · Teacher: {{ item.teacher }} }</p>
+            @if (item.attachment; as assignmentFile) {
+              <div class="submission-attachment-row">
+                <span>Assignment file: <strong>{{ assignmentFile.original_name }}</strong>@if (assignmentFile.size_bytes !== null) { ({{ formatFileSize(assignmentFile.size_bytes) }}) }</span>
+                <button
+                  type="button"
+                  class="secondary"
+                  (click)="downloadAssignmentAttachment(item)"
+                  [disabled]="downloadingAssignmentId() === item.id"
+                >
+                  {{ downloadingAssignmentId() === item.id ? 'Downloading…' : 'Download assignment file' }}
+                </button>
+              </div>
+            }
+            @if (!isStudent() && cardFeedback()[item.id]; as feedback) {
+              <p class="notice" [class.error]="feedback.tone === 'error'" [class.success]="feedback.tone === 'success'" [attr.role]="feedback.tone === 'error' ? 'alert' : 'status'">{{ feedback.message }}</p>
+            }
             @if (isTeacher()) {
+              <p class="help"><strong>{{ submissionSummaryText(item) }}</strong></p>
               <div class="card-actions">
                 @if (item.status === 'draft') { <button type="button" class="secondary" (click)="edit(item)">Edit</button><button type="button" class="danger" (click)="remove(item)">Delete</button><button type="button" (click)="publish(item)">Publish</button> }
-                @if (item.status === 'published') { <button type="button" class="secondary" (click)="loadSubmissions(item)">View submissions</button> }
+                @if (item.status === 'published') { <button type="button" class="secondary" (click)="loadSubmissions(item, true, true)">{{ selectedForGrading()?.id === item.id ? 'Refresh submissions' : 'View submissions (' + (item.submissions?.length ?? 0) + ')' }}</button> }
               </div>
             }
             @if (isStudent()) {
               @if (ownSubmission(item); as submission) {
-                <div class="notice success submission-summary">
+                <div class="notice submission-summary" [class.success]="submission.status === 'graded' || submission.status === 'submitted'">
                   <div>
-                    <strong>{{ submission.status }}</strong>@if (submission.score !== null) { · Score {{ submission.score }} }@if (submission.feedback) { · {{ submission.feedback }} }
+                    <div class="submission-status-line">
+                      <strong>Status: {{ statusLabel(submission.status) }}</strong>
+                      @if (submission.submitted_at) { · Submitted {{ submission.submitted_at | date:'medium' }} }
+                    </div>
+                    @if (submission.status === 'graded') {
+                      <div class="submission-grade-line">
+                        @if (submission.score !== null) {
+                          <strong>Grade: {{ submission.score }}@if (item.maximum_score) { / {{ item.maximum_score }} }</strong>
+                        } @else {
+                          <strong>Graded</strong>
+                        }
+                        @if (submission.graded_at) { · Graded {{ submission.graded_at | date:'medium' }} }
+                        @if (submission.feedback) { <p class="submission-feedback-text">Teacher feedback: {{ submission.feedback }}</p> }
+                      </div>
+                    } @else if (submission.score !== null || submission.feedback) {
+                      <div class="submission-grade-line">
+                        @if (submission.score !== null) { <strong>Score: {{ submission.score }}@if (item.maximum_score) { / {{ item.maximum_score }} }</strong> }
+                        @if (submission.feedback) { <p class="submission-feedback-text">Teacher feedback: {{ submission.feedback }}</p> }
+                      </div>
+                    }
+                    @if (submission.answer) {
+                      <p class="submission-answer-text"><strong>Your submitted answer:</strong> {{ submission.answer }}</p>
+                    }
                     @if (submission.attachment; as attachment) {
                       <div class="submission-attachment-row">
                         <span>Attached file: <strong>{{ attachment.original_name }}</strong>@if (attachment.size_bytes !== null) { ({{ formatFileSize(attachment.size_bytes) }}) }</span>
@@ -76,9 +173,9 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                 </div>
               }
               @if (cardFeedback()[item.id]; as feedback) { <p class="notice" [class.error]="feedback.tone === 'error'" [class.success]="feedback.tone === 'success'" [attr.role]="feedback.tone === 'error' ? 'alert' : 'status'">{{ feedback.message }}</p> }
-              @if (item.status === 'published' && !isGraded(item)) {
+              @if (canStudentSubmit(item)) {
                 <form class="form-grid submission-form" (ngSubmit)="submit(item, fileInput)">
-                  <label class="wide">Your answer
+                  <label class="wide">{{ ownSubmission(item) ? 'Update your answer' : 'Your answer' }}
                     <textarea [name]="'answer-' + item.id" rows="4" [(ngModel)]="answers[item.id]" maxlength="50000" placeholder="Write your answer here, or attach a file below (or both)" [disabled]="submitting()[item.id] ?? false"></textarea>
                   </label>
                   <div class="wide submission-file-box">
@@ -111,9 +208,11 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                     }
                   </div>
                   <div class="wide form-actions">
-                    <button type="submit" [disabled]="submitting()[item.id] ?? false">{{ submitting()[item.id] ? 'Submitting…' : 'Submit answer' }}</button>
+                    <button type="submit" [disabled]="submitting()[item.id] ?? false">{{ submitting()[item.id] ? 'Submitting…' : (ownSubmission(item) ? 'Update submission' : 'Submit answer') }}</button>
                   </div>
                 </form>
+              } @else if (item.status === 'published' && ownSubmission(item) && !isGraded(item) && isDuePassed(item)) {
+                <p class="help">The due date has passed, so your submitted work is locked while awaiting grading.</p>
               }
             }
             @if (isDirector() && item.submissions?.length) {
@@ -121,7 +220,7 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                 <p class="help"><strong>Submissions ({{ item.submissions?.length }})</strong></p>
                 @for (submission of item.submissions ?? []; track submission.id) {
                   <div class="submission-attachment-row">
-                    <span>{{ submission.student.name }} ({{ submission.student.registration_number }}) · {{ submission.status }}@if (submission.attachment) { · {{ submission.attachment.original_name }} }</span>
+                    <span>{{ submission.student.name }} ({{ submission.student.registration_number }}) · {{ statusLabel(submission.status) }}@if (submission.attachment) { · {{ submission.attachment.original_name }} }</span>
                     @if (submission.attachment) {
                       <button type="button" class="secondary" (click)="downloadAttachment(item, submission, 'page')" [disabled]="downloadingSubmissionId() === submission.id">
                         {{ downloadingSubmissionId() === submission.id ? 'Downloading…' : 'Download attachment' }}
@@ -131,29 +230,111 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                 }
               </div>
             }
-            @if (isParent()) { @for (submission of item.submissions ?? []; track submission.id) { <p class="help">{{ submission.student.name }}: {{ submission.status }}@if (submission.attachment) { · File: {{ submission.attachment.original_name }} }@if (submission.score !== null) { · Score {{ submission.score }} }@if (submission.feedback) { · {{ submission.feedback }} }</p> } }
+            @if (isParent()) {
+              @if (item.submissions?.length) {
+                @for (submission of item.submissions ?? []; track submission.id) {
+                  <div class="submission-attachment-row">
+                    <span>
+                      <strong>{{ submission.student.name }}</strong>: {{ statusLabel(submission.status) }}
+                      @if (submission.attachment) { · Submitted file: {{ submission.attachment.original_name }} }
+                      @if (submission.score !== null) { · Grade {{ submission.score }}@if (item.maximum_score) { / {{ item.maximum_score }} } }
+                      @if (submission.feedback) { · {{ submission.feedback }} }
+                    </span>
+                    @if (submission.attachment) {
+                      <button type="button" class="secondary" (click)="downloadAttachment(item, submission, 'card')" [disabled]="downloadingSubmissionId() === submission.id">
+                        {{ downloadingSubmissionId() === submission.id ? 'Downloading…' : 'Download submission' }}
+                      </button>
+                    }
+                  </div>
+                }
+              } @else {
+                <p class="help">No student submission recorded yet.</p>
+              }
+            }
           </article>
         }
       </section>
 
-      @if (selectedForGrading(); as selected) { <section class="panel"><h2>Submissions · {{ selected.title }}</h2>
-        @if (gradingError()) { <p class="notice error" role="alert">{{ gradingError() }}</p> }
-        @if (gradingNotice()) { <p class="notice success" role="status">{{ gradingNotice() }}</p> }
-        @if (!submissions().length) { <p class="empty">No submissions have been received.</p> }
-        @for (submission of submissions(); track submission.id) { <article class="panel submission-card"><h3>{{ submission.student.name }} · {{ submission.student.registration_number }}</h3>
-          @if (submission.answer) { <p>{{ submission.answer }}</p> } @else { <p class="help">No written text provided — review the attached file below.</p> }
-          @if (submission.attachment; as attachment) {
-            <div class="submission-attachment-row">
-              <span>Attachment: <strong>{{ attachment.original_name }}</strong>@if (attachment.size_bytes !== null) { ({{ formatFileSize(attachment.size_bytes) }}) }</span>
-              <button type="button" class="secondary" (click)="downloadAttachment(selected, submission, 'grading')" [disabled]="downloadingSubmissionId() === submission.id">
-                {{ downloadingSubmissionId() === submission.id ? 'Downloading…' : 'Download attachment' }}
-              </button>
+      @if (isTeacher() && selectedForGrading(); as selected) {
+        <section class="panel" id="teacher-submissions-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Student work & grading</p>
+              <h2>Submissions · {{ selected.title }}</h2>
             </div>
+            <div class="card-actions">
+              <button type="button" class="secondary" (click)="loadSubmissions(selected, true)" [disabled]="submissionsLoading()">{{ submissionsLoading() ? 'Refreshing…' : 'Refresh submissions' }}</button>
+              <button type="button" class="secondary" (click)="closeSubmissionsPanel()">Close</button>
+            </div>
+          </div>
+          @if (submissionsLoading()) { <p role="status">Loading student submissions…</p> }
+          @if (gradingError()) { <p class="notice error" role="alert">{{ gradingError() }}</p> }
+          @if (gradingNotice()) { <p class="notice success" role="status">{{ gradingNotice() }}</p> }
+          @if (!submissionsLoading() && !submissions().length && !gradingError()) {
+            <p class="empty">No submissions have been received for this assignment yet.</p>
           }
-          <p class="help">{{ submission.submitted_at | date:'medium' }} · {{ submission.status }}</p>
-          <form class="form-grid" (ngSubmit)="grade(selected, submission)"><label>Score<input type="number" min="0" step="0.01" [name]="'score-' + submission.id" [(ngModel)]="grades[submission.id].score"></label><label class="wide">Feedback<textarea rows="2" [name]="'feedback-' + submission.id" [(ngModel)]="grades[submission.id].feedback"></textarea></label><button type="submit">Save feedback</button></form>
-        </article> }
-      </section> }
+          @for (submission of submissions(); track submission.id) {
+            <article class="panel submission-card">
+              <div class="panel-heading">
+                <div>
+                  <h3>{{ submission.student.name }} · {{ submission.student.registration_number }}</h3>
+                  <p class="help">
+                    Submitted {{ submission.submitted_at | date:'medium' }}
+                    @if (submission.graded_at) { · Graded {{ submission.graded_at | date:'medium' }} }
+                  </p>
+                </div>
+                <span class="status" [attr.data-tone]="submission.status === 'graded' ? 'ok' : (submission.status === 'late' ? 'warn' : 'info')">{{ statusLabel(submission.status) }}</span>
+              </div>
+              @if (submission.answer) {
+                <div class="submission-text-answer">
+                  <p class="help"><strong>Submitted answer</strong></p>
+                  <p>{{ submission.answer }}</p>
+                </div>
+              } @else {
+                <p class="help">No written text provided — review the attached file below.</p>
+              }
+              @if (submission.attachment; as attachment) {
+                <div class="submission-attachment-row">
+                  <span>Attachment: <strong>{{ attachment.original_name }}</strong>@if (attachment.size_bytes !== null) { ({{ formatFileSize(attachment.size_bytes) }}) }</span>
+                  <button type="button" class="secondary" (click)="downloadAttachment(selected, submission, 'grading')" [disabled]="downloadingSubmissionId() === submission.id">
+                    {{ downloadingSubmissionId() === submission.id ? 'Downloading…' : 'Download attachment' }}
+                  </button>
+                </div>
+              }
+              <form class="form-grid" (ngSubmit)="grade(selected, submission)">
+                <label>
+                  Score@if (selected.maximum_score) { (0–{{ selected.maximum_score }}) }
+                  <input
+                    type="number"
+                    min="0"
+                    [max]="selected.maximum_score ?? null"
+                    step="0.01"
+                    [name]="'score-' + submission.id"
+                    [(ngModel)]="grades[submission.id].score"
+                    [disabled]="gradingSubmissionId() === submission.id"
+                  >
+                </label>
+                <label class="wide">
+                  Feedback
+                  <textarea
+                    rows="2"
+                    [name]="'feedback-' + submission.id"
+                    [(ngModel)]="grades[submission.id].feedback"
+                    maxlength="10000"
+                    [disabled]="gradingSubmissionId() === submission.id"
+                    placeholder="Optional written feedback for the student"
+                  ></textarea>
+                </label>
+                <div class="wide form-actions">
+                  <button type="submit" [disabled]="gradingSubmissionId() === submission.id">
+                    {{ gradingSubmissionId() === submission.id ? 'Saving grade…' : (submission.status === 'graded' ? 'Update grade & feedback' : 'Save grade & feedback') }}
+                  </button>
+                </div>
+              </form>
+            </article>
+          }
+        </section>
+      }
     </main>
   `,
   styleUrl: '../students/student-operations.component.scss',
@@ -174,6 +355,13 @@ export class AssignmentWorkspaceComponent {
   readonly selectedForGrading = signal<AssignmentView | null>(null);
   readonly editingId = signal<number | null>(null);
   readonly busy = signal(false);
+  readonly submissionsLoading = signal(false);
+  readonly gradingSubmissionId = signal<number | null>(null);
+  readonly savingDraft = signal(false);
+  readonly draftUploadProgress = signal(0);
+  readonly draftSelectedFile = signal<File | null>(null);
+  readonly existingDraftAttachment = signal<AssignmentAttachmentView | null>(null);
+  readonly removeDraftAttachment = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   readonly formError = signal<string | null>(null);
@@ -184,6 +372,7 @@ export class AssignmentWorkspaceComponent {
   readonly selectedFiles = signal<Record<number, File | null>>({});
   readonly submitting = signal<Record<number, boolean>>({});
   readonly uploadProgress = signal<Record<number, number>>({});
+  readonly downloadingAssignmentId = signal<number | null>(null);
   readonly downloadingSubmissionId = signal<number | null>(null);
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
   private pendingDialogAction: (() => void) | null = null;
@@ -214,7 +403,27 @@ export class AssignmentWorkspaceComponent {
     }
     this.busy.set(true);
     this.api.index({ search: this.search || undefined }).subscribe({
-      next: (response) => { this.assignments.set(response.data); this.busy.set(false); },
+      next: (response) => {
+        this.assignments.set(response.data);
+        if (this.isStudent()) {
+          for (const item of response.data) {
+            const sub = this.ownSubmission(item);
+            if (sub && sub.status !== 'graded' && !(item.id in this.answers)) {
+              this.answers[item.id] = sub.answer ?? '';
+            }
+          }
+        }
+        const openAssignment = this.selectedForGrading();
+        if (this.isTeacher() && openAssignment) {
+          const freshMatch = response.data.find((item) => item.id === openAssignment.id);
+          if (freshMatch) {
+            this.loadSubmissions(freshMatch, false, false);
+          } else {
+            this.closeSubmissionsPanel();
+          }
+        }
+        this.busy.set(false);
+      },
       error: (error: unknown) => this.fail(error),
     });
   }
@@ -225,9 +434,57 @@ export class AssignmentWorkspaceComponent {
     return this.teachingAssignments().find((item) => this.key(item) === this.draft.assignmentKey);
   }
 
-  save(): void {
+  linkedChildrenLabel(item: AssignmentView): string | null {
+    const children = item.linked_children ?? [];
+    if (!children.length) return null;
+    return children.map((child) => `${child.name} (${child.registration_number})`).join(', ');
+  }
+
+  draftFileSelected(event: Event): void {
+    const input = event.target as HTMLInputElement | null;
+    const file = input?.files?.[0] ?? null;
+    if (!file) {
+      this.draftSelectedFile.set(null);
+      return;
+    }
+
+    const validationError = this.validateAttachment(file);
+    if (validationError) {
+      if (input) input.value = '';
+      this.draftSelectedFile.set(null);
+      this.formError.set(validationError);
+      return;
+    }
+
+    this.draftSelectedFile.set(file);
+    this.removeDraftAttachment.set(false);
+    this.formError.set(null);
+  }
+
+  clearDraftFile(fileInput?: HTMLInputElement): void {
+    this.draftSelectedFile.set(null);
+    if (fileInput) fileInput.value = '';
+  }
+
+  toggleRemoveDraftAttachment(): void {
+    this.removeDraftAttachment.update((current) => !current);
+  }
+
+  save(fileInput?: HTMLInputElement): void {
     const assigned = this.selectedTeachingAssignment();
-    if (!assigned) return;
+    if (!assigned) {
+      this.formError.set('Choose one of your assigned classes and subjects first.');
+      return;
+    }
+    const attachment = this.draftSelectedFile();
+    if (attachment) {
+      const validationError = this.validateAttachment(attachment);
+      if (validationError) {
+        this.formError.set(validationError);
+        return;
+      }
+    }
+
     const payload: AssignmentPayload = {
       academic_year_id: assigned.academic_year_id,
       term_id: this.draft.term_id,
@@ -238,19 +495,36 @@ export class AssignmentWorkspaceComponent {
       due_at: new Date(this.draft.due_at).toISOString(),
       maximum_score: this.draft.maximum_score === null || this.draft.maximum_score === '' ? null : Number(this.draft.maximum_score),
     };
-    this.busy.set(true);
+
+    this.savingDraft.set(true);
+    this.draftUploadProgress.set(0);
     this.formError.set(null);
     this.formNotice.set(null);
-    const request = this.editingId() ? this.api.update(this.editingId() as number, payload) : this.api.create(payload);
+
+    const request = this.editingId()
+      ? this.api.update(this.editingId() as number, payload, attachment, this.removeDraftAttachment())
+      : this.api.create(payload, attachment);
+
     request.subscribe({
-      next: () => {
-        this.busy.set(false);
-        this.formNotice.set('Assignment draft saved.');
-        this.cancelEdit();
-        this.load();
+      next: (event) => {
+        if (event.type === HttpEventType.UploadProgress) {
+          const percent = event.total ? Math.min(99, Math.round((event.loaded / event.total) * 100)) : 50;
+          this.draftUploadProgress.set(percent);
+          return;
+        }
+        if (event.type === HttpEventType.Response) {
+          this.draftUploadProgress.set(100);
+          this.savingDraft.set(false);
+          this.formNotice.set(
+            attachment ? 'Assignment draft and file saved.' : 'Assignment draft saved.',
+          );
+          this.cancelEdit(fileInput);
+          this.load();
+        }
       },
       error: (error: unknown) => {
-        this.busy.set(false);
+        this.savingDraft.set(false);
+        this.draftUploadProgress.set(0);
         this.formError.set(this.extractErrorMessage(error));
       },
     });
@@ -260,6 +534,9 @@ export class AssignmentWorkspaceComponent {
     this.editingId.set(item.id);
     this.formError.set(null);
     this.formNotice.set(null);
+    this.draftSelectedFile.set(null);
+    this.existingDraftAttachment.set(item.attachment ?? null);
+    this.removeDraftAttachment.set(false);
     this.draft = {
       assignmentKey: String(item.teacher_assignment_id),
       term_id: item.term_id,
@@ -270,7 +547,15 @@ export class AssignmentWorkspaceComponent {
     };
   }
 
-  cancelEdit(): void { this.editingId.set(null); this.draft = this.emptyDraft(); }
+  cancelEdit(fileInput?: HTMLInputElement): void {
+    this.editingId.set(null);
+    this.draft = this.emptyDraft();
+    this.draftSelectedFile.set(null);
+    this.existingDraftAttachment.set(null);
+    this.removeDraftAttachment.set(false);
+    this.draftUploadProgress.set(0);
+    if (fileInput) fileInput.value = '';
+  }
 
   publish(item: AssignmentView): void {
     this.activeDialog.set({
@@ -334,6 +619,36 @@ export class AssignmentWorkspaceComponent {
   closeDialog(): void {
     this.activeDialog.set(null);
     this.pendingDialogAction = null;
+  }
+
+  downloadAssignmentAttachment(assignment: AssignmentView): void {
+    const attachment = assignment.attachment;
+    if (!attachment) return;
+    this.downloadingAssignmentId.set(assignment.id);
+    this.cardFeedback.update((prev) => {
+      const next = { ...prev };
+      delete next[assignment.id];
+      return next;
+    });
+
+    this.api.downloadAssignmentAttachment(assignment.id).subscribe({
+      next: (blob) => {
+        const objectUrl = URL.createObjectURL(blob);
+        const link = window.document.createElement('a');
+        link.href = objectUrl;
+        link.download = attachment.original_name;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        this.downloadingAssignmentId.set(null);
+      },
+      error: (error: unknown) => {
+        this.downloadingAssignmentId.set(null);
+        this.cardFeedback.update((prev) => ({
+          ...prev,
+          [assignment.id]: { tone: 'error', message: this.extractErrorMessage(error) },
+        }));
+      },
+    });
   }
 
   fileSelected(assignmentId: number, event: Event): void {
@@ -405,7 +720,7 @@ export class AssignmentWorkspaceComponent {
             ? (answer ? 'Answer and file uploaded successfully.' : 'File submitted successfully.')
             : 'Answer submitted.';
           this.cardFeedback.update((prev) => ({ ...prev, [item.id]: { tone: 'success', message } }));
-          this.answers[item.id] = '';
+          this.answers[item.id] = event.body?.data?.answer ?? answer;
           this.clearSelectedFile(item.id, fileInput);
           this.load();
         }
@@ -472,34 +787,111 @@ export class AssignmentWorkspaceComponent {
 
   ownSubmission(item: AssignmentView): AssignmentSubmissionView | undefined { return item.submissions?.[0]; }
   isGraded(item: AssignmentView): boolean { return this.ownSubmission(item)?.status === 'graded'; }
+  isDuePassed(item: AssignmentView): boolean { return Boolean(item.due_at) && Date.parse(item.due_at) < Date.now(); }
+  canStudentSubmit(item: AssignmentView): boolean {
+    if (item.status !== 'published' || this.isGraded(item)) return false;
+    return !(this.ownSubmission(item) !== undefined && this.isDuePassed(item));
+  }
 
-  loadSubmissions(item: AssignmentView): void {
-    this.selectedForGrading.set(item);
+  statusLabel(status: string): string {
+    return status ? status.charAt(0).toUpperCase() + status.slice(1) : status;
+  }
+
+  submissionSummaryText(item: AssignmentView): string {
+    if (item.status === 'draft') {
+      return 'Draft — hidden from students and parents until published.';
+    }
+    const list = item.submissions ?? [];
+    if (list.length === 0) {
+      return '0 submissions received yet.';
+    }
+    const gradedCount = list.filter((sub) => sub.status === 'graded').length;
+    const pendingCount = list.length - gradedCount;
+    return `${list.length} submission${list.length === 1 ? '' : 's'} · ${gradedCount} graded, ${pendingCount} awaiting review`;
+  }
+
+  closeSubmissionsPanel(): void {
+    this.selectedForGrading.set(null);
+    this.submissions.set([]);
     this.gradingError.set(null);
     this.gradingNotice.set(null);
+  }
+
+  loadSubmissions(item: AssignmentView, clearFeedback = true, scrollIntoView = false): void {
+    this.selectedForGrading.set(item);
+    this.submissions.set([]);
+    this.submissionsLoading.set(true);
+    if (clearFeedback) {
+      this.gradingError.set(null);
+      this.gradingNotice.set(null);
+    }
+    if (scrollIntoView && typeof document !== 'undefined') {
+      setTimeout(() => document.getElementById('teacher-submissions-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+    }
     this.api.submissions(item.id).subscribe({
       next: (response) => {
+        if (this.selectedForGrading()?.id !== item.id) return;
+        this.submissionsLoading.set(false);
         this.submissions.set(response.data);
         this.grades = Object.fromEntries(response.data.map((submission) => [submission.id, {
           score: submission.score === null ? null : Number(submission.score),
           feedback: submission.feedback ?? '',
         }]));
       },
-      error: (error: unknown) => this.gradingError.set(this.extractErrorMessage(error)),
+      error: (error: unknown) => {
+        if (this.selectedForGrading()?.id !== item.id) return;
+        this.submissionsLoading.set(false);
+        this.gradingError.set(this.extractErrorMessage(error));
+      },
     });
   }
 
   grade(item: AssignmentView, submission: AssignmentSubmissionView): void {
     const grade = this.grades[submission.id];
+    const score = grade?.score === undefined || grade?.score === null || String(grade.score).trim() === ''
+      ? null
+      : Number(grade.score);
+    const feedback = (grade?.feedback ?? '').trim() || null;
+
     this.gradingError.set(null);
     this.gradingNotice.set(null);
-    this.api.grade(item.id, submission.id, grade.score, grade.feedback || null).subscribe({
-      next: () => {
-        this.gradingNotice.set('Feedback saved.');
-        this.loadSubmissions(item);
-        this.load();
+
+    if (score === null && feedback === null) {
+      this.gradingError.set('Enter a score or feedback before saving the grade.');
+      return;
+    }
+    if (score !== null && (!Number.isFinite(score) || score < 0)) {
+      this.gradingError.set('Score must be zero or greater.');
+      return;
+    }
+    if (score !== null && item.maximum_score !== null && score > Number(item.maximum_score)) {
+      this.gradingError.set(`Score cannot exceed maximum ${item.maximum_score}.`);
+      return;
+    }
+
+    this.gradingSubmissionId.set(submission.id);
+    this.api.grade(item.id, submission.id, score, feedback).subscribe({
+      next: (response) => {
+        this.gradingSubmissionId.set(null);
+        const updated = response?.data;
+        if (updated) {
+          this.submissions.update((list) => list.map((entry) => (entry.id === updated.id ? updated : entry)));
+          this.grades[updated.id] = {
+            score: updated.score === null ? null : Number(updated.score),
+            feedback: updated.feedback ?? '',
+          };
+        }
+        this.gradingNotice.set(`Grade and feedback saved for ${submission.student.name}.`);
+        this.loadSubmissions(item, false, false);
+        this.api.index({ search: this.search || undefined }).subscribe({
+          next: (listResponse) => this.assignments.set(listResponse.data),
+          error: () => { /* list already refreshed on next manual load */ },
+        });
       },
-      error: (error: unknown) => this.gradingError.set(this.extractErrorMessage(error)),
+      error: (error: unknown) => {
+        this.gradingSubmissionId.set(null);
+        this.gradingError.set(this.extractErrorMessage(error));
+      },
     });
   }
 

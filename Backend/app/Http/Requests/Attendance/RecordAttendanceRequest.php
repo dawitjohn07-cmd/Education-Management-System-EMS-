@@ -83,6 +83,15 @@ class RecordAttendanceRequest extends FormRequest
         ];
     }
 
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'section_id.unique' => 'An attendance session has already been recorded for this section, date, and session type.',
+            'attendance_date.before_or_equal' => 'Attendance cannot be recorded for a future date.',
+        ];
+    }
+
     /** @return array<int, callable(Validator): void> */
     public function after(): array
     {

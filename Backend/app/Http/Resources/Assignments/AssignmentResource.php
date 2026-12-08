@@ -30,10 +30,19 @@ class AssignmentResource extends JsonResource
             'created_by' => $this->created_by,
             'title' => $this->title,
             'instructions' => $this->instructions,
+            'attachment' => $this->attachment_storage_path === null ? null : [
+                'original_name' => $this->attachment_original_name,
+                'mime_type' => $this->attachment_mime_type,
+                'size_bytes' => $this->attachment_size_bytes === null ? null : (int) $this->attachment_size_bytes,
+            ],
             'due_at' => $this->due_at?->toIso8601String(),
             'maximum_score' => $this->maximum_score,
             'status' => $this->status,
             'published_at' => $this->published_at?->toIso8601String(),
+            'linked_children' => $this->when(
+                array_key_exists('linked_children', $this->resource->getAttributes()),
+                fn () => $this->resource->getAttribute('linked_children'),
+            ),
             'submissions' => $this->whenLoaded('submissions', fn (): array => AssignmentSubmissionResource::collection($this->submissions)->resolve($request)),
         ];
     }

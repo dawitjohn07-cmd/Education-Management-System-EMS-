@@ -2,10 +2,14 @@
 
 namespace Tests\Feature\Assignments;
 
+use App\Models\Assignment;
 use App\Models\AssignmentSubmission;
 use App\Models\ClassSubject;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Models\Student;
+use App\Models\StudentEnrollment;
+use App\Models\StudentParent;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -362,6 +366,448 @@ class AssignmentWorkflowTest extends TestCase
         $this->app['auth']->forgetGuards();
         $this->getJson("/api/assignments/{$assignmentId}/submissions/{$submissionId}/attachment")
             ->assertUnauthorized();
+    }
+
+    public function test_teacher_can_attach_replace_and_publish_private_assignment_files_only_for_assigned_classes(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $classSubject = ClassSubject::query()->where('section_id', $scenario['section']->id)->firstOrFail();
+        $teacherAssignment = $scenario['teacher']->assignments()->where('class_subject_id', $classSubject->id)->firstOrFail();
+
+        $studentUser = User::factory()->create();
+        $this->assignRole($studentUser, 'student', 'Student');
+        $scenario['student']->forceFill(['user_id' => $studentUser->id])->save();
+
+        // Disallowed file type is rejected with 422 and never stored
+        $badFile = UploadedFile::fake()->create('exploit.php', 12, 'application/x-httpd-php');
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->post('/api/assignments', [
+                'academic_year_id' => $scenario['academic_year']->id,
+                'class_subject_id' => $classSubject->id,
+                'teacher_assignment_id' => $teacherAssignment->id,
+                'title' => 'Bad attachment',
+                'instructions' => 'Should fail validation.',
+                'due_at' => now()->addDay()->toIso8601String(),
+                'attachment' => $badFile,
+            ], ['Accept' => 'application/json'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['attachment']);
+
+        // Oversized file (> 10 MB) is rejected
+        $hugeFile = UploadedFile::fake()->create('huge-worksheet.pdf', 11000, 'application/pdf');
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->post('/api/assignments', [
+                'academic_year_id' => $scenario['academic_year']->id,
+                'class_subject_id' => $classSubject->id,
+                'teacher_assignment_id' => $teacherAssignment->id,
+                'title' => 'Huge attachment',
+                'instructions' => 'Should fail size validation.',
+                'due_at' => now()->addDay()->toIso8601String(),
+                'attachment' => $hugeFile,
+            ], ['Accept' => 'application/json'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['attachment']);
+        $this->assertSame([], Storage::disk('local')->allFiles());
+
+        // Another school's teacher cannot create an assignment for this class/subject
+        $this->actingAs($otherSchool['teacher_user'], 'sanctum')
+            ->post('/api/assignments', [
+                'academic_year_id' => $scenario['academic_year']->id,
+                'class_subject_id' => $classSubject->id,
+                'teacher_assignment_id' => $teacherAssignment->id,
+                'title' => 'Hijacked class',
+                'instructions' => 'Should be denied.',
+                'due_at' => now()->addDay()->toIso8601String(),
+                'attachment' => UploadedFile::fake()->create('worksheet.pdf', 30, 'application/pdf'),
+            ], ['Accept' => 'application/json'])
+            ->assertNotFound();
+        $this->assertSame([], Storage::disk('local')->allFiles());
+
+        // Assigned teacher creates a draft with a private PDF attachment (client-supplied school/status ignored)
+        $firstPdf = UploadedFile::fake()->create('chapter-4-worksheet.pdf', 80, 'application/pdf');
+        $draftResponse = $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->post('/api/assignments', [
+                'academic_year_id' => $scenario['academic_year']->id,
+                'term_id' => null,
+                'class_subject_id' => $classSubject->id,
+                'teacher_assignment_id' => $teacherAssignment->id,
+                'school_id' => $otherSchool['school']->id,
+                'status' => 'published',
+                'title' => 'Chapter 4 Worksheet',
+                'instructions' => 'Read the attached worksheet and complete questions 1-5.',
+                'due_at' => now()->addDays(2)->toIso8601String(),
+                'maximum_score' => 25,
+                'attachment' => $firstPdf,
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'draft')
+            ->assertJsonPath('data.school_id', $scenario['school']->id)
+            ->assertJsonPath('data.attachment.original_name', 'chapter-4-worksheet.pdf')
+            ->assertJsonMissingPath('data.attachment.storage_path')
+            ->assertJsonMissingPath('data.attachment.url')
+            ->assertJsonMissingPath('data.attachment.public_url');
+
+        $assignmentId = (int) $draftResponse->json('data.id');
+        $assignment = Assignment::query()->findOrFail($assignmentId);
+        $firstPath = (string) $assignment->attachment_storage_path;
+        Storage::disk('local')->assertExists($firstPath);
+        $this->assertSame([], Storage::disk('public')->allFiles());
+
+        // Draft is hidden from enrolled student and cannot be downloaded until published
+        $this->actingAs($studentUser, 'sanctum')->getJson('/api/assignments')->assertOk()->assertJsonCount(0, 'data');
+        $this->actingAs($studentUser, 'sanctum')->get("/api/assignments/{$assignmentId}/attachment")->assertForbidden();
+        $this->actingAs($otherSchool['teacher_user'], 'sanctum')->get("/api/assignments/{$assignmentId}/attachment")->assertForbidden();
+
+        // Owning teacher can download draft attachment
+        $teacherDownload = $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->get("/api/assignments/{$assignmentId}/attachment");
+        $teacherDownload->assertOk();
+        $teacherDownload->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertStringContainsString('chapter-4-worksheet.pdf', (string) $teacherDownload->headers->get('content-disposition'));
+
+        // Owning teacher replaces draft attachment cleanly via multipart PUT override
+        $revisedPdf = UploadedFile::fake()->create('chapter-4-revised.pdf', 95, 'application/pdf');
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->post("/api/assignments/{$assignmentId}", [
+                '_method' => 'PUT',
+                'academic_year_id' => $scenario['academic_year']->id,
+                'class_subject_id' => $classSubject->id,
+                'teacher_assignment_id' => $teacherAssignment->id,
+                'title' => 'Chapter 4 Worksheet (Revised)',
+                'instructions' => 'Use the revised worksheet attached.',
+                'due_at' => now()->addDays(2)->toIso8601String(),
+                'maximum_score' => 25,
+                'attachment' => $revisedPdf,
+            ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.attachment.original_name', 'chapter-4-revised.pdf');
+
+        $assignment->refresh();
+        $secondPath = (string) $assignment->attachment_storage_path;
+        $this->assertNotSame($firstPath, $secondPath);
+        Storage::disk('local')->assertMissing($firstPath);
+        Storage::disk('local')->assertExists($secondPath);
+
+        // Publish assignment -> enrolled student can now see and download it, and submit work
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/publish")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'published');
+
+        $this->actingAs($studentUser, 'sanctum')
+            ->getJson('/api/assignments')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $assignmentId)
+            ->assertJsonPath('data.0.attachment.original_name', 'chapter-4-revised.pdf');
+
+        $studentDownload = $this->actingAs($studentUser, 'sanctum')
+            ->get("/api/assignments/{$assignmentId}/attachment");
+        $studentDownload->assertOk();
+        $studentDownload->assertHeader('X-Content-Type-Options', 'nosniff');
+
+        // Deleting a separate draft removes its stored private file cleanly
+        $disposableDraftId = (int) $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->post('/api/assignments', [
+                'academic_year_id' => $scenario['academic_year']->id,
+                'class_subject_id' => $classSubject->id,
+                'teacher_assignment_id' => $teacherAssignment->id,
+                'title' => 'Disposable draft',
+                'instructions' => 'Will be deleted.',
+                'due_at' => now()->addDays(3)->toIso8601String(),
+                'attachment' => UploadedFile::fake()->create('temp-notes.txt', 10, 'text/plain'),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->json('data.id');
+        $disposablePath = (string) Assignment::query()->findOrFail($disposableDraftId)->attachment_storage_path;
+        Storage::disk('local')->assertExists($disposablePath);
+
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->deleteJson("/api/assignments/{$disposableDraftId}")
+            ->assertOk();
+        Storage::disk('local')->assertMissing($disposablePath);
+    }
+
+    public function test_parent_has_read_only_linked_child_scoped_access_and_cross_school_access_is_denied(): void
+    {
+        Storage::fake('local');
+
+        $schoolOne = $this->createAttendanceScenario();
+        $schoolTwo = $this->createAttendanceScenario();
+
+        // Link Parent 1 to Student 1 (School 1) and Parent 2 to Student 2 (School 2)
+        $parentOneUser = User::factory()->create();
+        $this->assignRole($parentOneUser, 'parent', 'Parent');
+        $parentOne = StudentParent::query()->create([
+            'user_id' => $parentOneUser->id,
+            'first_name' => 'Almaz',
+            'last_name' => 'Bekele',
+            'phone' => '0911000001',
+        ]);
+        $parentOne->students()->attach($schoolOne['student']->id, ['relationship' => 'mother']);
+
+        $parentTwoUser = User::factory()->create();
+        $this->assignRole($parentTwoUser, 'parent', 'Parent');
+        $parentTwo = StudentParent::query()->create([
+            'user_id' => $parentTwoUser->id,
+            'first_name' => 'Kebede',
+            'last_name' => 'Tadesse',
+            'phone' => '0911000002',
+        ]);
+        $parentTwo->students()->attach($schoolTwo['student']->id, ['relationship' => 'father']);
+
+        $studentOneUser = User::factory()->create();
+        $this->assignRole($studentOneUser, 'student', 'Student');
+        $schoolOne['student']->forceFill(['user_id' => $studentOneUser->id])->save();
+
+        // School 1: one draft (with file) + one published (with file)
+        $csOne = ClassSubject::query()->where('section_id', $schoolOne['section']->id)->firstOrFail();
+        $taOne = $schoolOne['teacher']->assignments()->where('class_subject_id', $csOne->id)->firstOrFail();
+
+        $draftOneId = (int) $this->actingAs($schoolOne['teacher_user'], 'sanctum')
+            ->post('/api/assignments', [
+                'academic_year_id' => $schoolOne['academic_year']->id,
+                'class_subject_id' => $csOne->id,
+                'teacher_assignment_id' => $taOne->id,
+                'title' => 'School 1 Unpublished Draft',
+                'instructions' => 'Draft instructions.',
+                'due_at' => now()->addDays(2)->toIso8601String(),
+                'attachment' => UploadedFile::fake()->create('draft-secret.pdf', 30, 'application/pdf'),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->json('data.id');
+
+        $publishedOneId = (int) $this->actingAs($schoolOne['teacher_user'], 'sanctum')
+            ->post('/api/assignments', [
+                'academic_year_id' => $schoolOne['academic_year']->id,
+                'class_subject_id' => $csOne->id,
+                'teacher_assignment_id' => $taOne->id,
+                'title' => 'School 1 Published Lab',
+                'instructions' => 'Complete the lab guide.',
+                'due_at' => now()->addDays(2)->toIso8601String(),
+                'maximum_score' => 20,
+                'attachment' => UploadedFile::fake()->create('lab-guide.pdf', 40, 'application/pdf'),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->json('data.id');
+        $this->actingAs($schoolOne['teacher_user'], 'sanctum')->postJson("/api/assignments/{$publishedOneId}/publish")->assertOk();
+
+        // School 2: one published (with file)
+        $csTwo = ClassSubject::query()->where('section_id', $schoolTwo['section']->id)->firstOrFail();
+        $taTwo = $schoolTwo['teacher']->assignments()->where('class_subject_id', $csTwo->id)->firstOrFail();
+
+        $publishedTwoId = (int) $this->actingAs($schoolTwo['teacher_user'], 'sanctum')
+            ->post('/api/assignments', [
+                'academic_year_id' => $schoolTwo['academic_year']->id,
+                'class_subject_id' => $csTwo->id,
+                'teacher_assignment_id' => $taTwo->id,
+                'title' => 'School 2 Published Essay',
+                'instructions' => 'Write an essay.',
+                'due_at' => now()->addDays(2)->toIso8601String(),
+                'attachment' => UploadedFile::fake()->create('school2-essay.pdf', 35, 'application/pdf'),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->json('data.id');
+        $this->actingAs($schoolTwo['teacher_user'], 'sanctum')->postJson("/api/assignments/{$publishedTwoId}/publish")->assertOk();
+
+        // Student 1 submits a file to School 1 published assignment
+        $submissionOneId = (int) $this->actingAs($studentOneUser, 'sanctum')
+            ->post("/api/assignments/{$publishedOneId}/submissions", [
+                'answer' => 'Completed lab guide.',
+                'attachment' => UploadedFile::fake()->create('student1-lab.pdf', 25, 'application/pdf'),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->json('data.id');
+
+        // Parent 1 sees ONLY School 1 published assignment, with linked_children metadata
+        $parentOneList = $this->actingAs($parentOneUser, 'sanctum')
+            ->getJson('/api/assignments')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $publishedOneId)
+            ->assertJsonPath('data.0.attachment.original_name', 'lab-guide.pdf')
+            ->assertJsonPath('data.0.linked_children.0.id', $schoolOne['student']->id)
+            ->assertJsonPath('data.0.linked_children.0.registration_number', $schoolOne['student']->registration_number);
+        $this->assertNotEmpty($parentOneList->json('data.0.linked_children.0.name'));
+
+        // Parent 1 passing another school_id or section_id cannot bypass scoping
+        $this->actingAs($parentOneUser, 'sanctum')
+            ->getJson('/api/assignments?school_id='.$schoolTwo['school']->id.'&section_id='.$schoolTwo['section']->id)
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+
+        // Parent 1 passing an unlinked student_id is denied (403)
+        $this->actingAs($parentOneUser, 'sanctum')
+            ->getJson('/api/assignments?student_id='.$schoolTwo['student']->id)
+            ->assertForbidden();
+
+        // Parent 1 can download linked child's published assignment file and linked child's submission file
+        $this->actingAs($parentOneUser, 'sanctum')->get("/api/assignments/{$publishedOneId}/attachment")->assertOk();
+        $this->actingAs($parentOneUser, 'sanctum')->get("/api/assignments/{$publishedOneId}/submissions/{$submissionOneId}/attachment")->assertOk();
+
+        // Parent 1 cannot download draft file or cross-school published file
+        $this->actingAs($parentOneUser, 'sanctum')->get("/api/assignments/{$draftOneId}/attachment")->assertForbidden();
+        $this->actingAs($parentOneUser, 'sanctum')->get("/api/assignments/{$publishedTwoId}/attachment")->assertForbidden();
+
+        // Parent 2 (unlinked, cross-school) cannot download School 1 assignment or Student 1 submission
+        $this->actingAs($parentTwoUser, 'sanctum')->get("/api/assignments/{$publishedOneId}/attachment")->assertForbidden();
+        $this->actingAs($parentTwoUser, 'sanctum')->get("/api/assignments/{$publishedOneId}/submissions/{$submissionOneId}/attachment")->assertForbidden();
+
+        // Student 1 cannot download cross-school published assignment file
+        $this->actingAs($studentOneUser, 'sanctum')->get("/api/assignments/{$publishedTwoId}/attachment")->assertForbidden();
+
+        // Parent 1 is strictly read-only: denied create, edit, publish, delete, submit, view all submissions, grade
+        $mutationPayload = [
+            'academic_year_id' => $schoolOne['academic_year']->id,
+            'class_subject_id' => $csOne->id,
+            'teacher_assignment_id' => $taOne->id,
+            'title' => 'Parent unauthorized write',
+            'instructions' => 'Must be forbidden.',
+            'due_at' => now()->addDay()->toIso8601String(),
+        ];
+        $this->actingAs($parentOneUser, 'sanctum')->postJson('/api/assignments', $mutationPayload)->assertForbidden();
+        $this->actingAs($parentOneUser, 'sanctum')->putJson("/api/assignments/{$draftOneId}", $mutationPayload)->assertForbidden();
+        $this->actingAs($parentOneUser, 'sanctum')->postJson("/api/assignments/{$draftOneId}/publish")->assertForbidden();
+        $this->actingAs($parentOneUser, 'sanctum')->deleteJson("/api/assignments/{$draftOneId}")->assertForbidden();
+        $this->actingAs($parentOneUser, 'sanctum')->postJson("/api/assignments/{$publishedOneId}/submissions", ['answer' => 'Parent submit'])->assertForbidden();
+        $this->actingAs($parentOneUser, 'sanctum')->getJson("/api/assignments/{$publishedOneId}/submissions")->assertForbidden();
+        $this->actingAs($parentOneUser, 'sanctum')->postJson("/api/assignments/{$publishedOneId}/submissions/{$submissionOneId}/grade", ['score' => 20])->assertForbidden();
+    }
+
+    public function test_teacher_receives_reviews_grades_and_student_views_only_own_grade_while_unrelated_users_are_denied(): void
+    {
+        Storage::fake('local');
+
+        $scenario = $this->createAttendanceScenario();
+        $otherTeacherScenario = $this->createAttendanceScenario();
+        $assignmentId = $this->createPublishedAssignment($scenario);
+
+        // Two students actively enrolled in the SAME assigned section
+        $studentAUser = User::factory()->create();
+        $this->assignRole($studentAUser, 'student', 'Student');
+        $scenario['student']->forceFill(['user_id' => $studentAUser->id])->save();
+
+        $studentB = Student::factory()->for($scenario['school'])->create([
+            'first_name' => 'Second',
+            'last_name' => 'Learner',
+        ]);
+        StudentEnrollment::factory()
+            ->for($studentB)
+            ->for($scenario['academic_year'])
+            ->for($scenario['section']->schoolClass, 'schoolClass')
+            ->for($scenario['section'])
+            ->create(['status' => 'active']);
+        $studentBUser = User::factory()->create();
+        $this->assignRole($studentBUser, 'student', 'Student');
+        $studentB->forceFill(['user_id' => $studentBUser->id])->save();
+
+        // Student A submits answer + file
+        $subAId = (int) $this->actingAs($studentAUser, 'sanctum')
+            ->post("/api/assignments/{$assignmentId}/submissions", [
+                'answer' => 'Student A algorithm explanation',
+                'attachment' => UploadedFile::fake()->create('student-a.pdf', 30, 'application/pdf'),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->json('data.id');
+
+        // Student B submits text only
+        $subBId = (int) $this->actingAs($studentBUser, 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/submissions", [
+                'answer' => 'Student B alternative answer',
+            ])
+            ->assertCreated()
+            ->json('data.id');
+
+        // Assigned teacher sees BOTH submissions in list & /submissions endpoint, and can download Student A's file
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->getJson('/api/assignments')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $assignmentId)
+            ->assertJsonCount(2, 'data.0.submissions');
+
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->getJson("/api/assignments/{$assignmentId}/submissions")
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonFragment(['answer' => 'Student A algorithm explanation'])
+            ->assertJsonFragment(['answer' => 'Student B alternative answer']);
+
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->get("/api/assignments/{$assignmentId}/submissions/{$subAId}/attachment")
+            ->assertOk()
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+        // Unrelated teacher cannot view submissions, download files, or grade
+        $this->actingAs($otherTeacherScenario['teacher_user'], 'sanctum')
+            ->getJson("/api/assignments/{$assignmentId}/submissions")
+            ->assertNotFound();
+        $this->actingAs($otherTeacherScenario['teacher_user'], 'sanctum')
+            ->get("/api/assignments/{$assignmentId}/submissions/{$subAId}/attachment")
+            ->assertForbidden();
+        $this->actingAs($otherTeacherScenario['teacher_user'], 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/submissions/{$subAId}/grade", [
+                'score' => 15,
+                'feedback' => 'Unauthorized',
+            ])
+            ->assertNotFound();
+
+        // Grading rejects empty payload, negative score, and score above maximum (20)
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/submissions/{$subAId}/grade", [])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['score']);
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/submissions/{$subAId}/grade", ['score' => -1])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['score']);
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/submissions/{$subAId}/grade", ['score' => 25])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['score']);
+
+        // Assigned teacher grades Student A's submission only
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/submissions/{$subAId}/grade", [
+                'score' => 18.5,
+                'feedback' => 'Clear proof and clean diagram.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'graded')
+            ->assertJsonPath('data.score', '18.50')
+            ->assertJsonPath('data.feedback', 'Clear proof and clean diagram.');
+
+        // Student A sees ONLY their own graded submission; Student B sees ONLY their own ungraded submission
+        $studentAResponse = $this->actingAs($studentAUser, 'sanctum')
+            ->getJson('/api/assignments')
+            ->assertOk()
+            ->assertJsonCount(1, 'data.0.submissions')
+            ->assertJsonPath('data.0.submissions.0.id', $subAId)
+            ->assertJsonPath('data.0.submissions.0.score', '18.50')
+            ->assertJsonPath('data.0.submissions.0.feedback', 'Clear proof and clean diagram.');
+        $this->assertStringNotContainsString('Student B alternative answer', $studentAResponse->getContent());
+
+        $studentBResponse = $this->actingAs($studentBUser, 'sanctum')
+            ->getJson('/api/assignments')
+            ->assertOk()
+            ->assertJsonCount(1, 'data.0.submissions')
+            ->assertJsonPath('data.0.submissions.0.id', $subBId)
+            ->assertJsonPath('data.0.submissions.0.score', null)
+            ->assertJsonPath('data.0.submissions.0.feedback', null);
+        $this->assertStringNotContainsString('Clear proof and clean diagram.', $studentBResponse->getContent());
+
+        // Students cannot access teacher submissions endpoint or grade submissions
+        $this->actingAs($studentAUser, 'sanctum')
+            ->getJson("/api/assignments/{$assignmentId}/submissions")
+            ->assertForbidden();
+        $this->actingAs($studentBUser, 'sanctum')
+            ->get("/api/assignments/{$assignmentId}/submissions/{$subAId}/attachment")
+            ->assertForbidden();
+        $this->actingAs($studentAUser, 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/submissions/{$subAId}/grade", ['score' => 20])
+            ->assertForbidden();
     }
 
     /** @param array<string, mixed> $scenario */

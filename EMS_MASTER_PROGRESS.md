@@ -620,3 +620,162 @@ Strengthened the Angular workflow test to click all three quick-action buttons, 
   - Follow-up isolation check: the assessment export test file passed by itself (**4/4 tests**), then a clean full-suite rerun passed (**8 files, 39 tests passed**). The earlier two failures were transient under the first combined run; no assessment code was changed.
   - `npm run build`: **failed** while Angular attempted Google Fonts inlining because DNS lookup for `fonts.googleapis.com` returned `ENOTFOUND`. The build is not reported as passing.
 - The browser check verified the Student workspace and Student timetable. The timetable showed all six weekdays, the right-side time column, and distinct subject-colored class cards without horizontal overflow at the observed desktop viewport (Chrome screenshot: 1272 × 675). Parent and Teacher dashboards and mobile layout were not visually rechecked during this follow-up. No backend checks were run; no backend source or database was changed.
+
+
+## Email OTP Password Reset — 2026-12-07
+
+- **Replaced reset-link password recovery with server-validated email OTP recovery** while preserving Sanctum authentication, `throttle:6,1` on public auth routes, existing mail configuration, environment files, encryption keys, and live database data (no migrations or destructive DB commands were run).
+- **Backend changes**:
+  - `Backend/app/Services/PasswordResetOtpService.php` (new): generates cryptographically secure 6-digit numeric OTPs (`random_int`), hashes codes with `Hash::make()` into existing `password_reset_tokens` (case-insensitive email lookup, normalized lowercase email key), enforces 10-minute expiration, replaces/invalidates prior codes on new requests, consumes valid codes atomically (`DB::transaction` + `lockForUpdate`) while clearing `temporary_password`, `must_change_password`, rotating `remember_token`, and invalidating existing `sessions`, enforces per-email (`3` / 10 min) and per-IP (`10` / 10 min) request rate limits plus per-email/IP verification rate limits (`5` / 15 min) and 5-strike code invalidation. Never exposes or logs OTPs.
+  - `Backend/app/Mail/PasswordResetOtpMail.php` & `Backend/resources/views/emails/password-reset-otp.blade.php` (new): sends the time-limited, single-use 6-digit verification code via the existing Laravel mail configuration.
+  - `Backend/app/Http/Controllers/Api/PasswordResetController.php` & `Backend/routes/api.php`: switched `POST /api/auth/password/forgot` to `sendCode` returning an identical generic `202` message for active, inactive, and unknown emails; switched `POST /api/auth/password/reset` to validate `email`, 6-digit `otp`, and confirmed `password` (`min:12`) on the server.
+  - `Backend/app/Providers/AppServiceProvider.php`: removed obsolete `ResetPassword::createUrlUsing()` link builder; preserved `VerifyEmail::createUrlUsing()`.
+  - `Backend/app/Services/UserDeletionService.php`: updated `password_reset_tokens` cleanup to match emails case-insensitively.
+- **Frontend changes**:
+  - `frontend/src/app/core/auth/auth.models.ts`: updated `PasswordResetSubmission` to send `otp` instead of `token`.
+  - `frontend/src/app/features/auth/password-reset.component.ts` & `account-workflows.component.scss`: replaced reset-link screens with a two-step email OTP flow (`/forgot-password` requests a code and transitions to code entry; `/reset-password` opens directly to code entry), adding inline email/6-digit OTP/12-char password/mismatch validation, loading states (`Sending code…`, `Resending code…`, `Resetting password…`), resend button, generic success messages, sign-in link after completion, and clear 422/429 error alerts.
+- **Tests & exact verification results**:
+  - Updated `Backend/tests/Feature/Auth/AuthAccountWorkflowTest.php` with focused OTP tests covering generic non-enumerating responses, hashed storage, valid single-use reset, session invalidation, reused OTP rejection, invalid/cross-account/malformed OTP rejection, expired OTP rejection, old-code invalidation on re-request, and request/verification rate limiting (`429`).
+  - Added `frontend/src/app/features/auth/password-reset.component.spec.ts` (2 tests covering request/loading/transition/validation/reset flow, invalid/expired 422 errors, resend, and 429 rate-limit feedback).
+  - Laravel Pint (`vendor/bin/pint --test` on all 7 modified/added PHP files): **PASS (7 files)**.
+  - Backend PHPUnit focused OTP + auth suite (`DB_CONNECTION=pgsql DB_DATABASE=ems_test_database php artisan test tests/Feature/Auth/AuthAccountWorkflowTest.php --filter='password_reset|public_auth_routes|user_changes_password|local_frontend_login'`): **7 passed (95 assertions)**.
+  - Backend PHPUnit full `tests/Feature/Auth` on `ems_test_database`: **17 passed, 5 failed (242 assertions)** — all OTP, auth, rate-limit, and `RoleAuthorizationMatrixTest` checks passed; the 5 failures are pre-existing unrelated `AccountManagementController` issues (`destroy()` undefined, `teacher` present in `/api/admin/accounts/options`, `InitialAccountPassword` mail not sent on admin account creation), untouched in this change.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **10 test files passed (10), 43 tests passed (43)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (exit code `0`, `0` errors, `0` warnings; initial total `327.53 kB` raw / `86.76 kB` transfer).
+
+
+## Assignment Teacher File Uploads & Parent Read-Only Scoped Access — 2026-12-07
+
+- **Extended the existing assignment workflow (no parallel workflow)** so assigned teachers can attach, replace, remove, and publish private assignment files for their assigned classes/subjects, students can view/download published assignment files and submit via the existing submission workflow, and parents have strictly read-only access to published assignments for their linked children with child identification and protected file downloads.
+- **Database migrations (non-destructive, additive only)**:
+  - `Backend/database/migrations/2026_12_07_000002_add_attachment_to_assignments_table.php` (new): added nullable `attachment_original_name`, `attachment_storage_path`, `attachment_mime_type`, and `attachment_size_bytes` columns to `assignments`.
+  - Applied `2026_12_07_000002_add_attachment_to_assignments_table` to `ems_database` and `2026_12_07_000001` + `2026_12_07_000002` to `ems_test_database` without modifying or dropping existing data.
+- **Backend changes**:
+  - `Backend/app/Models/Assignment.php` & `Backend/app/Http/Resources/Assignments/AssignmentResource.php`: added attachment fields/cast and exposed safe `attachment` metadata (never exposing `attachment_storage_path` or public URLs) plus server-derived `linked_children` metadata for parent views.
+  - `Backend/routes/api.php`: added `GET /api/assignments/{assignment}/attachment` (`assignments.attachment.download`).
+  - `Backend/app/Http/Controllers/Api/Assignments/AssignmentController.php`:
+    - Supported optional private `attachment` uploads (`local` disk under `assignments/{school_id}/{assignment_id}`, validated `pdf,doc,docx,txt,jpg,jpeg,png` up to 10 MB) in `store()` and `update()` (including `remove_attachment` and automatic cleanup of replaced/deleted draft files).
+    - Enforced teacher-only write permissions (`403` for non-teachers; assigned class/subject/school ownership checked server-side; client-supplied `school_id`/`section_id`/`status` ignored).
+    - Tightened student and parent visibility (`visibleTo`) with `students.school_id = assignments.school_id`, `students.deleted_at IS NULL`, `status = 'published'`, and server-derived `linked_children` plus optional `student_id` filtering strictly intersected with the authenticated parent's linked children (`403` on unlinked IDs).
+    - Added `downloadAssignmentAttachment()` serving private `local` files with `X-Content-Type-Options: nosniff` only to the owning teacher (draft/published), same-school director, enrolled student (published only), or linked parent (published only); extended `canDownloadSubmissionAttachment()` so linked parents can read-only download their own child's submission attachment on a published assignment.
+- **Frontend changes**:
+  - `frontend/src/app/features/assignments/assignment-api.service.ts`: switched `create()` and `update()` (using `_method=PUT`) to multipart `FormData` with upload progress events, added `downloadAssignmentAttachment()`, and typed `attachment` and `linked_children` on `AssignmentView`.
+  - `frontend/src/app/features/assignments/assignment-workspace.component.ts`: added teacher draft file picker with client-side extension/size validation, selected/existing file display, replace/remove controls, upload progress bar (`role="progressbar"`), protected `Download assignment file` button for all authorized roles, and parent `For child:` labels + read-only submission status/download without exposing any write controls.
+- **Tests & exact verification results**:
+  - Expanded `Backend/tests/Feature/Assignments/AssignmentWorkflowTest.php` (now 8 tests) and `frontend/src/app/features/assignments/assignment-workspace.component.spec.ts` (now 4 tests).
+  - Laravel Pint (`vendor/bin/pint --test`, 6 modified/new PHP files): **PASS (6 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Assignments/AssignmentWorkflowTest.php` + `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`): **9 passed (219 assertions)**.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **10 test files passed (10), 45 tests passed (45)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (exit code `0`, `0` errors, `0` warnings; initial total `327.53 kB` raw / `86.71 kB` transfer).
+
+
+## Teacher Timetable Conflict Validation & Concurrency Protection — 2026-12-07
+
+- **Hardened server-side and Record Officer form teacher-overlap validation** so the same teacher cannot be scheduled across any two classes/sections during overlapping time slots on the same academic day, while preserving valid non-overlapping times, different days, different terms, rejected-entry handling, school isolation, and existing timetable permissions (no migrations or destructive database commands were run).
+- **Backend changes**:
+  - `Backend/app/Http/Controllers/Api/Timetables/TimetableController.php`:
+    - Added explicit `where('school_id', $data['school_id'])` scoping to both section and teacher conflict checks in `assertNoConflicts()`, checking all classes/sections for the same teacher in the same academic year/overlapping term/weekday with `status != 'rejected'` and excluding `$exceptId` on update/submit/review.
+    - Returned field-level `422` validation errors on both `teacher_assignment_id` and `starts_at` naming the teacher, conflicting subject, conflicting class/section, weekday, and time window (`HH:MM–HH:MM`).
+    - Unified deterministic transaction locking (`Teacher` row lock + `Section` row lock + PostgreSQL `pg_advisory_xact_lock` on teacher/section day keys) before `Timetable::lockForUpdate()` across `store()`, `update()`, `submit()`, and approval in `review()` so concurrent requests cannot create overlapping schedules or deadlock.
+- **Frontend changes**:
+  - `frontend/src/app/features/timetables/timetable-workspace.component.ts` & `timetable-workspace.component.scss`:
+    - Added per-teacher cross-section conflict detection (`teacherConflictFor()`) across all known entries (merged on filtered loads and immediately updated on save), marking busy teachers directly in the Assigned teacher `<select>` (`Busy HH:MM–HH:MM · Grade · Class / Section`) and preferring an available teacher when switching subjects.
+    - Added field-level `.field-error` alerts beside **Assigned teacher** and **Starts at** naming the conflicting day, time, subject, and class/section, instant revalidation on every teacher/day/time/term/period/subject change, self-exclusion during edit, and deduplicated server field error extraction.
+- **Tests & exact verification results**:
+  - Expanded `Backend/tests/Feature/Timetables/TimetableWorkflowTest.php` (now 6 tests covering exact/partial/contained/enclosing cross-class overlaps, whole-year vs. term overlap, back-to-back non-overlapping times, different days, different terms, rejected entries, self-exclusion on update, conflicting updates, and cross-school isolation) and `frontend/src/app/features/timetables/timetable-workspace.spec.ts` (now 5 tests).
+  - Laravel Pint (`vendor/bin/pint --test` on `TimetableController.php` & `TimetableWorkflowTest.php`): **PASS (2 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Timetables/TimetableWorkflowTest.php` + `tests/Feature/TimetableAndStudentScopeVisibilityTest.php`): **11 passed (256 assertions)**.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **10 test files passed (10), 46 tests passed (46)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (exit code `0`, `0` errors, `0` warnings; initial total `327.53 kB` raw / `86.73 kB` transfer).
+
+
+## Student Results Table Styling, Teacher Attendance Usability & Assignment Workflow Verification — 2026-12-07
+
+- **Student Results & Assessment Tables Styling**:
+  - Updated `frontend/src/app/features/assessments/assessment-workspace.component.ts` & `assessment-workspace.component.scss` so the Student/Parent **Published results** and **Assessment marks** tables match the compact reference table styling (pale-green uppercase headers, rounded white outer container, subtle borders, pale-green school pills, pale-amber term pills, subject-color indicators via `subjectToneFor()`, percentage progress bars, and color-coded rounded-square grade badges) while keeping the **Overall published performance** summary card, columns, data, calculations, bindings, API calls, permissions, and unofficial transcript workflow unchanged.
+- **Assignments (Teacher Files, Student Submissions, Parent Read-Only)**:
+  - Verified the existing private-storage assignment workflow (`AssignmentController`, `AssignmentResource`, `AssignmentApiService`, `AssignmentWorkspaceComponent`, `AssignmentWorkflowTest`, `assignment-workspace.component.spec.ts`) across backend PHPUnit, frontend Vitest, and rendered Teacher & Parent views in headless Edge (`For child:` display, zero write forms for parents, private file picker and upload progress for teachers).
+- **Attendance (Backend Metadata & Teacher Usability Overhaul)**:
+  - `Backend/app/Http/Controllers/Api/Attendance/AttendanceSessionController.php`, `Backend/app/Http/Resources/Attendance/AttendanceSessionResource.php`, `Backend/app/Http/Requests/Attendance/RecordAttendanceRequest.php`:
+    - Eager-loaded section/class/grade/academic-year relations and added non-breaking read-only fields (`section_label`, `section`, `summary` status counts, `is_future_dated`) to `AttendanceSessionResource`.
+    - Added transactional `Section::lockForUpdate()` duplicate verification in `store()` and clear user-facing validation messages for duplicate sessions and future dates while keeping existing `AttendanceSessionPolicy` approval/edit rules intact.
+  - `frontend/src/app/features/attendance/attendance-workspace.component.ts` & new `attendance-workspace.component.scss`:
+    - Fixed the section-selection/student-loading UX bug (deduplicated assigned sections by `section_id` with academic year labels sorted newest-first, explicit `$event` selection handling, dedicated roster loading/error/retry states, and accurate empty-section messaging).
+    - Added direct student roll-call controls (default `Present`, large tactile `Present`/`Absent`/`Late`/`Excused` toggle buttons, `Mark all present`/`Mark all absent`, live student search, optional per-student notes, live status count bar), local today default with future-date blocking, automatic duplicate-session detection offering draft editing only when `status === 'draft'`, confirmation dialogs before saving/submitting, success notices, and unsaved-changes warnings (in-page dialog + `beforeunload`).
+    - Upgraded the Attendance sessions list with readable section names (replacing raw IDs), per-session `P/A/L/E` totals, `Future-dated` warning flags, section/status/type/date-range filters, newest-first ordering, and pagination controls.
+- **Tests & exact verification results**:
+  - Added backend test in `Backend/tests/Feature/Attendance/RecordAttendanceTest.php` and new frontend spec `frontend/src/app/features/attendance/attendance-workspace.component.spec.ts` (2 tests).
+  - Laravel Pint (`vendor/bin/pint --test` on 4 Attendance PHP files): **PASS (4 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Attendance`, `tests/Feature/Assignments/AssignmentWorkflowTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`): **31 passed (365 assertions)**.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **11 test files passed (11), 48 tests passed (48)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (exit code `0`, `0` errors, `0` warnings; initial total `327.59 kB` raw / `86.81 kB` transfer).
+  - Headless Edge rendered UI verification (`http://localhost:4200`, desktop `1280×900` & mobile `390×844`): verified Student `/assessments` (desktop & mobile, unchanged `.summary` card, 2 styled `.results-table` tables, `docOverflow: false`), Teacher `/attendance` (desktop & mobile, 2 active students loaded directly with crisp emerald active `Present` / white inactive buttons, live counts, readable `Grade 9 · Class 9 / A` section name, `Future-dated` flag, `P/A/L/E` totals, `docOverflow: false`), Teacher `/assignments` (desktop), and Parent `/assignments` (desktop, `For child:` present, `0` write forms).
+
+
+## Teacher Assessments & Results Workflow Upgrade — 2026-12-07
+
+- **Scope & existing architecture preserved**: Upgraded the existing Teacher **Assessments & results** workflow while preserving its green/cream visual theme, serif headings, rounded cards, sidebar, header, Student/Parent results tables and `.summary` card, Director review/publication approval gates, and Record Officer class result export. Confirmed from existing routes/models that student text/file submissions live in the separate `assignments` module (`assignment_submissions`), so no duplicate submission tables or parallel APIs were created.
+- **Backend changes**:
+  - `Backend/database/migrations/2026_12_07_000003_add_attachment_to_assessments_table.php` (applied cleanly to `ems_database` and `ems_test_database`): added nullable `attachment_original_name`, `attachment_storage_path`, `attachment_mime_type`, and `attachment_size_bytes` columns on `assessments`.
+  - `Backend/app/Models/Assessment.php`: added attachment attributes to `Fillable` and cast `attachment_size_bytes` to `integer`.
+  - `Backend/app/Http/Requests/Assessments/CreateAssessmentRequest.php` & `UpdateAssessmentRequest.php`: validated optional `attachment` (`pdf,doc,docx,txt,jpg,jpeg,png`, max 10 MB) and `remove_attachment` on draft update while preserving server-side teacher section/subject authorization and score validation (`SaveAssessmentMarksRequest`).
+  - `Backend/app/Services/Assessments/AssessmentWorkflowService.php`: added batched `attachProgress()` computing active-enrollment grading progress (`graded` vs `total`) without N+1 queries.
+  - `Backend/app/Http/Controllers/Api/Assessments/AssessmentController.php` & `Backend/routes/api.php`: stored/replaced/removed private assessment attachments on `Storage::disk('local')` inside transactions with rollback and post-commit cleanup, added authorized `GET /api/assessments/{assessment}/attachment` download endpoint (`X-Content-Type-Options: nosniff`, enforcing assigned-teacher/school-staff view policy and blocking drafts/unlinked/cross-school users while allowing enrolled students and linked parents for non-draft/published assessments), and attached grading progress + `marks.corrections`.
+  - `Backend/app/Http/Controllers/Api/Assessments/AssessmentMarksController.php`, `AssessmentReviewController.php`, `Backend/app/Http/Resources/Assessments/AssessmentResource.php`, and `Backend/app/Services/Assessments/AssessmentResultCalculator.php`: exposed safe `attachment` metadata (never `attachment_storage_path` or public URLs), `progress`, and `marks[].corrections`.
+- **Frontend changes**:
+  - `frontend/src/app/features/assessments/assessment.models.ts` & `assessment-api.service.ts`: added `AssessmentAttachment`, `AssessmentProgress`, `AssessmentMarkCorrection`, multipart `createWithProgress()` / `updateWithProgress()`, `update()`, `delete()`, `close()`, `downloadAttachment()`, and `requestCorrection()`.
+  - `frontend/src/app/features/assessments/assessment-workspace.component.ts` & `assessment-workspace.component.scss`:
+    - Added optional private resource file picker with allowed-type/size validation, live upload progress, replace/remove controls, and **Edit draft** mode on the Create assessment form.
+    - Upgraded **My work / Assessments** with search and workflow status filters, readable `Grade · Class / Section · Subject · Term` labels, clear workflow badges (`Draft`, `Open`, `Submitted for review`, `Rejected` with visible Director rejection note, `Approved`, `Published`, `Closed`), grading progress bars (`X / Y students graded`), protected file downloads, and teacher-only actions (`Edit`, `Open for grading`, `Archive`, `Enter / edit / revise marks`, `View marks & history`, `Close` when eligible — never showing Approve or Publish to teachers).
+    - Upgraded the teacher **Student marks** panel with live graded/remaining progress, student search, inline score validation (`0 <= score <= maximum_marks`), partial draft saving, unsaved-changes badge + confirmation dialog + `window:beforeunload` guard, read-only mark/change audit history, workflow history, and inline Director-reviewed **Request correction** submission for approved/published marks.
+    - Preserved Director review/publish queues and Student/Parent published results tables + `.summary` card (adding a subtle protected resource download button inside the Assessment cell when an attachment exists).
+- **Tests & exact verification results**:
+  - Expanded `Backend/tests/Feature/Assessments/AssessmentResultsWorkflowTest.php` (+3 tests) and added `frontend/src/app/features/assessments/assessment-workspace-teacher.spec.ts` (3 tests).
+  - Laravel Pint (`vendor/bin/pint --test` across all 12 modified/new PHP files): **PASS (12 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Assessments`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`): **17 passed (255 assertions)**.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **12 test files passed (12), 51 tests passed (51)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (exit code `0`, `0` errors, `0` warnings; initial total `327.64 kB` raw / `86.83 kB` transfer).
+  - Headless Edge rendered UI verification (`http://localhost:4200`, desktop `1280×900` & mobile `390×844`): verified Teacher `/assessments` (desktop, open marks & corrections panel, and mobile — file picker, side-by-side filters, `2 / 2 students graded` progress bar, readable `Grade 9 · Class 9 / A · Computer Science` scope, `Request correction` controls, `docOverflow: false`) and Student `/assessments` (unchanged `.summary` card and 2 `.results-table` tables, `docOverflow: false`).
+
+
+## Teacher Attendance Student Roster Scoping & Loading Fix — 2026-12-07
+
+- **Root causes traced (`GET /api/assessments/options` -> `GET /api/students?section_id=...`)**:
+  - `Backend/app/Models/Student.php` (`scopeVisibleTo()`): teacher visibility matched across non-active (`completed`) enrollments and correlated `students.school_id` through a 4-level subquery instead of constraining `students.school_id = $teacher->school_id` and `enrollments.status = 'active'`.
+  - `Backend/app/Http/Controllers/Api/Students/StudentController.php` (`index()`): did not verify that a teacher filtering by `section_id` is actually assigned to that section in their active school, relied on client-supplied `school_id`, and did not scope `section_id` enrollments to matching `(school_class_id, academic_year_id, status = 'active')` consistently with `RecordAttendanceRequest`.
+  - `Backend/app/Http/Controllers/Api/Assessments/AssessmentOptionsController.php` & `frontend/src/app/features/attendance/attendance-workspace.component.ts`: assigned sections lacked `academic_year_is_current` and `active_student_count`, sorted non-current/empty sections ahead of populated current-year sections (e.g., `2027-2028` or completed-only `Grade 6 / B` ahead of `2026-2027` Grades `7A`/`8A`/`9A`), gated roster loading on client-side `schoolId` (sending `school_id` from the browser), and flashed an empty prompt while assigned sections were still loading.
+- **Changes made**:
+  - `Backend/app/Models/Student.php`: tightened teacher `scopeVisibleTo()` to active enrollments in assigned sections within the teacher's school (`students.school_id = $teacher->school_id`).
+  - `Backend/app/Http/Controllers/Api/Students/StudentController.php`: enforced server-derived teacher school membership, verified active `teacher_assignments` ownership of any requested `section_id` (`404` on unassigned/cross-school sections or mismatched `school_id`), matched active enrollments to `(section_id, school_class_id, academic_year_id, status = 'active')`, and scoped eager-loaded enrollments to the requested section.
+  - `Backend/app/Http/Controllers/Api/Assessments/AssessmentOptionsController.php`: added batched `active_student_count` and `academic_year_is_current` to teacher assignment options.
+  - `frontend/src/app/features/assessments/assessment.models.ts` & `frontend/src/app/features/attendance/attendance-workspace.component.ts`: removed client-supplied `school_id` from teacher roster requests, prioritized populated current-year sections on auto-select, showed active student counts in section options, added `optionsLoading` / `optionsError` with Retry, kept empty/error states clear, and filtered mapped enrollments defensively to `status === 'active'` for the selected section.
+- **Tests & exact verification results**:
+  - Added backend test in `Backend/tests/Feature/Attendance/RecordAttendanceTest.php` and frontend test in `frontend/src/app/features/attendance/attendance-workspace.component.spec.ts`.
+  - Laravel Pint (`vendor/bin/pint --test` on all 4 modified PHP files): **PASS (4 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Attendance`, `tests/Feature/Students`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`, `tests/Feature/CrossUserWorkflowsAuditTest.php`): **60 passed (620 assertions)**.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **12 test files passed (12), 52 tests passed (52)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (`0` errors, `0` warnings; initial total `327.64 kB` raw / `86.83 kB` transfer).
+  - Live verification: headless Edge on `http://localhost:4200/attendance` confirmed `GET /api/students?section_id=281&per_page=100` (`200`, no client `school_id`), dropdown `"Grade 9 · Class 9 / A (2027-2028) · Computer Science · 2 students"`, and both active students rendered; read-only kernel check on `ems_database` confirmed `demo.teacher.math@ems-demo.test` loads all seeded active students (`10` in 7A, `10` in 8A, `11` in 9A `2026-2027`, `2` in 9A `2027-2028`, `0` in completed-only 6B) and `ydawit147@gmail.com` receives `404` for unassigned section `79`.
+
+
+## Assignment Submission, Review, and Grading Workflow Fix — 2026-12-08
+
+- **Confirmed causes diagnosed across frontend & backend**:
+  - **Teacher grading notice & submission refresh bugs (`frontend/src/app/features/assignments/assignment-workspace.component.ts`)**:
+    - `grade()` called `this.loadSubmissions(item)` right after setting `this.gradingNotice.set('Feedback saved.')`, and `loadSubmissions()` immediately reset `gradingNotice` to `null`, wiping out confirmation of saved grades.
+    - `load()` only reloaded the assignment list without refreshing an open `selectedForGrading()` submissions panel, while `loadSubmissions()` lacked a `submissionsLoading` state or clearing of stale rows when switching assignments.
+    - Teacher assignment cards did not display submission/grading counts (`X submissions · Y graded, Z awaiting review`), and `<input type="number">` lacked `[max]="selected.maximum_score"` and client-side score/empty-payload validation.
+    - Student assignment summary cards did not display their submitted `answer` text (and cleared `this.answers[item.id]` after submit) or show `submitted_at` / `graded_at` / `/ maximum_score` context.
+  - **Backend submission serialization & grading guards (`Backend/app/Http/Controllers/Api/Assignments/AssignmentController.php`)**:
+    - `index()` and `submissions()` eager-loaded `submissions.studentEnrollment.student` without guarding against soft-deleted students (which could raise a null property error in `AssignmentSubmissionResource`) or ordering submissions consistently.
+    - `grade()` allowed an empty `{ score: null, feedback: null }` payload to mark a submission `'graded'` (locking out student resubmission) and did not check the student's school/deleted status on the target enrollment.
+- **Changes made**:
+  - `Backend/app/Http/Controllers/Api/Assignments/AssignmentController.php`: guarded `index()` and `submissions()` against soft-deleted students and ordered submissions newest-first; added school/non-deleted student verification and non-empty score/feedback validation in `grade()`.
+  - `frontend/src/app/features/assignments/assignment-workspace.component.ts` & `frontend/src/app/features/students/student-operations.component.scss`: added submission summary counts and `View submissions (N)` on teacher assignment cards, dedicated `submissionsLoading` / `gradingSubmissionId` / `Refresh submissions` / `Close` controls on `#teacher-submissions-panel`, score bounds & empty-grade validation, preserved grading success notices after submission refresh, auto-refresh of open submissions panel on `load()` and `grade()`, and displayed students' submitted text answer, timestamps, and grade/feedback clearly (keeping Parents read-only).
+- **Tests & exact verification results**:
+  - Added backend test in `Backend/tests/Feature/Assignments/AssignmentWorkflowTest.php` and frontend spec in `frontend/src/app/features/assignments/assignment-workspace.component.spec.ts`.
+  - Laravel Pint (`vendor/bin/pint --test` on `AssignmentController.php` & `AssignmentWorkflowTest.php`): **PASS (2 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Assignments/AssignmentWorkflowTest.php`, `tests/Feature/CrossUserWorkflowsAuditTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`): **14 passed (394 assertions)**.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **12 test files passed (12), 53 tests passed (53)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (`0` errors, `0` warnings; initial total `327.64 kB` raw / `86.85 kB` transfer).
+  - Headless Edge rendered UI check (`http://localhost:4200/assignments`): verified Teacher (`qa.teacher@ems-demo.test`) sees `"1 submission · 0 graded, 1 awaiting review"`, `"View submissions (1)"`, opens `#teacher-submissions-panel` showing `Dawit Gebre · UGR/4343/19`, attachment `AwraTaxi_Chapter_One_Reformatted 2 (1).pdf (193.8 KB)`, `Download attachment`, `Score (0–20.00)`, `Feedback`, and `Save grade & feedback` with zero console/page errors or overflow (`docOverflow: false`), and Student (`qa.student@ems-demo.test`) sees published assignments cleanly (`docOverflow: false`).

@@ -1,3 +1,25 @@
+export interface AssessmentAttachment {
+  original_name: string;
+  mime_type: string;
+  size_bytes: number;
+}
+
+export interface AssessmentProgress {
+  graded: number;
+  total: number;
+}
+
+export interface AssessmentMarkCorrection {
+  id: number;
+  previous_marks: string;
+  requested_marks: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  review_note: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+}
+
 export interface AssessmentAssignment {
   teacher_assignment_id: number;
   class_subject_id: number;
@@ -9,6 +31,8 @@ export interface AssessmentAssignment {
   school_id: number;
   academic_year_id: number;
   academic_year: string;
+  academic_year_is_current?: boolean;
+  active_student_count?: number;
   subject_id: number;
   subject: string;
   subject_code: string | null;
@@ -32,26 +56,60 @@ export interface AssessmentMark {
   };
   marks_obtained: string | number;
   feedback: string | null;
-  changes?: Array<{ previous_marks: string; new_marks: string; reason: string | null; changed_by: string; created_at: string }>;
+  changes?: Array<{
+    id?: number;
+    previous_marks: string;
+    new_marks: string;
+    reason: string | null;
+    changed_by: string;
+    created_at: string;
+  }>;
+  corrections?: AssessmentMarkCorrection[];
 }
 
 export interface AssessmentRecord {
   id: number;
   school_id: number;
   academic_year_id: number;
-  term?: { id: number; name: string } | null;
+  academic_year?: string;
+  term?: { id: number; name: string; sequence?: number } | null;
+  school_class_id?: number;
   school_class?: { id: number; name: string; grade: string };
+  section_id?: number;
   section?: { id: number; name: string };
+  subject_id?: number;
   subject?: { id: number; name: string; code: string | null };
+  teacher_id?: number;
   teacher?: { id: number; first_name: string; last_name: string };
   title: string;
   type: string;
+  description?: string | null;
+  instructions?: string | null;
+  attachment?: AssessmentAttachment | null;
   maximum_marks: string;
   assessment_date: string | null;
+  submission_deadline?: string | null;
   status: 'draft' | 'open' | 'closed';
-  result_batch?: { status: 'draft' | 'submitted' | 'rejected' | 'approved' | 'published'; review_note: string | null } | null;
+  progress?: AssessmentProgress;
+  result_batch?: {
+    id?: number;
+    status: 'draft' | 'submitted' | 'rejected' | 'approved' | 'published';
+    revision?: number;
+    submitted_at?: string | null;
+    reviewed_at?: string | null;
+    review_note: string | null;
+    published_at?: string | null;
+  } | null;
   marks?: AssessmentMark[];
-  workflow_history?: Array<{ event: string; note: string | null; actor: string; occurred_at: string }>;
+  workflow_history?: Array<{
+    id?: number;
+    event: string;
+    from_status?: string | null;
+    to_status?: string | null;
+    note: string | null;
+    actor: string;
+    occurred_at: string;
+  }>;
 }
 
 export interface AssessmentRosterEntry {
@@ -73,6 +131,7 @@ export interface StudentResults {
     marks_obtained: string;
     maximum_marks: string;
     feedback: string | null;
+    attachment?: AssessmentAttachment | null;
   }>;
   subject_results: Array<{
     school_id: number;

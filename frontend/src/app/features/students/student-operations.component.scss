@@ -11,7 +11,7 @@
   max-width: 1280px;
   min-width: 0;
   margin: 0 auto;
-  padding: clamp(1.5rem, 2.8vw, 2rem) clamp(16px, 3vw, 32px) 3.75rem;
+  padding: clamp(1rem, 2.2vw, 1.5rem) clamp(16px, 3vw, 40px) 3.75rem;
 }
 
 header,
@@ -75,12 +75,12 @@ h3 {
 
 .panel {
   min-width: 0;
-  margin: 0 0 1.25rem;
-  padding: clamp(1.2rem, 2.5vw, 1.55rem);
-  border: 1px solid color-mix(in srgb, var(--line) 86%, transparent);
+  margin: 0 0 1.35rem;
+  padding: clamp(1.25rem, 2.5vw, 1.65rem);
+  border: 1px solid rgba(16, 48, 42, 0.06);
   border-radius: var(--r-lg);
-  background: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--surface) 97%, var(--bg)));
-  box-shadow: var(--shadow), inset 0 1px 0 var(--hl);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .student-quick-actions {
@@ -259,6 +259,32 @@ small {
 
 .submission-summary .submission-attachment-row {
   margin-top: 0.55rem;
+}
+
+.submission-status-line,
+.submission-grade-line {
+  margin-bottom: 0.35rem;
+}
+
+.submission-answer-text,
+.submission-feedback-text {
+  margin: 0.35rem 0 0;
+  white-space: pre-wrap;
+  line-height: 1.45;
+}
+
+.submission-text-answer {
+  margin: 0 0 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.submission-text-answer > p:last-child {
+  margin-bottom: 0;
+  white-space: pre-wrap;
+  line-height: 1.5;
 }
 
 .director-submissions {

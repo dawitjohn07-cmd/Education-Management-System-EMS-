@@ -62,7 +62,7 @@ class AssessmentReviewController extends Controller
         return response()->json(['data' => $correction, 'message' => 'Correction request submitted.'], 201);
     }
 
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, AssessmentWorkflowService $workflow): JsonResponse
     {
         Gate::authorize('viewAny', Assessment::class);
         $filters = $request->validate([
@@ -89,6 +89,8 @@ class AssessmentReviewController extends Controller
             ->with(['academicYear', 'term', 'schoolClass.gradeLevel', 'section', 'subject', 'teacher', 'resultBatch', 'marks.studentEnrollment.student'])
             ->latest('assessment_date')
             ->paginate($filters['per_page'] ?? 25);
+
+        $workflow->attachProgress($assessments->getCollection());
 
         return AssessmentResource::collection($assessments)->response();
     }
@@ -125,10 +127,13 @@ class AssessmentReviewController extends Controller
                 : 'Your results for '.$assessment->title.' were rejected: '.$request->validated('review_note'),
         );
 
-        return new AssessmentResource($assessment->fresh()->load([
+        $fresh = $assessment->fresh()->load([
             'academicYear', 'term', 'schoolClass.gradeLevel', 'section', 'subject', 'teacher',
-            'resultBatch', 'marks.studentEnrollment.student', 'marks.changes.changedBy', 'workflowEvents.actor',
-        ]));
+            'resultBatch', 'marks.studentEnrollment.student', 'marks.changes.changedBy', 'marks.corrections', 'workflowEvents.actor',
+        ]);
+        $workflow->attachProgress($fresh);
+
+        return new AssessmentResource($fresh);
     }
 
     public function publish(Assessment $assessment, AssessmentWorkflowService $workflow): AssessmentResource
@@ -150,10 +155,13 @@ class AssessmentReviewController extends Controller
 
         $workflow->notifyPublishedStudentsAndParents($assessment);
 
-        return new AssessmentResource($assessment->fresh()->load([
+        $fresh = $assessment->fresh()->load([
             'academicYear', 'term', 'schoolClass.gradeLevel', 'section', 'subject', 'teacher',
-            'resultBatch', 'marks.studentEnrollment.student', 'marks.changes.changedBy', 'workflowEvents.actor',
-        ]));
+            'resultBatch', 'marks.studentEnrollment.student', 'marks.changes.changedBy', 'marks.corrections', 'workflowEvents.actor',
+        ]);
+        $workflow->attachProgress($fresh);
+
+        return new AssessmentResource($fresh);
     }
 
     public function reviewCorrection(Request $request, AssessmentMarkCorrection $correction, AssessmentWorkflowService $workflow): JsonResponse

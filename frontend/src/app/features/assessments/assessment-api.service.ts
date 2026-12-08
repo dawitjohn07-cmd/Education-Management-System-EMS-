@@ -1,4 +1,4 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpEvent, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -28,28 +28,69 @@ export class AssessmentApiService {
     return this.http.get<PaginatedEnvelope<AssessmentRecord>>(`${this.api}/assessments`, { params });
   }
 
-  create(payload: Record<string, unknown>): Observable<ApiEnvelope<AssessmentRecord>> {
+  create(payload: Record<string, unknown> | FormData): Observable<ApiEnvelope<AssessmentRecord>> {
     return this.http.post<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments`, payload);
+  }
+
+  createWithProgress(payload: FormData): Observable<HttpEvent<ApiEnvelope<AssessmentRecord>>> {
+    return this.http.post<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments`, payload, {
+      reportProgress: true,
+      observe: 'events',
+    });
+  }
+
+  update(id: number, payload: Record<string, unknown>): Observable<ApiEnvelope<AssessmentRecord>> {
+    return this.http.put<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}`, payload);
+  }
+
+  updateWithProgress(id: number, payload: FormData): Observable<HttpEvent<ApiEnvelope<AssessmentRecord>>> {
+    payload.set('_method', 'PUT');
+    return this.http.post<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}`, payload, {
+      reportProgress: true,
+      observe: 'events',
+    });
+  }
+
+  delete(id: number): Observable<{ message: string }> {
+    return this.http.delete<{ message: string }>(`${this.api}/assessments/${id}`);
   }
 
   assessment(id: number): Observable<ApiEnvelope<AssessmentRecord>> {
     return this.http.get<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}`);
   }
 
+  downloadAttachment(id: number): Observable<Blob> {
+    return this.http.get(`${this.api}/assessments/${id}/attachment`, { responseType: 'blob' });
+  }
+
   activate(id: number): Observable<ApiEnvelope<AssessmentRecord>> {
     return this.http.post<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}/activate`, {});
+  }
+
+  close(id: number): Observable<ApiEnvelope<AssessmentRecord>> {
+    return this.http.post<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}/close`, {});
   }
 
   roster(id: number): Observable<ApiEnvelope<AssessmentRosterEntry[]>> {
     return this.http.get<ApiEnvelope<AssessmentRosterEntry[]>>(`${this.api}/assessments/${id}/roster`);
   }
 
-  saveMarks(id: number, marks: Array<{ student_enrollment_id: number; marks_obtained: number; feedback: string | null }>): Observable<ApiEnvelope<AssessmentRecord>> {
+  saveMarks(
+    id: number,
+    marks: Array<{ student_enrollment_id: number; marks_obtained: number; feedback: string | null }>,
+  ): Observable<ApiEnvelope<AssessmentRecord>> {
     return this.http.put<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}/marks`, { marks });
   }
 
   submit(id: number): Observable<ApiEnvelope<AssessmentRecord>> {
     return this.http.post<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}/submit`, {});
+  }
+
+  requestCorrection(
+    assessmentId: number,
+    payload: { assessment_mark_id: number; requested_marks: number; reason: string },
+  ): Observable<{ data: unknown; message: string }> {
+    return this.http.post<{ data: unknown; message: string }>(`${this.api}/assessments/${assessmentId}/corrections`, payload);
   }
 
   reviewQueue(status = 'submitted', perPage?: number): Observable<PaginatedEnvelope<AssessmentRecord>> {
@@ -104,5 +145,4 @@ export class AssessmentApiService {
     }
     return this.http.get(`${this.api}/assessments/reports/class-results`, { params, responseType: 'blob' });
   }
-
 }

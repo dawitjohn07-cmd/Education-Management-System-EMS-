@@ -259,4 +259,258 @@ class TimetableWorkflowTest extends TestCase
             ->assertOk()
             ->assertJsonFragment(['id' => $historicalSunday->id, 'weekday' => 7]);
     }
+
+    public function test_teacher_conflict_validation_blocks_overlaps_across_classes_and_allows_non_overlapping_days_terms_and_rejected(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $school = $scenario['school'];
+        $year = $scenario['academic_year'];
+
+        $termOne = Term::query()->create([
+            'academic_year_id' => $year->id,
+            'name' => 'Term 1',
+            'sequence' => 1,
+            'starts_on' => $year->starts_on->toDateString(),
+            'ends_on' => $year->starts_on->copy()->addMonths(4)->toDateString(),
+            'status' => 'active',
+        ]);
+        $termTwo = Term::query()->create([
+            'academic_year_id' => $year->id,
+            'name' => 'Term 2',
+            'sequence' => 2,
+            'starts_on' => $year->starts_on->copy()->addMonths(5)->toDateString(),
+            'ends_on' => $year->ends_on->toDateString(),
+            'status' => 'active',
+        ]);
+
+        $classSubjectA = ClassSubject::query()->where('section_id', $scenario['section']->id)->firstOrFail();
+        $assignmentA = $scenario['teacher']->assignments()->where('class_subject_id', $classSubjectA->id)->firstOrFail();
+
+        // Separate school class & section taught by the same teacher
+        $secondClass = SchoolClass::factory()
+            ->for($scenario['section']->schoolClass->gradeLevel, 'gradeLevel')
+            ->for($year, 'academicYear')
+            ->create(['name' => 'Class B']);
+        $sectionB = Section::factory()->for($secondClass, 'schoolClass')->create(['name' => 'B']);
+        $subjectB = Subject::factory()->for($school)->create(['name' => 'Physics', 'code' => 'PHY2']);
+        $classSubjectB = ClassSubject::factory()->for($sectionB)->for($subjectB)->create();
+        $assignmentB = TeacherAssignment::factory()->for($scenario['teacher'])->for($classSubjectB)->create();
+
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($school, ['position' => 'Record Officer', 'status' => 'active']);
+
+        // Base entry: Monday 08:00-08:45 in Section A (Term 1)
+        $this->actingAs($officer, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $year->id,
+            'term_id' => $termOne->id,
+            'section_id' => $scenario['section']->id,
+            'class_subject_id' => $classSubjectA->id,
+            'teacher_assignment_id' => $assignmentA->id,
+            'weekday' => 1,
+            'period_number' => 1,
+            'starts_at' => '08:00',
+            'ends_at' => '08:45',
+        ])->assertCreated();
+
+        // Exact, partial, contained, and enclosing overlaps in Class B / Section B must all be rejected
+        foreach ([
+            ['08:00', '08:45'],
+            ['08:30', '09:15'],
+            ['08:10', '08:30'],
+            ['07:45', '09:00'],
+        ] as [$start, $end]) {
+            $response = $this->actingAs($officer, 'sanctum')->postJson('/api/timetables', [
+                'academic_year_id' => $year->id,
+                'term_id' => $termOne->id,
+                'section_id' => $sectionB->id,
+                'class_subject_id' => $classSubjectB->id,
+                'teacher_assignment_id' => $assignmentB->id,
+                'weekday' => 1,
+                'period_number' => 2,
+                'starts_at' => $start,
+                'ends_at' => $end,
+            ])->assertUnprocessable()
+                ->assertJsonValidationErrors(['teacher_assignment_id', 'starts_at']);
+
+            $teacherError = (string) $response->json('errors.teacher_assignment_id.0');
+            $this->assertStringContainsString('Monday', $teacherError);
+            $this->assertStringContainsString('08:00–08:45', $teacherError);
+        }
+
+        // Whole-year entry (term_id = null) overlapping Term 1 must also be rejected
+        $this->actingAs($officer, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $year->id,
+            'term_id' => null,
+            'section_id' => $sectionB->id,
+            'class_subject_id' => $classSubjectB->id,
+            'teacher_assignment_id' => $assignmentB->id,
+            'weekday' => 1,
+            'period_number' => 1,
+            'starts_at' => '08:00',
+            'ends_at' => '08:45',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['teacher_assignment_id', 'starts_at']);
+
+        // Back-to-back non-overlapping time on the same day (08:45-09:30) is allowed
+        $this->actingAs($officer, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $year->id,
+            'term_id' => $termOne->id,
+            'section_id' => $sectionB->id,
+            'class_subject_id' => $classSubjectB->id,
+            'teacher_assignment_id' => $assignmentB->id,
+            'weekday' => 1,
+            'period_number' => 2,
+            'starts_at' => '08:45',
+            'ends_at' => '09:30',
+        ])->assertCreated();
+
+        // Same time (08:00-08:45) on a different day (Tuesday) is allowed
+        $this->actingAs($officer, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $year->id,
+            'term_id' => $termOne->id,
+            'section_id' => $sectionB->id,
+            'class_subject_id' => $classSubjectB->id,
+            'teacher_assignment_id' => $assignmentB->id,
+            'weekday' => 2,
+            'period_number' => 1,
+            'starts_at' => '08:00',
+            'ends_at' => '08:45',
+        ])->assertCreated();
+
+        // Same day and time in a different term (Term 2) is allowed
+        $this->actingAs($officer, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $year->id,
+            'term_id' => $termTwo->id,
+            'section_id' => $sectionB->id,
+            'class_subject_id' => $classSubjectB->id,
+            'teacher_assignment_id' => $assignmentB->id,
+            'weekday' => 1,
+            'period_number' => 1,
+            'starts_at' => '08:00',
+            'ends_at' => '08:45',
+        ])->assertCreated();
+
+        // A rejected timetable entry does not block scheduling the teacher at that slot
+        Timetable::query()->create([
+            'school_id' => $school->id,
+            'academic_year_id' => $year->id,
+            'term_id' => $termOne->id,
+            'section_id' => $scenario['section']->id,
+            'class_subject_id' => $classSubjectA->id,
+            'teacher_assignment_id' => $assignmentA->id,
+            'weekday' => 1,
+            'period_number' => 4,
+            'starts_at' => '10:30',
+            'ends_at' => '11:15',
+            'status' => 'rejected',
+            'created_by' => $officer->id,
+        ]);
+
+        $this->actingAs($officer, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $year->id,
+            'term_id' => $termOne->id,
+            'section_id' => $sectionB->id,
+            'class_subject_id' => $classSubjectB->id,
+            'teacher_assignment_id' => $assignmentB->id,
+            'weekday' => 1,
+            'period_number' => 4,
+            'starts_at' => '10:30',
+            'ends_at' => '11:15',
+        ])->assertCreated();
+    }
+
+    public function test_teacher_conflict_validation_on_update_excludes_self_and_preserves_cross_school_isolation(): void
+    {
+        $schoolOne = $this->createAttendanceScenario();
+        $schoolTwo = $this->createAttendanceScenario();
+
+        $csOneA = ClassSubject::query()->where('section_id', $schoolOne['section']->id)->firstOrFail();
+        $taOneA = $schoolOne['teacher']->assignments()->where('class_subject_id', $csOneA->id)->firstOrFail();
+
+        $sectionOneB = Section::factory()->for($schoolOne['section']->schoolClass, 'schoolClass')->create(['name' => 'Section B']);
+        $csOneB = ClassSubject::factory()->for($sectionOneB)->for($csOneA->subject)->create();
+        $taOneB = TeacherAssignment::factory()->for($schoolOne['teacher'])->for($csOneB)->create();
+
+        $officerOne = User::factory()->create();
+        $this->assignRole($officerOne, 'record_officer', 'Record Officer');
+        $officerOne->schools()->attach($schoolOne['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $officerTwo = User::factory()->create();
+        $this->assignRole($officerTwo, 'record_officer', 'Record Officer');
+        $officerTwo->schools()->attach($schoolTwo['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $draftAId = (int) $this->actingAs($officerOne, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $schoolOne['academic_year']->id,
+            'section_id' => $schoolOne['section']->id,
+            'class_subject_id' => $csOneA->id,
+            'teacher_assignment_id' => $taOneA->id,
+            'weekday' => 1,
+            'period_number' => 1,
+            'starts_at' => '08:00',
+            'ends_at' => '08:45',
+        ])->assertCreated()->json('data.id');
+
+        $draftBId = (int) $this->actingAs($officerOne, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $schoolOne['academic_year']->id,
+            'section_id' => $sectionOneB->id,
+            'class_subject_id' => $csOneB->id,
+            'teacher_assignment_id' => $taOneB->id,
+            'weekday' => 1,
+            'period_number' => 2,
+            'starts_at' => '09:00',
+            'ends_at' => '09:45',
+        ])->assertCreated()->json('data.id');
+
+        // Updating draft A to overlap its own previous slot succeeds (self excluded)
+        $this->actingAs($officerOne, 'sanctum')->putJson("/api/timetables/{$draftAId}", [
+            'academic_year_id' => $schoolOne['academic_year']->id,
+            'section_id' => $schoolOne['section']->id,
+            'class_subject_id' => $csOneA->id,
+            'teacher_assignment_id' => $taOneA->id,
+            'weekday' => 1,
+            'period_number' => 1,
+            'starts_at' => '08:10',
+            'ends_at' => '08:55',
+        ])->assertOk()->assertJsonPath('data.starts_at', '08:10');
+
+        // Updating draft B into overlap with draft A fails with clear day/time error
+        $updateConflict = $this->actingAs($officerOne, 'sanctum')->putJson("/api/timetables/{$draftBId}", [
+            'academic_year_id' => $schoolOne['academic_year']->id,
+            'section_id' => $sectionOneB->id,
+            'class_subject_id' => $csOneB->id,
+            'teacher_assignment_id' => $taOneB->id,
+            'weekday' => 1,
+            'period_number' => 2,
+            'starts_at' => '08:40',
+            'ends_at' => '09:25',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['teacher_assignment_id', 'starts_at']);
+        $this->assertStringContainsString('Monday', (string) $updateConflict->json('errors.teacher_assignment_id.0'));
+        $this->assertStringContainsString('08:10–08:55', (string) $updateConflict->json('errors.teacher_assignment_id.0'));
+
+        // Cross-school isolation: School 2 creates an identical Monday 08:10-08:55 slot independently
+        $csTwo = ClassSubject::query()->where('section_id', $schoolTwo['section']->id)->firstOrFail();
+        $taTwo = $schoolTwo['teacher']->assignments()->where('class_subject_id', $csTwo->id)->firstOrFail();
+        $this->actingAs($officerTwo, 'sanctum')->postJson('/api/timetables', [
+            'academic_year_id' => $schoolTwo['academic_year']->id,
+            'section_id' => $schoolTwo['section']->id,
+            'class_subject_id' => $csTwo->id,
+            'teacher_assignment_id' => $taTwo->id,
+            'weekday' => 1,
+            'period_number' => 1,
+            'starts_at' => '08:10',
+            'ends_at' => '08:55',
+        ])->assertCreated();
+
+        // School 2 officer cannot update School 1's entry
+        $this->actingAs($officerTwo, 'sanctum')->putJson("/api/timetables/{$draftAId}", [
+            'academic_year_id' => $schoolTwo['academic_year']->id,
+            'section_id' => $schoolTwo['section']->id,
+            'class_subject_id' => $csTwo->id,
+            'teacher_assignment_id' => $taTwo->id,
+            'weekday' => 2,
+            'period_number' => 1,
+            'starts_at' => '08:00',
+            'ends_at' => '08:45',
+        ])->assertNotFound();
+    }
 }

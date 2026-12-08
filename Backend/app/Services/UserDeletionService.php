@@ -107,7 +107,9 @@ class UserDeletionService
     private function purgeUserArtifacts(User $user): void
     {
         if (Schema::hasTable('password_reset_tokens')) {
-            DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+            DB::table('password_reset_tokens')
+                ->whereRaw('LOWER(email) = ?', [mb_strtolower($user->email)])
+                ->delete();
         }
 
         if (Schema::hasTable('sessions')) {

@@ -36,7 +36,7 @@ export interface PasswordResetRequest {
 
 export interface PasswordResetSubmission {
   email: string;
-  token: string;
+  otp: string;
   password: string;
   password_confirmation: string;
 }

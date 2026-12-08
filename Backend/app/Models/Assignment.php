@@ -9,13 +9,20 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
     'school_id', 'academic_year_id', 'term_id', 'section_id', 'class_subject_id', 'teacher_assignment_id',
-    'created_by', 'title', 'instructions', 'due_at', 'maximum_score', 'status', 'published_at',
+    'created_by', 'title', 'instructions',
+    'attachment_original_name', 'attachment_storage_path', 'attachment_mime_type', 'attachment_size_bytes',
+    'due_at', 'maximum_score', 'status', 'published_at',
 ])]
 class Assignment extends Model
 {
     protected function casts(): array
     {
-        return ['due_at' => 'datetime', 'published_at' => 'datetime', 'maximum_score' => 'decimal:2'];
+        return [
+            'due_at' => 'datetime',
+            'published_at' => 'datetime',
+            'maximum_score' => 'decimal:2',
+            'attachment_size_bytes' => 'integer',
+        ];
     }
 
     /** @return BelongsTo<School, $this> */

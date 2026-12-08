@@ -92,8 +92,15 @@ interface PlannerTimeSlot {
                 <label>Assigned teacher
                   <select name="teacherAssignment" [ngModel]="draft.teacher_assignment_id" (ngModelChange)="teacherAssignmentChanged($event)" [disabled]="!draft.class_subject_id || !activeTeacherAssignments().length" required>
                     <option [ngValue]="null">Choose teacher</option>
-                    @for (assignment of activeTeacherAssignments(); track assignment.id) { <option [ngValue]="assignment.id">{{ assignment.teacher.first_name }} {{ assignment.teacher.last_name }} · {{ assignment.teacher.employee_number }}</option> }
+                    @for (assignment of activeTeacherAssignments(); track assignment.id) {
+                      <option [ngValue]="assignment.id">
+                        {{ assignment.teacher.first_name }} {{ assignment.teacher.last_name }} · {{ assignment.teacher.employee_number }}@if (teacherConflictFor(assignment.teacher_id); as busySlot) { (Busy {{ busySlot.starts_at }}–{{ busySlot.ends_at }} · {{ classSectionLabel(busySlot) }}) }
+                      </option>
+                    }
                   </select>
+                  @if (teacherFieldError(); as teacherError) {
+                    <small class="field-error" role="alert">{{ teacherError }}</small>
+                  }
                 </label>
                 <label>Weekday
                   <select name="weekday" [ngModel]="draft.weekday" (ngModelChange)="weekdayChanged($event)" required>
@@ -101,7 +108,12 @@ interface PlannerTimeSlot {
                   </select>
                 </label>
                 <label>Period number<input type="number" name="period" min="1" max="20" [ngModel]="draft.period_number" (ngModelChange)="periodChanged($event)" required></label>
-                <label>Starts at<input type="time" name="starts_at" [ngModel]="draft.starts_at" (ngModelChange)="startsAtChanged($event)" required></label>
+                <label>Starts at
+                  <input type="time" name="starts_at" [ngModel]="draft.starts_at" (ngModelChange)="startsAtChanged($event)" required>
+                  @if (timeFieldError(); as timeError) {
+                    <small class="field-error" role="alert">{{ timeError }}</small>
+                  }
+                </label>
                 <label>Ends at<input type="time" name="ends_at" [ngModel]="draft.ends_at" (ngModelChange)="endsAtChanged($event)" required></label>
                 @if (!academicYears().length) {
                   <p class="empty wide">No academic years are configured for your assigned school yet.</p>
@@ -180,7 +192,6 @@ interface PlannerTimeSlot {
                         <article class="planner-card" [attr.data-subject-tone]="subjectTone(entry.subject)">
                           <strong class="planner-card-subject">{{ entry.subject }}</strong>
                           <span class="planner-card-time">{{ entry.starts_at }}–{{ entry.ends_at }}</span>
-                          <span class="planner-card-meta">{{ classSectionLabel(entry) }}</span>
                           @if (entry.teacher?.name) {
                             <span class="planner-card-teacher">{{ entry.teacher.name }}</span>
                           }
@@ -209,7 +220,6 @@ interface PlannerTimeSlot {
                         <article class="planner-card planner-mobile-card" [attr.data-subject-tone]="subjectTone(entry.subject)">
                           <div class="planner-mobile-card-main">
                             <strong class="planner-card-subject">{{ entry.subject }}</strong>
-                            <span class="planner-card-meta">{{ classSectionLabel(entry) }}</span>
                             @if (entry.teacher?.name) {
                               <span class="planner-card-teacher">{{ entry.teacher.name }}</span>
                             }
@@ -286,6 +296,7 @@ export class TimetableWorkspaceComponent {
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   readonly formError = signal<string | null>(null);
+  readonly fieldErrors = signal<Record<string, string>>({});
   readonly formNotice = signal<string | null>(null);
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
   readonly children = signal<Array<{ id: number; registration_number: string; first_name: string; last_name: string }>>([]);
@@ -329,7 +340,7 @@ export class TimetableWorkspaceComponent {
     this.draftRevision();
     return (this.selectedSubject()?.teacher_assignments ?? []).filter((assignment) => assignment.teacher?.status === 'active');
   });
-  readonly draftConflict = computed<string | null>(() => {
+  readonly sectionConflictMessage = computed<string | null>(() => {
     this.draftRevision();
     const subject = this.selectedSubject();
     if (!subject || this.draft.academic_year_id === null || !this.draft.starts_at || !this.draft.ends_at) {
@@ -339,9 +350,8 @@ export class TimetableWorkspaceComponent {
       return 'End time must be after start time.';
     }
 
-    const pool = this.allKnownEntries().length ? this.allKnownEntries() : this.entries();
+    const pool = this.conflictPool();
     const currentId = this.editingId();
-    const selectedTeacherAssignment = this.activeTeacherAssignments().find((a) => Number(a.id) === Number(this.draft.teacher_assignment_id));
     const draftTermId = this.draft.term_id;
 
     for (const entry of pool) {
@@ -360,14 +370,67 @@ export class TimetableWorkspaceComponent {
       if (sameSection && (samePeriod || timeOverlaps)) {
         return `Cannot save: this section already has ${entry.subject} at this time (${entry.starts_at}–${entry.ends_at}).`;
       }
-
-      if (selectedTeacherAssignment && timeOverlaps && Number(entry.teacher?.id) === Number(selectedTeacherAssignment.teacher_id)) {
-        return `Cannot save: ${entry.teacher.name} is already scheduled for ${entry.subject} at this time (${entry.starts_at}–${entry.ends_at}).`;
-      }
     }
 
     return null;
   });
+  readonly teacherConflictMessage = computed<string | null>(() => {
+    this.draftRevision();
+    const selectedTeacherAssignment = this.activeTeacherAssignments().find((a) => Number(a.id) === Number(this.draft.teacher_assignment_id));
+    if (!selectedTeacherAssignment) {
+      return null;
+    }
+    const conflict = this.teacherConflictFor(selectedTeacherAssignment.teacher_id);
+    if (!conflict) {
+      return null;
+    }
+    const classSection = this.classSectionLabel(conflict);
+    const classContext = classSection ? ` (${classSection})` : '';
+    return `Cannot save: ${conflict.teacher.name} is already scheduled to teach ${conflict.subject}${classContext} on ${this.dayName(this.draft.weekday)} (${conflict.starts_at}–${conflict.ends_at}).`;
+  });
+  readonly draftConflict = computed<string | null>(() => this.sectionConflictMessage() ?? this.teacherConflictMessage());
+  readonly teacherFieldError = computed<string | null>(() => this.teacherConflictMessage() ?? this.fieldErrors()['teacher_assignment_id'] ?? null);
+  readonly timeFieldError = computed<string | null>(() => {
+    const localTime = this.sectionConflictMessage();
+    if (localTime) return localTime;
+    const serverStart = this.fieldErrors()['starts_at'] ?? this.fieldErrors()['ends_at'] ?? null;
+    if (serverStart && serverStart !== this.teacherFieldError()) {
+      return serverStart;
+    }
+    return null;
+  });
+
+  teacherConflictFor(teacherId: number): TimetableView | null {
+    this.draftRevision();
+    if (this.draft.academic_year_id === null || !this.draft.starts_at || !this.draft.ends_at || this.draft.ends_at <= this.draft.starts_at) {
+      return null;
+    }
+
+    const pool = this.conflictPool();
+    const currentId = this.editingId();
+    const draftTermId = this.draft.term_id;
+
+    for (const entry of pool) {
+      if (currentId !== null && Number(entry.id) === Number(currentId)) continue;
+      if (entry.status === 'rejected') continue;
+      if (Number(entry.academic_year_id) !== Number(this.draft.academic_year_id)) continue;
+      if (Number(entry.weekday) !== Number(this.draft.weekday)) continue;
+
+      const termsOverlap = draftTermId === null || entry.term_id === null || Number(entry.term_id) === Number(draftTermId);
+      if (!termsOverlap) continue;
+
+      const timeOverlaps = entry.starts_at < this.draft.ends_at && entry.ends_at > this.draft.starts_at;
+      if (timeOverlaps && Number(entry.teacher?.id) === Number(teacherId)) {
+        return entry;
+      }
+    }
+
+    return null;
+  }
+
+  private conflictPool(): TimetableView[] {
+    return this.allKnownEntries().length ? this.allKnownEntries() : this.entries();
+  }
 
   constructor() {
     if (this.isRecordOfficer() || (this.isDirector() && this.schools().length === 1)) {
@@ -437,6 +500,8 @@ export class TimetableWorkspaceComponent {
         this.entries.set(response.data);
         if (!hasFilter) {
           this.allKnownEntries.set(response.data);
+        } else if (response.data.length) {
+          this.mergeKnownEntries(response.data);
         }
         this.busy.set(false);
       },
@@ -508,17 +573,22 @@ export class TimetableWorkspaceComponent {
     const id = this.editingId();
     this.busy.set(true);
     this.formError.set(null);
+    this.fieldErrors.set({});
     this.formNotice.set(null);
     const request = id ? this.api.update(id, payload) : this.api.create(payload);
     request.subscribe({
-      next: () => {
+      next: (response) => {
         this.busy.set(false);
+        if (response?.data?.id) {
+          this.mergeKnownEntries([response.data]);
+        }
         this.formNotice.set(id ? 'Timetable entry updated.' : 'Timetable draft created.');
         this.cancelEdit(false);
         this.load();
       },
       error: (error: unknown) => {
         this.busy.set(false);
+        this.fieldErrors.set(this.extractFieldErrors(error));
         this.formError.set(this.extractErrorMessage(error, 'The timetable entry could not be saved.'));
       },
     });
@@ -527,6 +597,7 @@ export class TimetableWorkspaceComponent {
   edit(entry: TimetableView): void {
     this.editingId.set(entry.id);
     this.formError.set(null);
+    this.fieldErrors.set({});
     this.formNotice.set(entry.weekday === 7 ? 'Sunday is no longer selectable; choose Monday–Saturday before saving.' : null);
     this.draft = {
       academic_year_id: entry.academic_year_id,
@@ -545,6 +616,7 @@ export class TimetableWorkspaceComponent {
     this.editingId.set(null);
     if (clearMessages) {
       this.formError.set(null);
+      this.fieldErrors.set({});
       this.formNotice.set(null);
     }
     this.draft = this.emptyDraft();
@@ -633,67 +705,83 @@ export class TimetableWorkspaceComponent {
 
   classSubjectChanged(classSubjectId: number | null = this.draft.class_subject_id): void {
     this.draft.class_subject_id = classSubjectId;
-    this.formError.set(null);
+    this.clearFormErrors();
     this.draftRevision.update((value) => value + 1);
     const active = this.activeTeacherAssignments();
-    this.draft.teacher_assignment_id = active[0]?.id ?? null;
+    const preferred = active.find((assignment) => this.teacherConflictFor(assignment.teacher_id) === null) ?? active[0] ?? null;
+    this.draft.teacher_assignment_id = preferred?.id ?? null;
     this.draftRevision.update((value) => value + 1);
   }
 
   teacherAssignmentChanged(teacherAssignmentId: number | null): void {
     this.draft.teacher_assignment_id = teacherAssignmentId;
-    this.formError.set(null);
+    this.clearFormErrors();
     this.draftRevision.update((value) => value + 1);
   }
 
   yearChanged(yearId: number | null = this.draft.academic_year_id): void {
     this.draft.academic_year_id = yearId;
     this.draft.term_id = null;
-    this.formError.set(null);
+    this.clearFormErrors();
     this.draftRevision.update((value) => value + 1);
     const eligible = this.filteredClassSubjects();
     if (!eligible.some((item) => Number(item.id) === Number(this.draft.class_subject_id))) {
       this.draft.class_subject_id = null;
       this.draft.teacher_assignment_id = null;
     } else if (!this.activeTeacherAssignments().some((item) => Number(item.id) === Number(this.draft.teacher_assignment_id))) {
-      this.draft.teacher_assignment_id = this.activeTeacherAssignments()[0]?.id ?? null;
+      const active = this.activeTeacherAssignments();
+      const preferred = active.find((assignment) => this.teacherConflictFor(assignment.teacher_id) === null) ?? active[0] ?? null;
+      this.draft.teacher_assignment_id = preferred?.id ?? null;
     }
     this.draftRevision.update((value) => value + 1);
   }
 
   termChanged(termId: number | null): void {
     this.draft.term_id = termId;
-    this.formError.set(null);
+    this.clearFormErrors();
     this.draftRevision.update((value) => value + 1);
   }
 
   weekdayChanged(weekday: number): void {
     this.draft.weekday = Number(weekday);
-    this.formError.set(null);
+    this.clearFormErrors();
     this.draftRevision.update((value) => value + 1);
   }
 
   periodChanged(periodNumber: number): void {
     this.draft.period_number = Number(periodNumber);
-    this.formError.set(null);
+    this.clearFormErrors();
     this.draftRevision.update((value) => value + 1);
   }
 
   startsAtChanged(startsAt: string): void {
     this.draft.starts_at = startsAt;
-    this.formError.set(null);
+    this.clearFormErrors();
     this.draftRevision.update((value) => value + 1);
   }
 
   endsAtChanged(endsAt: string): void {
     this.draft.ends_at = endsAt;
-    this.formError.set(null);
+    this.clearFormErrors();
     this.draftRevision.update((value) => value + 1);
   }
 
   touchDraft(): void {
-    this.formError.set(null);
+    this.clearFormErrors();
     this.draftRevision.update((value) => value + 1);
+  }
+
+  private clearFormErrors(): void {
+    this.formError.set(null);
+    this.fieldErrors.set({});
+  }
+
+  private mergeKnownEntries(incoming: TimetableView[]): void {
+    const byId = new Map<number, TimetableView>(this.allKnownEntries().map((item) => [Number(item.id), item]));
+    for (const item of incoming) {
+      byId.set(Number(item.id), item);
+    }
+    this.allKnownEntries.set([...byId.values()]);
   }
 
   canSubmitDraft(): boolean {
@@ -762,6 +850,23 @@ export class TimetableWorkspaceComponent {
   private extractErrorMessage(error: unknown, fallback: string): string {
     const response = error as HttpErrorResponse;
     const errors = response?.error?.errors as Record<string, string[]> | undefined;
-    return errors ? Object.values(errors).flat().join(' ') : response?.error?.message ?? fallback;
+    if (errors) {
+      const uniqueMessages = [...new Set(Object.values(errors).flat().filter(Boolean))];
+      if (uniqueMessages.length) return uniqueMessages.join(' ');
+    }
+    return response?.error?.message ?? fallback;
+  }
+
+  private extractFieldErrors(error: unknown): Record<string, string> {
+    const response = error as HttpErrorResponse;
+    const errors = response?.error?.errors as Record<string, string[]> | undefined;
+    if (!errors) return {};
+    const mapped: Record<string, string> = {};
+    for (const [field, messages] of Object.entries(errors)) {
+      if (messages?.length) {
+        mapped[field] = messages.join(' ');
+      }
+    }
+    return mapped;
   }
 }

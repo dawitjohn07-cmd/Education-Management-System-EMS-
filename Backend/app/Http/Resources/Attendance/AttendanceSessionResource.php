@@ -11,12 +11,30 @@ class AttendanceSessionResource extends JsonResource
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
+        $sectionLoaded = $this->relationLoaded('section') && $this->section !== null;
+        $gradeName = $sectionLoaded ? $this->section->schoolClass?->gradeLevel?->name : null;
+        $className = $sectionLoaded ? $this->section->schoolClass?->name : null;
+        $sectionName = $sectionLoaded ? $this->section->name : null;
+        $academicYearName = $sectionLoaded ? $this->section->schoolClass?->academicYear?->name : null;
+        $sectionLabel = $sectionLoaded
+            ? trim(implode(' · ', array_filter([$gradeName, $className])).($sectionName ? " / {$sectionName}" : ''))
+            : null;
+
         return [
             'id' => $this->id,
             'school_id' => $this->school_id,
             'academic_year_id' => $this->academic_year_id,
             'section_id' => $this->section_id,
+            'section_label' => $sectionLabel !== '' ? $sectionLabel : null,
+            'section' => $sectionLoaded ? [
+                'id' => $this->section->id,
+                'name' => $sectionName,
+                'school_class' => $className,
+                'grade' => $gradeName,
+                'academic_year' => $academicYearName,
+            ] : null,
             'attendance_date' => $this->attendance_date->toDateString(),
+            'is_future_dated' => $this->attendance_date->isAfter(today()),
             'session_type' => $this->session_type,
             'period_number' => $this->period_number,
             'status' => $this->status,
@@ -25,6 +43,22 @@ class AttendanceSessionResource extends JsonResource
             'reviewed_by' => $this->reviewed_by,
             'reviewed_at' => $this->reviewed_at,
             'review_note' => $this->review_note,
+            'summary' => $this->whenLoaded('records', function (): array {
+                $counts = [
+                    'total' => $this->records->count(),
+                    'present' => 0,
+                    'absent' => 0,
+                    'late' => 0,
+                    'excused' => 0,
+                ];
+                foreach ($this->records as $record) {
+                    if (array_key_exists($record->status, $counts)) {
+                        $counts[$record->status]++;
+                    }
+                }
+
+                return $counts;
+            }),
             'records' => $this->whenLoaded('records', function (): array {
                 return $this->records->map(fn (AttendanceRecord $record): array => [
                     'id' => $record->id,

@@ -13,7 +13,7 @@
       <nav id="ems-main-navigation" class="drawer-navigation" [class.mobile-open]="mobileNavigationOpen()" aria-label="Main navigation">
         <section class="drawer-group">
           <a class="drawer-link" routerLink="/workspace" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="mobileNavigationOpen.set(false)" aria-label="Overview: Workspace summary">
-            <svg class="drawer-link-icon" viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="homeIconPath" /></svg>
+            <span class="drawer-link-tile" data-tone="emerald" aria-hidden="true"><svg class="drawer-link-icon" viewBox="0 0 24 24"><path [attr.d]="homeIconPath" /></svg></span>
             <span class="drawer-link-label">Overview</span>
           </a>
         </section>
@@ -22,7 +22,7 @@
             <h2>{{ group.label }}</h2>
             @for (item of group.items; track item.path) {
               <a class="drawer-link" [routerLink]="item.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="mobileNavigationOpen.set(false)" [attr.aria-label]="item.title + ': ' + item.hint">
-                <svg class="drawer-link-icon" viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="item.icon" /></svg>
+                <span class="drawer-link-tile" [attr.data-tone]="item.tone" aria-hidden="true"><svg class="drawer-link-icon" viewBox="0 0 24 24"><path [attr.d]="item.icon" /></svg></span>
                 <span class="drawer-link-label">{{ item.title }}</span>
               </a>
             }

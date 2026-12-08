@@ -145,10 +145,13 @@ class AssessmentMarksController extends Controller
             }
         });
 
-        return new AssessmentResource($assessment->fresh()->load([
+        $fresh = $assessment->fresh()->load([
             'academicYear', 'term', 'schoolClass.gradeLevel', 'section', 'subject', 'teacher',
-            'resultBatch', 'marks.studentEnrollment.student', 'marks.changes.changedBy', 'workflowEvents.actor',
-        ]));
+            'resultBatch', 'marks.studentEnrollment.student', 'marks.changes.changedBy', 'marks.corrections', 'workflowEvents.actor',
+        ]);
+        $workflow->attachProgress($fresh);
+
+        return new AssessmentResource($fresh);
     }
 
     public function submit(Assessment $assessment, AssessmentWorkflowService $workflow): AssessmentResource
@@ -189,9 +192,12 @@ class AssessmentMarksController extends Controller
 
         $workflow->notifyApprovers($assessment, 'results_submitted', 'Results were submitted for '.$assessment->title.'.');
 
-        return new AssessmentResource($assessment->fresh()->load([
+        $fresh = $assessment->fresh()->load([
             'academicYear', 'term', 'schoolClass.gradeLevel', 'section', 'subject', 'teacher',
-            'resultBatch', 'marks.studentEnrollment.student', 'marks.changes.changedBy', 'workflowEvents.actor',
-        ]));
+            'resultBatch', 'marks.studentEnrollment.student', 'marks.changes.changedBy', 'marks.corrections', 'workflowEvents.actor',
+        ]);
+        $workflow->attachProgress($fresh);
+
+        return new AssessmentResource($fresh);
     }
 }

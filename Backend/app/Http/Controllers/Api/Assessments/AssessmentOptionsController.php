@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Assessments;
 
 use App\Http\Controllers\Controller;
 use App\Models\Assessment;
+use App\Models\StudentEnrollment;
 use App\Models\TeacherAssignment;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -35,7 +36,7 @@ class AssessmentOptionsController extends Controller
             return response()->json(['data' => ['assignments' => [], 'assessment_types' => $this->commonTypes()]]);
         }
 
-        $assignments = TeacherAssignment::query()
+        $teacherAssignments = TeacherAssignment::query()
             ->where('teacher_id', $teacher->id)
             ->whereHas('classSubject.section.schoolClass', function (Builder $query) use ($teacher): void {
                 $query->whereHas('gradeLevel', fn (Builder $gradeQuery) => $gradeQuery
@@ -51,11 +52,48 @@ class AssessmentOptionsController extends Controller
                     ->orderBy('sequence'),
                 'classSubject.subject',
             ])
-            ->get()
-            ->map(function (TeacherAssignment $assignment): array {
+            ->get();
+
+        $sectionIds = $teacherAssignments
+            ->map(fn (TeacherAssignment $assignment): int => (int) $assignment->classSubject->section_id)
+            ->unique()
+            ->values();
+
+        $activeStudentCounts = [];
+        if ($sectionIds->isNotEmpty()) {
+            $enrollmentRows = StudentEnrollment::query()
+                ->select([
+                    'student_enrollments.section_id',
+                    'student_enrollments.school_class_id',
+                    'student_enrollments.academic_year_id',
+                ])
+                ->join('students', 'students.id', '=', 'student_enrollments.student_id')
+                ->whereNull('students.deleted_at')
+                ->where('students.school_id', $teacher->school_id)
+                ->where('student_enrollments.status', 'active')
+                ->whereIn('student_enrollments.section_id', $sectionIds)
+                ->get();
+
+            foreach ($enrollmentRows as $row) {
+                $scopeKey = implode(':', [
+                    (int) $row->section_id,
+                    (int) $row->school_class_id,
+                    (int) $row->academic_year_id,
+                ]);
+                $activeStudentCounts[$scopeKey] = ($activeStudentCounts[$scopeKey] ?? 0) + 1;
+            }
+        }
+
+        $assignments = $teacherAssignments
+            ->map(function (TeacherAssignment $assignment) use ($activeStudentCounts): array {
                 $classSubject = $assignment->classSubject;
                 $section = $classSubject->section;
                 $schoolClass = $section->schoolClass;
+                $scopeKey = implode(':', [
+                    (int) $section->id,
+                    (int) $schoolClass->id,
+                    (int) $schoolClass->academicYear->id,
+                ]);
 
                 return [
                     'teacher_assignment_id' => $assignment->id,
@@ -68,6 +106,8 @@ class AssessmentOptionsController extends Controller
                     'school_id' => $schoolClass->gradeLevel->school_id,
                     'academic_year_id' => $schoolClass->academicYear->id,
                     'academic_year' => $schoolClass->academicYear->name,
+                    'academic_year_is_current' => (bool) $schoolClass->academicYear->is_current,
+                    'active_student_count' => $activeStudentCounts[$scopeKey] ?? 0,
                     'subject_id' => $classSubject->subject->id,
                     'subject' => $classSubject->subject->name,
                     'subject_code' => $classSubject->subject->code,

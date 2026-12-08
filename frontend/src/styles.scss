@@ -1,60 +1,65 @@
 :root {
   color-scheme: light;
-  --bg: #F2F5F3;
+  --bg: #F5F7F2;
   --surface: #FFFFFF;
-  --surface-2: #F7F9F8;
-  --ink: #0F1F1C;
-  --muted: #5B6B67;
-  --faint: #6D7D79;
-  --line: #E1E7E4;
-  --line-2: #CFD8D4;
+  --surface-2: #F4F8F5;
+  --ink: #10302A;
+  --muted: #56746A;
+  --faint: #5B7A70;
+  --line: #E3ECE6;
+  --line-2: #CFE0D7;
 
-  --brand: #0D4D43;
-  --brand-2: #14695C;
-  --brand-3: #1B7E6E;
-  --brand-tint: #E3F0EC;
-  --brand-ink: #0A3A33;
+  --brand: #0A5443;
+  --brand-2: #0E7A5F;
+  --brand-3: #16A07C;
+  --brand-tint: #DDF3E8;
+  --brand-ink: #0A6B52;
 
-  --gold: #E9A81B;
-  --gold-hover: #F2B731;
-  --gold-ink-on: #3B2800;
-  --gold-tint: #FBF0D3;
-  --gold-ink: #7A5200;
+  --gold: #F6B93B;
+  --gold-hover: #E8920F;
+  --gold-ink-on: #3A2600;
+  --gold-tint: #FFF0CC;
+  --gold-ink: #9A5F00;
 
-  --red: #C8452F;
-  --red-hover: #B03A26;
-  --red-tint: #FBE6E1;
-  --red-ink: #A6301D;
-  --blue: #2F7FB5;
-  --blue-tint: #E1EFF8;
-  --blue-ink: #1D5F8F;
-  --green: #2E8B57;
-  --green-tint: #E1F2E8;
-  --green-ink: #1E6B42;
+  --red: #B4283A;
+  --red-hover: #961F2F;
+  --red-tint: #FCE2E4;
+  --red-ink: #9A1F2F;
+  --blue: #1D5FB0;
+  --blue-tint: #E0ECFB;
+  --blue-ink: #1D5FB0;
+  --violet: #6038B8;
+  --violet-tint: #EBE3FA;
+  --violet-ink: #6038B8;
+  --teal: #0A7280;
+  --teal-tint: #D9F1F3;
+  --teal-ink: #0A7280;
+  --green: #0A6B52;
+  --green-tint: #DDF3E8;
+  --green-ink: #0A6B52;
 
-  --side: #0B2D28;
-  --side-2: #12403A;
-  --side-ink: #D5E5E0;
-  --side-muted: #8FAEA6;
+  --side: #073D31;
+  --side-2: #0B6B54;
+  --side-ink: #D3EBE1;
+  --side-muted: #9AC3B6;
 
-  --hl: rgba(255, 255, 255, 0.85);
-  --glass: color-mix(in srgb, var(--bg) 86%, transparent);
+  --hl: rgba(255, 255, 255, 0.92);
+  --glass: rgba(245, 247, 242, 0.84);
   --mesh:
-    radial-gradient(55% 45% at 6% 0%, rgba(20, 105, 92, 0.08), transparent 70%),
-    radial-gradient(42% 38% at 96% 4%, rgba(233, 168, 27, 0.1), transparent 70%),
-    radial-gradient(48% 45% at 75% 100%, rgba(47, 127, 181, 0.06), transparent 70%);
+    radial-gradient(700px 420px at 100% 0%, #FFE9B8 0%, transparent 60%),
+    radial-gradient(640px 480px at 0% 100%, #CDEBDD 0%, transparent 60%);
 
-  --r-sm: 10px;
-  --r: 14px;
-  --r-lg: 20px;
-  --shadow: 0 1px 2px rgba(15, 31, 28, 0.05), 0 3px 6px rgba(15, 31, 28, 0.03), 0 14px 28px -14px rgba(15, 31, 28, 0.12);
-  --shadow-lift: 0 2px 4px rgba(15, 31, 28, 0.05), 0 20px 38px -16px rgba(15, 31, 28, 0.18);
-  --shadow-pop: 0 18px 50px -12px rgba(15, 31, 28, 0.30);
-  --glow-brand: 0 16px 34px -16px rgba(13, 77, 67, 0.55);
-  --glow-gold: 0 8px 20px -8px rgba(233, 168, 27, 0.58);
+  --r-sm: 12px;
+  --r: 16px;
+  --r-lg: 24px;
+  --shadow: 0 1px 2px rgba(16, 48, 42, 0.05), 0 14px 32px -18px rgba(16, 48, 42, 0.25);
+  --shadow-lift: 0 2px 6px rgba(16, 48, 42, 0.06), 0 20px 40px -18px rgba(16, 48, 42, 0.30);
+  --shadow-pop: 0 20px 54px -14px rgba(16, 48, 42, 0.30);
+  --glow-brand: 0 30px 60px -30px rgba(7, 61, 49, 0.70);
+  --glow-gold: 0 10px 20px -8px rgba(232, 146, 15, 0.60);
 
-  --font-head: 'Bricolage Grotesque', 'Figtree', system-ui, sans-serif;
-  --font: 'Figtree', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-head: 'Fraunces', Georgia, serif;
+  --font: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 
 * {
@@ -164,7 +169,7 @@ app-root .app-content .page {
   max-width: 1280px;
   min-width: 0;
   margin: 0 auto;
-  padding: clamp(1.5rem, 2.8vw, 2rem) clamp(16px, 3vw, 32px) 3.75rem;
+  padding: clamp(1rem, 2.2vw, 1.5rem) clamp(16px, 3vw, 40px) 3.75rem;
 }
 
 app-root .app-content :is(.page > header, .topbar, .page-head) {
@@ -278,15 +283,15 @@ app-root .app-content :is(
   .admin-notice
 ) {
   min-width: 0;
-  border: 1px solid color-mix(in srgb, var(--line) 86%, transparent);
+  border: 1px solid rgba(16, 48, 42, 0.06);
   border-radius: var(--r-lg);
-  background: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--surface) 97%, var(--bg)));
-  box-shadow: var(--shadow), inset 0 1px 0 var(--hl);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 app-root .app-content .panel {
-  margin: 0 0 1.25rem;
-  padding: clamp(1.2rem, 2.5vw, 1.55rem);
+  margin: 0 0 1.35rem;
+  padding: clamp(1.25rem, 2.5vw, 1.65rem);
 }
 
 app-root .app-content .panel .panel {
@@ -449,26 +454,26 @@ app-root .app-content :is(.form-actions, .actions, .card-actions, .dialog-action
 
 app-root .app-content button:not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button) {
   display: inline-flex;
-  min-height: 40px;
+  min-height: 42px;
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  padding: 0.52rem 1rem;
+  padding: 0.55rem 1.1rem;
   border: 1px solid transparent;
-  border-radius: var(--r-sm);
-  background: linear-gradient(180deg, var(--brand-2), var(--brand));
+  border-radius: 13px;
+  background: linear-gradient(135deg, var(--brand-2), var(--brand));
   color: #fff;
   font-size: 0.875rem;
-  font-weight: 650;
+  font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 14px -8px rgba(13, 77, 67, 0.55);
+  box-shadow: 0 10px 22px -10px rgba(10, 84, 67, 0.55);
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.08s ease, box-shadow 0.15s ease;
 }
 
 app-root .app-content button:not(:disabled):not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):hover {
-  background: linear-gradient(180deg, var(--brand-3), var(--brand-2));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 10px 18px -8px rgba(13, 77, 67, 0.6);
+  background: linear-gradient(135deg, var(--brand-3), var(--brand-2));
+  box-shadow: 0 12px 24px -10px rgba(10, 84, 67, 0.62);
 }
 
 app-root .app-content button:not(:disabled):not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):active {
@@ -477,13 +482,13 @@ app-root .app-content button:not(:disabled):not(.secondary):not(.refresh-button)
 }
 
 app-root .app-content button.gold:not(:disabled) {
-  background: linear-gradient(180deg, #F8CB52, var(--gold));
+  background: linear-gradient(135deg, #F6B93B, #E8920F);
   color: var(--gold-ink-on);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48), var(--glow-gold);
+  box-shadow: var(--glow-gold);
 }
 
 app-root .app-content button.gold:not(:disabled):hover {
-  background: linear-gradient(180deg, #FBD468, var(--gold-hover));
+  background: linear-gradient(135deg, #FAC752, #E8920F);
 }
 
 app-root .app-content button.secondary,
@@ -491,20 +496,20 @@ app-root .app-content .refresh-button,
 app-root .app-content .student-quick-actions a,
 app-root .app-content .student-quick-actions button {
   display: inline-flex;
-  min-height: 40px;
+  min-height: 42px;
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  padding: 0.52rem 0.92rem;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-sm);
+  padding: 0.55rem 1rem;
+  border: 1px solid rgba(16, 48, 42, 0.1);
+  border-radius: 13px;
   background: var(--surface);
   color: var(--ink);
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
-  box-shadow: 0 1px 2px rgba(15, 31, 28, 0.04);
+  box-shadow: 0 1px 2px rgba(16, 48, 42, 0.05), 0 8px 18px -12px rgba(16, 48, 42, 0.22);
   text-decoration: none;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -567,7 +572,7 @@ app-root .app-content .table-wrap {
   box-shadow: 0 1px 2px rgba(15, 31, 28, 0.04), 0 8px 20px -14px rgba(15, 31, 28, 0.14);
 }
 
-app-root .app-content .table-wrap:has(tbody:not(:has(tr))) {
+app-root .app-content .table-wrap:has(tbody):not(:has(tbody tr)) {
   display: none;
 }
 

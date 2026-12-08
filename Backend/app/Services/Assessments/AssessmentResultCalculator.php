@@ -115,6 +115,11 @@ class AssessmentResultCalculator
             'maximum_marks' => $this->asDecimal($maximumHundredths),
             'percentage' => $this->percentage($markHundredths, $maximumHundredths),
             'feedback' => $mark->feedback,
+            'attachment' => $assessment->attachment_storage_path === null ? null : [
+                'original_name' => $assessment->attachment_original_name,
+                'mime_type' => $assessment->attachment_mime_type,
+                'size_bytes' => $assessment->attachment_size_bytes,
+            ],
             'published_at' => $assessment->resultBatch->published_at?->toIso8601String(),
         ];
     }

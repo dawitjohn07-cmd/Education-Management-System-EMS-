@@ -3,13 +3,13 @@
 namespace Tests\Feature\Auth;
 
 use App\Mail\InitialAccountPassword;
+use App\Mail\PasswordResetOtpMail;
 use App\Models\AccountAuditEvent;
 use App\Models\Role;
 use App\Models\School;
 use App\Models\Teacher;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
-use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
@@ -150,56 +150,231 @@ class AuthAccountWorkflowTest extends TestCase
         $this->assertNotSame($previousRememberToken, $user->fresh()->remember_token);
     }
 
-    public function test_password_reset_link_response_does_not_reveal_whether_email_exists_and_valid_token_resets_password(): void
+    public function test_password_reset_otp_response_is_generic_never_exposes_code_and_valid_otp_resets_password_once(): void
     {
-        Notification::fake();
+        Mail::fake();
         $user = User::factory()->create([
             'email' => 'recovery@example.test',
+            'password' => 'Original password 2026',
             'must_change_password' => true,
             'temporary_password' => 'Temporary recovery password 2026',
+            'is_active' => true,
+        ]);
+        $inactiveUser = User::factory()->create([
+            'email' => 'inactive.recovery@example.test',
+            'is_active' => false,
+        ]);
+        DB::table('sessions')->insert([
+            'id' => 'existing-recovery-session',
+            'user_id' => $user->id,
+            'ip_address' => '127.0.0.1',
+            'user_agent' => 'PHPUnit',
+            'payload' => 'serialized',
+            'last_activity' => now()->timestamp,
         ]);
 
-        $knownEmailResponse = $this->postJson('/api/auth/password/forgot', ['email' => $user->email])
+        $knownEmailResponse = $this->postJson('/api/auth/password/forgot', ['email' => 'RECOVERY@example.test'])
             ->assertAccepted();
         $unknownEmailResponse = $this->postJson('/api/auth/password/forgot', ['email' => 'unknown@example.test'])
             ->assertAccepted();
+        $inactiveEmailResponse = $this->postJson('/api/auth/password/forgot', ['email' => $inactiveUser->email])
+            ->assertAccepted();
 
         $this->assertSame($knownEmailResponse->json('message'), $unknownEmailResponse->json('message'));
-        Notification::assertSentTo($user, ResetPassword::class);
-        $notification = Notification::sent($user, ResetPassword::class)->first();
-        $this->assertInstanceOf(ResetPassword::class, $notification);
-        $mail = $notification->toMail($user);
-        $this->assertSame('http://localhost:4200/reset-password', explode('?', $mail->actionUrl, 2)[0]);
+        $this->assertSame($knownEmailResponse->json('message'), $inactiveEmailResponse->json('message'));
+        $this->assertSame(['message'], array_keys($knownEmailResponse->json()));
 
-        parse_str((string) parse_url($mail->actionUrl, PHP_URL_QUERY), $query);
-        $this->assertSame($user->email, $query['email'] ?? null);
-        $this->assertSame($notification->token, $query['token'] ?? null);
+        $otpCode = null;
+        Mail::assertSent(PasswordResetOtpMail::class, 1);
+        Mail::assertSent(PasswordResetOtpMail::class, function (PasswordResetOtpMail $mail) use ($user, &$otpCode): bool {
+            $otpCode = $mail->otpCode;
+
+            return $mail->hasTo($user->email)
+                && $mail->fullName === $user->name
+                && preg_match('/^\d{6}$/', $mail->otpCode) === 1
+                && $mail->expiresInMinutes === 10;
+        });
+        $this->assertNotNull($otpCode);
+        $this->assertStringNotContainsString((string) $otpCode, $knownEmailResponse->getContent());
+
+        // Stored OTP must be hashed, never plaintext
+        $storedToken = DB::table('password_reset_tokens')->where('email', $user->email)->value('token');
+        $this->assertNotNull($storedToken);
+        $this->assertNotSame($otpCode, $storedToken);
+        $this->assertTrue(Hash::check((string) $otpCode, (string) $storedToken));
+
+        $previousRememberToken = $user->remember_token;
 
         $this->postJson('/api/auth/password/reset', [
-            'email' => $user->email,
-            'token' => $notification->token,
+            'email' => 'RECOVERY@example.test',
+            'otp' => $otpCode,
             'password' => 'Recovered password 2026',
             'password_confirmation' => 'Recovered password 2026',
         ])->assertOk()->assertJsonPath('message', 'Password reset successfully.');
 
-        $this->assertTrue(Hash::check('Recovered password 2026', $user->fresh()->password));
-        $this->assertFalse($user->fresh()->must_change_password);
-        $this->assertNull($user->fresh()->temporary_password);
+        $freshUser = $user->fresh();
+        $this->assertTrue(Hash::check('Recovered password 2026', $freshUser->password));
+        $this->assertFalse($freshUser->must_change_password);
+        $this->assertNull($freshUser->temporary_password);
+        $this->assertNotSame($previousRememberToken, $freshUser->remember_token);
         $this->assertDatabaseMissing('password_reset_tokens', ['email' => $user->email]);
+        $this->assertDatabaseMissing('sessions', ['id' => 'existing-recovery-session']);
+
+        // Reusing the same OTP must be rejected
+        $this->postJson('/api/auth/password/reset', [
+            'email' => $user->email,
+            'otp' => $otpCode,
+            'password' => 'Another password 2026!',
+            'password_confirmation' => 'Another password 2026!',
+        ])->assertUnprocessable()->assertJsonValidationErrors('otp');
+
+        $this->assertTrue(Hash::check('Recovered password 2026', $user->fresh()->password));
     }
 
-    public function test_password_reset_rejects_an_invalid_token_without_changing_the_password(): void
+    public function test_password_reset_rejects_invalid_and_cross_account_otps_without_changing_password(): void
     {
-        $user = User::factory()->create(['password' => 'Current password 123']);
+        Mail::fake();
+        $userA = User::factory()->create(['email' => 'user-a@example.test', 'password' => 'Current password A 123']);
+        $userB = User::factory()->create(['email' => 'user-b@example.test', 'password' => 'Current password B 123']);
+
+        $this->postJson('/api/auth/password/forgot', ['email' => $userA->email])->assertAccepted();
+
+        $codeForA = null;
+        Mail::assertSent(PasswordResetOtpMail::class, function (PasswordResetOtpMail $mail) use (&$codeForA): bool {
+            $codeForA = $mail->otpCode;
+
+            return true;
+        });
+
+        $wrongCode = $codeForA === '123456' ? '654321' : '123456';
+
+        // Wrong 6-digit OTP
+        $this->postJson('/api/auth/password/reset', [
+            'email' => $userA->email,
+            'otp' => $wrongCode,
+            'password' => 'Recovered password 2026',
+            'password_confirmation' => 'Recovered password 2026',
+        ])->assertUnprocessable()->assertJsonValidationErrors('otp');
+
+        // Valid OTP for User A cannot reset User B
+        $this->postJson('/api/auth/password/reset', [
+            'email' => $userB->email,
+            'otp' => $codeForA,
+            'password' => 'Recovered password 2026',
+            'password_confirmation' => 'Recovered password 2026',
+        ])->assertUnprocessable()->assertJsonValidationErrors('otp');
+
+        // Malformed OTP format rejected
+        $this->postJson('/api/auth/password/reset', [
+            'email' => $userA->email,
+            'otp' => 'invalid-token',
+            'password' => 'Recovered password 2026',
+            'password_confirmation' => 'Recovered password 2026',
+        ])->assertUnprocessable()->assertJsonValidationErrors('otp');
+
+        $this->assertTrue(Hash::check('Current password A 123', $userA->fresh()->password));
+        $this->assertTrue(Hash::check('Current password B 123', $userB->fresh()->password));
+    }
+
+    public function test_password_reset_rejects_expired_otp_and_invalidates_previous_otp_on_new_request(): void
+    {
+        Mail::fake();
+        $user = User::factory()->create([
+            'email' => 'expiry.otp@example.test',
+            'password' => 'Initial password 2026',
+        ]);
+
+        // Request code #1 and let it expire
+        $this->postJson('/api/auth/password/forgot', ['email' => $user->email])->assertAccepted();
+        $sentCodes = [];
+        Mail::assertSent(PasswordResetOtpMail::class, function (PasswordResetOtpMail $mail) use (&$sentCodes): bool {
+            $sentCodes[] = $mail->otpCode;
+
+            return true;
+        });
+        $expiredCode = $sentCodes[0];
+
+        $this->travel(11)->minutes();
 
         $this->postJson('/api/auth/password/reset', [
             'email' => $user->email,
-            'token' => 'invalid-reset-token',
-            'password' => 'Recovered password 2026',
-            'password_confirmation' => 'Recovered password 2026',
-        ])->assertUnprocessable()->assertJsonValidationErrors('email');
+            'otp' => $expiredCode,
+            'password' => 'Expired attempt pass 2026',
+            'password_confirmation' => 'Expired attempt pass 2026',
+        ])->assertUnprocessable()->assertJsonValidationErrors('otp');
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => $user->email]);
+        $this->assertTrue(Hash::check('Initial password 2026', $user->fresh()->password));
 
-        $this->assertTrue(Hash::check('Current password 123', $user->fresh()->password));
+        // Request code #2, then immediately request code #3 — code #2 must be invalidated
+        $this->postJson('/api/auth/password/forgot', ['email' => $user->email])->assertAccepted();
+        $this->postJson('/api/auth/password/forgot', ['email' => $user->email])->assertAccepted();
+
+        $allMails = Mail::sent(PasswordResetOtpMail::class);
+        $this->assertCount(3, $allMails);
+        $supersededCode = $allMails[1]->otpCode;
+        $latestCode = $allMails[2]->otpCode;
+
+        if ($supersededCode !== $latestCode) {
+            $this->postJson('/api/auth/password/reset', [
+                'email' => $user->email,
+                'otp' => $supersededCode,
+                'password' => 'Old code password 2026',
+                'password_confirmation' => 'Old code password 2026',
+            ])->assertUnprocessable()->assertJsonValidationErrors('otp');
+        }
+
+        $this->postJson('/api/auth/password/reset', [
+            'email' => $user->email,
+            'otp' => $latestCode,
+            'password' => 'Latest code password 2026',
+            'password_confirmation' => 'Latest code password 2026',
+        ])->assertOk();
+
+        $this->assertTrue(Hash::check('Latest code password 2026', $user->fresh()->password));
+    }
+
+    public function test_password_reset_otp_rate_limits_code_requests_and_verification_attempts(): void
+    {
+        Mail::fake();
+        $user = User::factory()->create([
+            'email' => 'ratelimit.otp@example.test',
+            'password' => 'Protected password 2026',
+        ]);
+
+        // 3 OTP requests within 10 minutes succeed; 4th is rate-limited (429) even outside the 1-minute route throttle
+        for ($i = 0; $i < 3; $i++) {
+            $this->postJson('/api/auth/password/forgot', ['email' => $user->email])->assertAccepted();
+        }
+        $this->travel(2)->minutes();
+        $this->postJson('/api/auth/password/forgot', ['email' => $user->email])->assertTooManyRequests();
+        Mail::assertSent(PasswordResetOtpMail::class, 3);
+
+        $latestCode = Mail::sent(PasswordResetOtpMail::class)->last()->otpCode;
+        $wrongCode = $latestCode === '111111' ? '222222' : '111111';
+
+        // 5 failed OTP verification attempts invalidate the code and trigger verification rate limiting (429)
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $this->postJson('/api/auth/password/reset', [
+                'email' => $user->email,
+                'otp' => $wrongCode,
+                'password' => 'Attempted password 2026',
+                'password_confirmation' => 'Attempted password 2026',
+            ])->assertUnprocessable()->assertJsonValidationErrors('otp');
+        }
+
+        // Active OTP was burned after 5 failed attempts
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => $user->email]);
+
+        // Even after passing the 1-minute route throttle, the 6th verification attempt returns 429
+        $this->travel(2)->minutes();
+        $this->postJson('/api/auth/password/reset', [
+            'email' => $user->email,
+            'otp' => $latestCode,
+            'password' => 'Attempted password 2026',
+            'password_confirmation' => 'Attempted password 2026',
+        ])->assertTooManyRequests();
+
+        $this->assertTrue(Hash::check('Protected password 2026', $user->fresh()->password));
     }
 
     public function test_system_admin_can_create_school_staff_and_change_role_and_scope_with_audit_events(): void

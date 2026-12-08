@@ -7,10 +7,8 @@
   position: relative;
   overflow: hidden;
   background-color: var(--bg);
-  background-image:
-    radial-gradient(48% 55% at 12% 4%, rgba(20, 105, 92, 0.14), transparent 70%),
-    radial-gradient(40% 50% at 92% 10%, rgba(233, 168, 27, 0.16), transparent 70%),
-    radial-gradient(45% 45% at 62% 55%, rgba(47, 127, 181, 0.08), transparent 70%);
+  background-image: var(--mesh);
+  background-attachment: fixed;
 }
 
 .site-header {
@@ -300,14 +298,14 @@ p {
   position: relative;
   z-index: 1;
   width: min(100%, 25rem);
-  padding: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 26px;
+  padding: 26px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 30px;
   background:
-    radial-gradient(80% 70% at 100% 0%, rgba(233, 168, 27, 0.18), transparent 60%),
-    linear-gradient(160deg, #104940, var(--side));
+    radial-gradient(360px 240px at 88% 8%, var(--brand-3) 0%, transparent 65%),
+    linear-gradient(135deg, var(--side-2) 0%, var(--side) 100%);
   color: #fff;
-  box-shadow: 0 34px 70px -28px rgba(11, 45, 40, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: var(--glow-brand);
 }
 
 .preview-top {
@@ -661,11 +659,10 @@ p {
   width: min(100% - 3rem, 1280px);
   margin: 16px auto 48px;
   padding: 44px 48px;
-  border-radius: 28px;
+  border-radius: 34px;
   background:
-    radial-gradient(60% 120% at 100% 0%, rgba(233, 168, 27, 0.28), transparent 60%),
-    radial-gradient(60% 100% at 0% 100%, rgba(20, 105, 92, 0.45), transparent 62%),
-    linear-gradient(135deg, var(--brand), #082F29);
+    radial-gradient(520px 320px at 85% 10%, var(--brand-3) 0%, transparent 65%),
+    linear-gradient(135deg, var(--side-2) 0%, var(--side) 100%);
   color: #fff;
   box-shadow: var(--glow-brand);
 }
@@ -675,10 +672,11 @@ p {
   position: absolute;
   right: -70px;
   top: -90px;
-  width: 280px;
-  height: 280px;
+  width: 320px;
+  height: 320px;
   border-radius: 50%;
-  border: 42px solid rgba(233, 168, 27, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
   pointer-events: none;
 }
 

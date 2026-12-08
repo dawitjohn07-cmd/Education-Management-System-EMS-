@@ -18,6 +18,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
@@ -30,37 +31,81 @@ class AssignmentController extends Controller
     public const ATTACHMENT_MAX_KB = 10240;
 
     public const ATTACHMENT_ALLOWED_MIMES = 'pdf,doc,docx,txt,jpg,jpeg,png';
+
     public function index(Request $request): AnonymousResourceCollection
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
+
         $filters = $request->validate([
             'school_id' => ['sometimes', 'integer', 'exists:schools,id'],
             'academic_year_id' => ['sometimes', 'integer', 'exists:academic_years,id'],
             'section_id' => ['sometimes', 'integer', 'exists:sections,id'],
+            'student_id' => ['sometimes', 'integer', 'exists:students,id'],
             'search' => ['sometimes', 'string', 'max:120'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
-        $query = $this->visibleTo($user)
+
+        $parentLinkedStudentIds = null;
+        if ($user->hasRole('parent') && $user->parentProfile !== null) {
+            $allLinkedIds = $user->parentProfile->students()
+                ->whereNull('students.deleted_at')
+                ->pluck('students.id')
+                ->map(fn ($id): int => (int) $id)
+                ->all();
+
+            if (isset($filters['student_id'])) {
+                $requestedStudentId = (int) $filters['student_id'];
+                abort_unless(
+                    in_array($requestedStudentId, $allLinkedIds, true),
+                    403,
+                    'You can only view assignments for your linked children.',
+                );
+                $parentLinkedStudentIds = [$requestedStudentId];
+            } else {
+                $parentLinkedStudentIds = $allLinkedIds;
+            }
+        } elseif (isset($filters['student_id'])) {
+            abort(403, 'Student filtering is only available to parents for their linked children.');
+        }
+
+        $query = $this->visibleTo($user, $parentLinkedStudentIds)
             ->when(isset($filters['school_id']), fn (Builder $query) => $query->where('school_id', $filters['school_id']))
             ->when(isset($filters['academic_year_id']), fn (Builder $query) => $query->where('academic_year_id', $filters['academic_year_id']))
             ->when(isset($filters['section_id']), fn (Builder $query) => $query->where('section_id', $filters['section_id']))
             ->when(isset($filters['search']), fn (Builder $query) => $query->where('title', 'ilike', '%'.$filters['search'].'%'))
-            ->with(['academicYear', 'term', 'section.schoolClass', 'classSubject.subject', 'teacherAssignment.teacher']);
+            ->with($this->resourceRelations());
 
+        $parentActiveEnrollments = collect();
         if ($user->hasRole('student') && $user->studentProfile !== null) {
             $enrollmentIds = $user->studentProfile->enrollments()->where('status', 'active')->select('id');
             $query->with(['submissions' => fn ($submissions) => $submissions->whereIn('student_enrollment_id', $enrollmentIds)->with('studentEnrollment.student')]);
         } elseif ($user->hasRole('parent') && $user->parentProfile !== null) {
-            $enrollmentIds = StudentEnrollment::query()->whereIn('student_id', $user->parentProfile->students()->select('students.id'))
-                ->where('status', 'active')->select('id');
+            $parentActiveEnrollments = StudentEnrollment::query()
+                ->whereIn('student_id', $parentLinkedStudentIds ?? [])
+                ->where('status', 'active')
+                ->whereHas('student', fn (Builder $studentQuery) => $studentQuery->whereNull('deleted_at'))
+                ->with('student')
+                ->get();
+            $enrollmentIds = $parentActiveEnrollments->pluck('id');
             $query->with(['submissions' => fn ($submissions) => $submissions->whereIn('student_enrollment_id', $enrollmentIds)->with('studentEnrollment.student')]);
         } else {
-            $query->with('submissions.studentEnrollment.student');
+            $query->with(['submissions' => fn ($submissions) => $submissions
+                ->whereHas('studentEnrollment.student', fn (Builder $studentQuery) => $studentQuery->whereNull('deleted_at'))
+                ->with('studentEnrollment.student')
+                ->orderByDesc('submitted_at')
+                ->orderByDesc('id')]);
         }
 
         $assignments = $query->orderByDesc('due_at')->paginate($filters['per_page'] ?? 25);
+
+        if ($user->hasRole('parent') && $user->parentProfile !== null) {
+            $assignments->getCollection()->each(function (Assignment $assignment) use ($parentActiveEnrollments): void {
+                $children = $this->matchingLinkedChildren($assignment, $parentActiveEnrollments);
+                $assignment->setAttribute('linked_children', $children);
+            });
+        }
 
         return AssignmentResource::collection($assignments);
     }
@@ -70,19 +115,59 @@ class AssignmentController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
+        $this->assertCanManageAssignments($user);
+
         $data = $this->validateAssignment($request);
         $this->assertTeacherAssignment($user, $data);
         $classSubject = ClassSubject::query()->with(['section.schoolClass.gradeLevel', 'subject'])->findOrFail($data['class_subject_id']);
         $this->assertAcademicContextMatches($data, (int) $classSubject->section->schoolClass->academic_year_id);
-        $assignment = Assignment::query()->create([
-            ...$data,
-            'school_id' => $classSubject->subject->school_id,
-            'section_id' => $classSubject->section_id,
-            'created_by' => $user->id,
-            'status' => 'draft',
-        ]);
 
-        return (new AssignmentResource($assignment->load($this->resourceRelations())))->response()->setStatusCode(201);
+        $uploadedFile = $request->file('attachment');
+        $newStoragePath = null;
+
+        try {
+            $assignment = DB::transaction(function () use ($data, $classSubject, $user, $uploadedFile, &$newStoragePath): Assignment {
+                $assignment = Assignment::query()->create([
+                    'academic_year_id' => $data['academic_year_id'],
+                    'term_id' => $data['term_id'] ?? null,
+                    'class_subject_id' => $data['class_subject_id'],
+                    'teacher_assignment_id' => $data['teacher_assignment_id'],
+                    'title' => $data['title'],
+                    'instructions' => $data['instructions'],
+                    'due_at' => $data['due_at'],
+                    'maximum_score' => $data['maximum_score'] ?? null,
+                    'school_id' => $classSubject->subject->school_id,
+                    'section_id' => $classSubject->section_id,
+                    'created_by' => $user->id,
+                    'status' => 'draft',
+                ]);
+
+                if ($uploadedFile instanceof UploadedFile) {
+                    $storedPath = $uploadedFile->store(
+                        'assignments/'.$assignment->school_id.'/'.$assignment->id,
+                        'local',
+                    );
+                    abort_unless(is_string($storedPath) && $storedPath !== '', 500, 'The assignment file could not be stored.');
+                    $newStoragePath = $storedPath;
+
+                    $assignment->forceFill([
+                        'attachment_original_name' => $this->safeOriginalName($uploadedFile->getClientOriginalName(), 'assignment-file'),
+                        'attachment_storage_path' => $storedPath,
+                        'attachment_mime_type' => $uploadedFile->getMimeType() ?? 'application/octet-stream',
+                        'attachment_size_bytes' => (int) $uploadedFile->getSize(),
+                    ])->save();
+                }
+
+                return $assignment;
+            });
+        } catch (Throwable $exception) {
+            if (is_string($newStoragePath) && $newStoragePath !== '') {
+                Storage::disk('local')->delete($newStoragePath);
+            }
+            throw $exception;
+        }
+
+        return (new AssignmentResource($assignment->fresh()->load($this->resourceRelations())))->response()->setStatusCode(201);
     }
 
     public function update(Request $request, Assignment $assignment): AssignmentResource
@@ -90,18 +175,71 @@ class AssignmentController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
+        $this->assertCanManageAssignments($user);
         $this->authorizeTeacherOwner($user, $assignment);
         abort_unless($assignment->status === 'draft' && ! $assignment->submissions()->exists(), 409);
-        $data = $this->validateAssignment($request);
+
+        $data = $this->validateAssignment($request, allowRemoval: true);
         $this->assertTeacherAssignment($user, $data);
         $classSubject = ClassSubject::query()->with(['section.schoolClass.gradeLevel', 'subject'])->findOrFail($data['class_subject_id']);
         $this->assertAcademicContextMatches($data, (int) $classSubject->section->schoolClass->academic_year_id);
 
-        $assignment->fill([
-            ...$data,
-            'school_id' => $classSubject->subject->school_id,
-            'section_id' => $classSubject->section_id,
-        ])->save();
+        $uploadedFile = $request->file('attachment');
+        $removeAttachment = (bool) ($data['remove_attachment'] ?? false);
+        $newStoragePath = null;
+        $previousStoragePath = null;
+
+        try {
+            DB::transaction(function () use ($assignment, $data, $classSubject, $uploadedFile, $removeAttachment, &$newStoragePath, &$previousStoragePath): void {
+                $attachmentAttributes = [];
+                if ($uploadedFile instanceof UploadedFile) {
+                    $storedPath = $uploadedFile->store(
+                        'assignments/'.$classSubject->subject->school_id.'/'.$assignment->id,
+                        'local',
+                    );
+                    abort_unless(is_string($storedPath) && $storedPath !== '', 500, 'The assignment file could not be stored.');
+                    $newStoragePath = $storedPath;
+                    $previousStoragePath = $assignment->attachment_storage_path;
+                    $attachmentAttributes = [
+                        'attachment_original_name' => $this->safeOriginalName($uploadedFile->getClientOriginalName(), 'assignment-file'),
+                        'attachment_storage_path' => $storedPath,
+                        'attachment_mime_type' => $uploadedFile->getMimeType() ?? 'application/octet-stream',
+                        'attachment_size_bytes' => (int) $uploadedFile->getSize(),
+                    ];
+                } elseif ($removeAttachment && $assignment->attachment_storage_path !== null) {
+                    $previousStoragePath = $assignment->attachment_storage_path;
+                    $attachmentAttributes = [
+                        'attachment_original_name' => null,
+                        'attachment_storage_path' => null,
+                        'attachment_mime_type' => null,
+                        'attachment_size_bytes' => null,
+                    ];
+                }
+
+                $assignment->fill([
+                    'academic_year_id' => $data['academic_year_id'],
+                    'term_id' => $data['term_id'] ?? null,
+                    'class_subject_id' => $data['class_subject_id'],
+                    'teacher_assignment_id' => $data['teacher_assignment_id'],
+                    'title' => $data['title'],
+                    'instructions' => $data['instructions'],
+                    'due_at' => $data['due_at'],
+                    'maximum_score' => $data['maximum_score'] ?? null,
+                    'school_id' => $classSubject->subject->school_id,
+                    'section_id' => $classSubject->section_id,
+                    ...$attachmentAttributes,
+                ])->save();
+            });
+        } catch (Throwable $exception) {
+            if (is_string($newStoragePath) && $newStoragePath !== '') {
+                Storage::disk('local')->delete($newStoragePath);
+            }
+            throw $exception;
+        }
+
+        if (is_string($previousStoragePath) && $previousStoragePath !== '' && $previousStoragePath !== $newStoragePath) {
+            Storage::disk('local')->delete($previousStoragePath);
+        }
 
         return new AssignmentResource($assignment->fresh()->load($this->resourceRelations()));
     }
@@ -111,9 +249,16 @@ class AssignmentController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
+        $this->assertCanManageAssignments($user);
         $this->authorizeTeacherOwner($user, $assignment);
         abort_unless($assignment->status === 'draft' && ! $assignment->submissions()->exists(), 409);
+
+        $attachmentPath = $assignment->attachment_storage_path;
         $assignment->delete();
+
+        if (is_string($attachmentPath) && $attachmentPath !== '') {
+            Storage::disk('local')->delete($attachmentPath);
+        }
 
         return response()->json(['message' => 'Draft assignment deleted.']);
     }
@@ -123,6 +268,7 @@ class AssignmentController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
+        $this->assertCanManageAssignments($user);
         $this->authorizeTeacherOwner($user, $assignment);
         abort_unless($assignment->status === 'draft', 409);
         $assignment->forceFill(['status' => 'published', 'published_at' => now()])->save();
@@ -132,6 +278,7 @@ class AssignmentController extends Controller
             ->where('student_enrollments.academic_year_id', $assignment->academic_year_id)
             ->where('student_enrollments.status', 'active')
             ->where('students.school_id', $assignment->school_id)
+            ->whereNull('students.deleted_at')
             ->pluck('students.id');
         $userIds = DB::table('students')->whereIn('id', $studentIds)->whereNotNull('user_id')->pluck('user_id')
             ->merge(DB::table('parent_student')->whereIn('student_id', $studentIds)->join('parents', 'parents.id', '=', 'parent_student.parent_id')->pluck('parents.user_id'))
@@ -144,6 +291,36 @@ class AssignmentController extends Controller
         ));
 
         return new AssignmentResource($assignment->fresh()->load($this->resourceRelations()));
+    }
+
+    public function downloadAssignmentAttachment(Request $request, Assignment $assignment): StreamedResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
+
+        abort_unless(
+            $this->canDownloadAssignmentAttachment($user, $assignment),
+            403,
+            'You are not authorized to access this assignment attachment.',
+        );
+
+        abort_unless(
+            is_string($assignment->attachment_storage_path)
+            && $assignment->attachment_storage_path !== ''
+            && Storage::disk('local')->exists($assignment->attachment_storage_path),
+            404,
+            'Assignment attachment not found.',
+        );
+
+        return Storage::disk('local')->download(
+            $assignment->attachment_storage_path,
+            $assignment->attachment_original_name ?: 'assignment-file',
+            [
+                'Content-Type' => $assignment->attachment_mime_type ?: 'application/octet-stream',
+                'X-Content-Type-Options' => 'nosniff',
+            ],
+        );
     }
 
     public function submit(Request $request, Assignment $assignment): JsonResponse
@@ -213,7 +390,7 @@ class AssignmentController extends Controller
                     $newStoragePath = $storedPath;
                     $previousStoragePath = $submission->attachment_storage_path;
                     $attachmentAttributes = [
-                        'attachment_original_name' => $this->safeOriginalName($uploadedFile->getClientOriginalName()),
+                        'attachment_original_name' => $this->safeOriginalName($uploadedFile->getClientOriginalName(), 'assignment-submission'),
                         'attachment_storage_path' => $storedPath,
                         'attachment_mime_type' => $uploadedFile->getMimeType() ?? 'application/octet-stream',
                         'attachment_size_bytes' => (int) $uploadedFile->getSize(),
@@ -296,8 +473,17 @@ class AssignmentController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
+        $this->assertCanManageAssignments($user);
         $this->authorizeTeacherOwner($user, $assignment);
-        $submissions = $assignment->submissions()->with('studentEnrollment.student')->orderBy('submitted_at')->paginate(50);
+        $submissions = $assignment->submissions()
+            ->whereHas('studentEnrollment', fn (Builder $enrollmentQuery) => $enrollmentQuery
+                ->whereHas('student', fn (Builder $studentQuery) => $studentQuery
+                    ->where('school_id', $assignment->school_id)
+                    ->whereNull('deleted_at')))
+            ->with('studentEnrollment.student')
+            ->orderByDesc('submitted_at')
+            ->orderByDesc('id')
+            ->paginate(50);
 
         return AssignmentSubmissionResource::collection($submissions);
     }
@@ -307,8 +493,13 @@ class AssignmentController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         abort_if($user->hasRole('record_officer'), 403, 'Assignments are not available to record officers.');
+        $this->assertCanManageAssignments($user);
         $this->authorizeTeacherOwner($user, $assignment);
         abort_unless((int) $submission->assignment_id === (int) $assignment->id, 404);
+        $enrollment = $submission->studentEnrollment()->with(['student.user', 'student.parents.user'])->first();
+        $student = $enrollment?->student;
+        abort_unless($student !== null && $student->deleted_at === null && (int) $student->school_id === (int) $assignment->school_id, 404);
+
         $scoreRules = ['nullable', 'numeric', 'min:0'];
         if ($assignment->maximum_score !== null) {
             $scoreRules[] = 'max:'.$assignment->maximum_score;
@@ -317,14 +508,25 @@ class AssignmentController extends Controller
             'score' => $scoreRules,
             'feedback' => ['nullable', 'string', 'max:10000'],
         ]);
+        $feedback = isset($validated['feedback']) ? trim((string) $validated['feedback']) : null;
+        if ($feedback === '') {
+            $feedback = null;
+        }
+        $hasScore = array_key_exists('score', $validated) && $validated['score'] !== null;
+        if (! $hasScore && $feedback === null) {
+            throw ValidationException::withMessages([
+                'score' => ['Enter a score or feedback before saving the grade.'],
+            ]);
+        }
+
         $submission->forceFill([
-            'score' => $validated['score'] ?? null,
-            'feedback' => $validated['feedback'] ?? null,
+            'score' => $hasScore ? $validated['score'] : null,
+            'feedback' => $feedback,
             'status' => 'graded',
             'graded_by' => $user->id,
             'graded_at' => now(),
         ])->save();
-        $student = $submission->studentEnrollment()->with(['student.user', 'student.parents.user'])->firstOrFail()->student;
+
         $recipients = collect([$student->user])->filter();
         $recipients = $recipients->merge($student->parents->pluck('user')->filter())->unique('id');
         Notification::send($recipients, new EmsMessageNotification(
@@ -337,7 +539,8 @@ class AssignmentController extends Controller
         return (new AssignmentSubmissionResource($submission->fresh()->load('studentEnrollment.student')))->response();
     }
 
-    private function visibleTo(User $user): Builder
+    /** @param array<int, int>|null $parentStudentIds */
+    private function visibleTo(User $user, ?array $parentStudentIds = null): Builder
     {
         $query = Assignment::query();
 
@@ -359,13 +562,18 @@ class AssignmentController extends Controller
         if ($user->hasRole('student') && $user->studentProfile !== null) {
             $studentIds->push($user->studentProfile->id);
         } elseif ($user->hasRole('parent') && $user->parentProfile !== null) {
-            $studentIds = $user->parentProfile->students()->pluck('students.id');
+            $studentIds = $parentStudentIds !== null
+                ? collect($parentStudentIds)
+                : $user->parentProfile->students()->whereNull('students.deleted_at')->pluck('students.id');
         }
         if ($studentIds->isNotEmpty()) {
             $activeEnrollments = DB::table('student_enrollments')
+                ->join('students', 'students.id', '=', 'student_enrollments.student_id')
                 ->select('student_enrollments.id')
                 ->whereColumn('student_enrollments.section_id', 'assignments.section_id')
                 ->whereColumn('student_enrollments.academic_year_id', 'assignments.academic_year_id')
+                ->whereColumn('students.school_id', 'assignments.school_id')
+                ->whereNull('students.deleted_at')
                 ->whereIn('student_enrollments.student_id', $studentIds)
                 ->where('student_enrollments.status', 'active');
 
@@ -375,10 +583,40 @@ class AssignmentController extends Controller
         return $query->whereRaw('1 = 0');
     }
 
-    /** @return array<string, mixed> */
-    private function validateAssignment(Request $request): array
+    /**
+     * @param  Collection<int, StudentEnrollment>  $enrollments
+     * @return list<array{id: int, registration_number: string, name: string}>
+     */
+    private function matchingLinkedChildren(Assignment $assignment, Collection $enrollments): array
     {
-        return $request->validate([
+        return $enrollments
+            ->filter(fn (StudentEnrollment $enrollment): bool => (int) $enrollment->section_id === (int) $assignment->section_id
+                && (int) $enrollment->academic_year_id === (int) $assignment->academic_year_id
+                && $enrollment->student !== null
+                && (int) $enrollment->student->school_id === (int) $assignment->school_id)
+            ->unique('student_id')
+            ->map(fn (StudentEnrollment $enrollment): array => [
+                'id' => (int) $enrollment->student->id,
+                'registration_number' => (string) $enrollment->student->registration_number,
+                'name' => trim($enrollment->student->first_name.' '.$enrollment->student->last_name),
+            ])
+            ->values()
+            ->all();
+    }
+
+    private function assertCanManageAssignments(User $user): void
+    {
+        abort_unless(
+            $user->hasRole('teacher') && $user->hasPermissionTo('assignments.manage') && $user->teacherProfile !== null,
+            403,
+            'Only assigned teachers can manage assignments.',
+        );
+    }
+
+    /** @return array<string, mixed> */
+    private function validateAssignment(Request $request, bool $allowRemoval = false): array
+    {
+        $rules = [
             'academic_year_id' => ['required', 'integer', 'exists:academic_years,id'],
             'term_id' => ['nullable', 'integer', 'exists:terms,id'],
             'class_subject_id' => ['required', 'integer', 'exists:class_subjects,id'],
@@ -387,6 +625,15 @@ class AssignmentController extends Controller
             'instructions' => ['required', 'string', 'max:20000'],
             'due_at' => ['required', 'date', 'after:now'],
             'maximum_score' => ['nullable', 'numeric', 'gt:0', 'max:999999.99'],
+            'attachment' => ['nullable', 'file', 'mimes:'.self::ATTACHMENT_ALLOWED_MIMES, 'max:'.self::ATTACHMENT_MAX_KB],
+        ];
+        if ($allowRemoval) {
+            $rules['remove_attachment'] = ['sometimes', 'boolean'];
+        }
+
+        return $request->validate($rules, [
+            'attachment.mimes' => 'The attachment must be a PDF, DOC, DOCX, TXT, JPG, or PNG file.',
+            'attachment.max' => 'The attachment must not be larger than 10 MB.',
         ]);
     }
 
@@ -408,9 +655,9 @@ class AssignmentController extends Controller
     private function assertTeacherAssignment(User $user, array $data): void
     {
         $teacher = $user->teacherProfile;
-        $assignment = TeacherAssignment::query()->with('classSubject.section.schoolClass', 'teacher')
+        $assignment = TeacherAssignment::query()->with('classSubject.section.schoolClass.gradeLevel', 'teacher')
             ->whereKey($data['teacher_assignment_id'])->firstOrFail();
-        $classSubject = ClassSubject::query()->with('subject')->whereKey($data['class_subject_id'])->firstOrFail();
+        $classSubject = ClassSubject::query()->with(['subject', 'section.schoolClass.gradeLevel'])->whereKey($data['class_subject_id'])->firstOrFail();
         $year = AcademicYear::query()->whereKey($data['academic_year_id'])->firstOrFail();
         $termMatches = empty($data['term_id']) || DB::table('terms')
             ->where('id', $data['term_id'])->where('academic_year_id', $year->id)->exists();
@@ -436,6 +683,54 @@ class AssignmentController extends Controller
         ]);
     }
 
+    private function canDownloadAssignmentAttachment(User $user, Assignment $assignment): bool
+    {
+        if ($this->isTeacherOwner($user, $assignment)) {
+            return true;
+        }
+
+        if ($user->hasRole('director') && $user->hasPermissionTo('assignments.view_school')) {
+            return $user->schools()
+                ->where('schools.id', $assignment->school_id)
+                ->wherePivot('status', 'active')
+                ->exists();
+        }
+
+        if ($assignment->status !== 'published') {
+            return false;
+        }
+
+        if ($user->hasRole('student') && $user->studentProfile !== null) {
+            return StudentEnrollment::query()
+                ->where('student_id', $user->studentProfile->id)
+                ->where('section_id', $assignment->section_id)
+                ->where('academic_year_id', $assignment->academic_year_id)
+                ->where('status', 'active')
+                ->whereHas('student', fn (Builder $query) => $query->where('school_id', $assignment->school_id)->whereNull('deleted_at'))
+                ->exists();
+        }
+
+        if ($user->hasRole('parent') && $user->parentProfile !== null) {
+            $linkedStudentIds = $user->parentProfile->students()
+                ->where('students.school_id', $assignment->school_id)
+                ->whereNull('students.deleted_at')
+                ->pluck('students.id');
+
+            if ($linkedStudentIds->isEmpty()) {
+                return false;
+            }
+
+            return StudentEnrollment::query()
+                ->whereIn('student_id', $linkedStudentIds)
+                ->where('section_id', $assignment->section_id)
+                ->where('academic_year_id', $assignment->academic_year_id)
+                ->where('status', 'active')
+                ->exists();
+        }
+
+        return false;
+    }
+
     private function canDownloadSubmissionAttachment(User $user, Assignment $assignment, AssignmentSubmission $submission): bool
     {
         if ($this->isTeacherOwner($user, $assignment)) {
@@ -449,8 +744,20 @@ class AssignmentController extends Controller
                 ->exists();
         }
 
-        if ($user->hasRole('student') && $user->studentProfile !== null && $assignment->status === 'published') {
+        if ($assignment->status !== 'published') {
+            return false;
+        }
+
+        if ($user->hasRole('student') && $user->studentProfile !== null) {
             return (int) $submission->studentEnrollment->student_id === (int) $user->studentProfile->id;
+        }
+
+        if ($user->hasRole('parent') && $user->parentProfile !== null) {
+            return $user->parentProfile->students()
+                ->where('students.id', $submission->studentEnrollment->student_id)
+                ->where('students.school_id', $assignment->school_id)
+                ->whereNull('students.deleted_at')
+                ->exists();
         }
 
         return false;
@@ -477,10 +784,10 @@ class AssignmentController extends Controller
             && $user->schools()->where('schools.id', $teacher->school_id)->wherePivot('status', 'active')->exists();
     }
 
-    private function safeOriginalName(string $filename): string
+    private function safeOriginalName(string $filename, string $fallback = 'assignment-file'): string
     {
         $name = basename(str_replace('\\', '/', $filename));
-        $name = preg_replace('/[\x00-\x1F\x7F]/u', '', $name) ?: 'assignment-submission';
+        $name = preg_replace('/[\x00-\x1F\x7F]/u', '', $name) ?: $fallback;
 
         return mb_substr($name, 0, 255);
     }
@@ -488,6 +795,6 @@ class AssignmentController extends Controller
     /** @return array<int, string> */
     private function resourceRelations(): array
     {
-        return ['academicYear', 'term', 'section.schoolClass', 'classSubject.subject', 'teacherAssignment.teacher'];
+        return ['academicYear', 'term', 'section.schoolClass.gradeLevel', 'classSubject.subject', 'teacherAssignment.teacher'];
     }
 }

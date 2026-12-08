@@ -347,4 +347,188 @@ class RecordAttendanceTest extends TestCase
             ->getJson("/api/attendance/sessions/{$sessionId}")
             ->assertOk();
     }
+
+    public function test_attendance_rejects_future_dates_exposes_readable_section_summary_flags_future_records_and_denies_cross_school_edits(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+
+        $secondStudent = Student::factory()->for($scenario['school'])->create();
+        $secondEnrollment = StudentEnrollment::factory()
+            ->for($secondStudent)
+            ->for($scenario['academic_year'])
+            ->for($scenario['section']->schoolClass, 'schoolClass')
+            ->for($scenario['section'])
+            ->create();
+
+        // Future date is rejected
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => now()->addDay()->toDateString(),
+                'session_type' => 'daily',
+                'records' => [[
+                    'student_enrollment_id' => $scenario['enrollment']->id,
+                    'status' => 'present',
+                ]],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['attendance_date']);
+
+        // Valid session returns readable section label, status summary totals, and non-future flag
+        $created = $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => now()->toDateString(),
+                'session_type' => 'daily',
+                'records' => [
+                    [
+                        'student_enrollment_id' => $scenario['enrollment']->id,
+                        'status' => 'present',
+                    ],
+                    [
+                        'student_enrollment_id' => $secondEnrollment->id,
+                        'status' => 'late',
+                        'notes' => 'Arrived 10 minutes late.',
+                    ],
+                ],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.is_future_dated', false)
+            ->assertJsonPath('data.summary.total', 2)
+            ->assertJsonPath('data.summary.present', 1)
+            ->assertJsonPath('data.summary.late', 1)
+            ->assertJsonPath('data.summary.absent', 0)
+            ->assertJsonPath('data.summary.excused', 0);
+
+        $sessionId = (int) $created->json('data.id');
+        $this->assertNotEmpty($created->json('data.section_label'));
+        $this->assertStringContainsString($scenario['section']->name, (string) $created->json('data.section_label'));
+
+        // Legacy future-dated session in DB is flagged clearly in list response
+        $futureSession = AttendanceSession::query()->create([
+            'school_id' => $scenario['school']->id,
+            'academic_year_id' => $scenario['academic_year']->id,
+            'section_id' => $scenario['section']->id,
+            'recorded_by' => $scenario['teacher_user']->id,
+            'attendance_date' => now()->addDays(10)->toDateString(),
+            'session_type' => 'daily',
+            'period_number' => 0,
+            'status' => 'approved',
+        ]);
+
+        $listResponse = $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->getJson('/api/attendance/sessions')
+            ->assertOk();
+        $futureRow = collect($listResponse->json('data'))->firstWhere('id', $futureSession->id);
+        $this->assertNotNull($futureRow);
+        $this->assertTrue($futureRow['is_future_dated']);
+
+        // Cross-school teacher cannot view, edit, or submit another school's session
+        $this->actingAs($otherSchool['teacher_user'], 'sanctum')
+            ->getJson("/api/attendance/sessions/{$sessionId}")
+            ->assertNotFound();
+        $this->actingAs($otherSchool['teacher_user'], 'sanctum')
+            ->putJson("/api/attendance/sessions/{$sessionId}", [
+                'records' => [[
+                    'student_enrollment_id' => $scenario['enrollment']->id,
+                    'status' => 'absent',
+                ]],
+            ])
+            ->assertNotFound();
+        $this->actingAs($otherSchool['teacher_user'], 'sanctum')
+            ->postJson("/api/attendance/sessions/{$sessionId}/submit")
+            ->assertNotFound();
+    }
+
+    public function test_authorized_teacher_loads_only_active_enrolled_students_for_assigned_section_and_excludes_other_sections_and_schools(): void
+    {
+        $this->seed(EmsAccessControlSeeder::class);
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+
+        $teacherUser = $scenario['teacher_user'];
+        $teacherRole = Role::query()->where('name', 'teacher')->firstOrFail();
+        $teacherUser->roles()->syncWithoutDetaching([$teacherRole->id]);
+
+        // Second active student in the teacher's assigned section
+        $secondActiveStudent = Student::factory()->for($scenario['school'])->create([
+            'first_name' => 'Hana',
+            'last_name' => 'Bekele',
+        ]);
+        $secondActiveEnrollment = StudentEnrollment::factory()
+            ->for($secondActiveStudent)
+            ->for($scenario['academic_year'])
+            ->for($scenario['section']->schoolClass, 'schoolClass')
+            ->for($scenario['section'])
+            ->create(['status' => 'active']);
+
+        // Completed enrollment in the teacher's assigned section must NOT appear in active attendance roster
+        $completedStudent = Student::factory()->for($scenario['school'])->create([
+            'first_name' => 'Promoted',
+            'last_name' => 'Learner',
+        ]);
+        StudentEnrollment::factory()
+            ->for($completedStudent)
+            ->for($scenario['academic_year'])
+            ->for($scenario['section']->schoolClass, 'schoolClass')
+            ->for($scenario['section'])
+            ->create(['status' => 'completed']);
+
+        // Unassigned section in the SAME school with its own active student + a student who also had a completed enrollment in teacher's section
+        $unassignedSection = Section::factory()
+            ->for($scenario['section']->schoolClass, 'schoolClass')
+            ->create(['name' => 'Unassigned Section']);
+        $otherSectionStudent = Student::factory()->for($scenario['school'])->create([
+            'first_name' => 'Other',
+            'last_name' => 'Section',
+        ]);
+        StudentEnrollment::factory()
+            ->for($otherSectionStudent)
+            ->for($scenario['academic_year'])
+            ->for($scenario['section']->schoolClass, 'schoolClass')
+            ->for($unassignedSection)
+            ->create(['status' => 'active']);
+
+        // Options endpoint reports accurate active_student_count (2) for the assigned section
+        $this->actingAs($teacherUser->fresh(), 'sanctum')
+            ->getJson('/api/assessments/options')
+            ->assertOk()
+            ->assertJsonPath('data.assignments.0.section_id', $scenario['section']->id)
+            ->assertJsonPath('data.assignments.0.active_student_count', 2);
+
+        // Authorized teacher requesting their assigned section receives ONLY the 2 active students in that section
+        $response = $this->actingAs($teacherUser->fresh(), 'sanctum')
+            ->getJson('/api/students?section_id='.$scenario['section']->id.'&per_page=100')
+            ->assertOk();
+
+        $returnedIds = collect($response->json('data'))->pluck('id')->all();
+        $this->assertEqualsCanonicalizing(
+            [$scenario['student']->id, $secondActiveStudent->id],
+            $returnedIds,
+        );
+        $this->assertNotContains($completedStudent->id, $returnedIds);
+        $this->assertNotContains($otherSectionStudent->id, $returnedIds);
+        $this->assertNotContains($otherSchool['student']->id, $returnedIds);
+
+        // Returned active enrollments are strictly scoped to the selected section
+        $returnedEnrollmentIds = collect($response->json('data'))
+            ->flatMap(fn (array $student): array => collect($student['enrollments'])->pluck('id')->all())
+            ->all();
+        $this->assertEqualsCanonicalizing(
+            [$scenario['enrollment']->id, $secondActiveEnrollment->id],
+            $returnedEnrollmentIds,
+        );
+
+        // Unassigned same-school section and cross-school section / school_id are denied
+        $this->actingAs($teacherUser->fresh(), 'sanctum')
+            ->getJson('/api/students?section_id='.$unassignedSection->id)
+            ->assertNotFound();
+        $this->actingAs($teacherUser->fresh(), 'sanctum')
+            ->getJson('/api/students?section_id='.$otherSchool['section']->id)
+            ->assertNotFound();
+        $this->actingAs($teacherUser->fresh(), 'sanctum')
+            ->getJson('/api/students?school_id='.$otherSchool['school']->id.'&section_id='.$scenario['section']->id)
+            ->assertNotFound();
+    }
 }

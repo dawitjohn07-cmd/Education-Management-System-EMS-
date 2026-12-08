@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class AttendanceSessionController extends Controller
 {
@@ -37,7 +38,7 @@ class AttendanceSessionController extends Controller
 
         $sessions = AttendanceSession::query()
             ->visibleTo($user)
-            ->with(['records.studentEnrollment.student'])
+            ->with($this->resourceRelations())
             ->when(
                 isset($filters['section_id']),
                 fn (Builder $query) => $query->where('section_id', $filters['section_id']),
@@ -82,7 +83,23 @@ class AttendanceSessionController extends Controller
         $attendanceSession = DB::transaction(function () use ($validated, $user): AttendanceSession {
             $section = Section::query()
                 ->with(['schoolClass.gradeLevel', 'schoolClass.academicYear'])
-                ->findOrFail($validated['section_id']);
+                ->whereKey($validated['section_id'])
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $periodNumber = $validated['session_type'] === 'periodic' ? (int) ($validated['period_number'] ?? 0) : 0;
+            $alreadyExists = AttendanceSession::query()
+                ->where('section_id', $section->id)
+                ->whereDate('attendance_date', $validated['attendance_date'])
+                ->where('session_type', $validated['session_type'])
+                ->where('period_number', $periodNumber)
+                ->exists();
+
+            if ($alreadyExists) {
+                throw ValidationException::withMessages([
+                    'section_id' => ['An attendance session has already been recorded for this section, date, and session type.'],
+                ]);
+            }
 
             $attendanceSession = AttendanceSession::query()->create([
                 'school_id' => $section->schoolClass->gradeLevel->school_id,
@@ -91,7 +108,7 @@ class AttendanceSessionController extends Controller
                 'recorded_by' => $user->id,
                 'attendance_date' => $validated['attendance_date'],
                 'session_type' => $validated['session_type'],
-                'period_number' => $validated['period_number'] ?? 0,
+                'period_number' => $periodNumber,
                 'status' => 'draft',
             ]);
 
@@ -107,9 +124,7 @@ class AttendanceSessionController extends Controller
                     ->all(),
             );
 
-            return $attendanceSession->load([
-                'records.studentEnrollment.student',
-            ]);
+            return $attendanceSession->load($this->resourceRelations());
         });
 
         return (new AttendanceSessionResource($attendanceSession))
@@ -122,7 +137,7 @@ class AttendanceSessionController extends Controller
         Gate::authorize('view', $attendanceSession);
 
         return new AttendanceSessionResource(
-            $attendanceSession->load(['records.studentEnrollment.student']),
+            $attendanceSession->load($this->resourceRelations()),
         );
     }
 
@@ -158,7 +173,7 @@ class AttendanceSessionController extends Controller
                     ->all(),
             );
 
-            return $lockedSession->load(['records.studentEnrollment.student']);
+            return $lockedSession->load($this->resourceRelations());
         });
 
         return new AttendanceSessionResource($attendanceSession);
@@ -178,7 +193,7 @@ class AttendanceSessionController extends Controller
                 'submitted_at' => now(),
             ])->save();
 
-            return $lockedSession->load(['records.studentEnrollment.student']);
+            return $lockedSession->load($this->resourceRelations());
         });
 
         return new AttendanceSessionResource($attendanceSession);
@@ -210,9 +225,19 @@ class AttendanceSessionController extends Controller
                 'review_note' => $validated['review_note'] ?? null,
             ])->save();
 
-            return $lockedSession->load(['records.studentEnrollment.student']);
+            return $lockedSession->load($this->resourceRelations());
         });
 
         return new AttendanceSessionResource($attendanceSession);
+    }
+
+    /** @return array<int, string> */
+    private function resourceRelations(): array
+    {
+        return [
+            'section.schoolClass.gradeLevel',
+            'section.schoolClass.academicYear',
+            'records.studentEnrollment.student',
+        ];
     }
 }

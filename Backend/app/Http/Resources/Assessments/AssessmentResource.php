@@ -50,10 +50,19 @@ class AssessmentResource extends JsonResource
             'type' => $this->type,
             'description' => $this->description,
             'instructions' => $this->instructions,
+            'attachment' => $this->attachment_storage_path === null ? null : [
+                'original_name' => $this->attachment_original_name,
+                'mime_type' => $this->attachment_mime_type,
+                'size_bytes' => $this->attachment_size_bytes,
+            ],
             'maximum_marks' => $this->maximum_marks,
             'assessment_date' => $this->assessment_date?->toDateString(),
             'submission_deadline' => $this->submission_deadline?->toIso8601String(),
             'status' => $this->status,
+            'progress' => $this->when(
+                is_array($this->getAttribute('grading_progress')),
+                fn (): array => $this->getAttribute('grading_progress'),
+            ),
             'result_batch' => $this->whenLoaded('resultBatch', fn (): ?array => $this->resultBatch === null ? null : [
                 'id' => $this->resultBatch->id,
                 'status' => $this->resultBatch->status,
@@ -83,6 +92,16 @@ class AssessmentResource extends JsonResource
                         'reason' => $change->reason,
                         'changed_by' => $change->changedBy->name,
                         'created_at' => $change->created_at?->toIso8601String(),
+                    ])->all() : [],
+                    'corrections' => $mark->relationLoaded('corrections') ? $mark->corrections->map(fn ($correction): array => [
+                        'id' => $correction->id,
+                        'previous_marks' => $correction->previous_marks,
+                        'requested_marks' => $correction->requested_marks,
+                        'reason' => $correction->reason,
+                        'status' => $correction->status,
+                        'review_note' => $correction->review_note,
+                        'reviewed_at' => $correction->reviewed_at?->toIso8601String(),
+                        'created_at' => $correction->created_at?->toIso8601String(),
                     ])->all() : [],
                 ])->all()),
             'workflow_history' => $this->whenLoaded('workflowEvents', fn (): array => $this->workflowEvents

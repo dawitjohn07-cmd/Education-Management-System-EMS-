@@ -348,7 +348,8 @@ describe('Record Officer Timetable page', () => {
       expect(desktopCards.length).toBe(3);
       expect(desktopCards[0].textContent).toContain('Physics');
       expect(desktopCards[0].textContent).toContain('08:00–08:45');
-      expect(desktopCards[0].textContent).toContain('Grade 6 · Class 6 / B');
+      expect(desktopCards[0].textContent).not.toContain('Grade 6');
+      expect(desktopCards[0].textContent).not.toContain('Class 6');
       expect(desktopCards[0].textContent).toContain('Teacher physics');
       expect(desktopCards[0].getAttribute('data-subject-tone')).toBe(physicsTone);
       expect(desktopCards[2].getAttribute('data-subject-tone')).toBe(physicsTone);
@@ -423,5 +424,125 @@ describe('Record Officer Timetable page', () => {
     component.save();
     fixture.detectChanges();
     expect(formSection.textContent).toContain('Cannot save: this section already has Physics scheduled on Monday (08:00–08:45).');
+  });
+
+  it('detects cross-section teacher conflicts, marks busy teachers, shows field-level day/time errors, and revalidates on changes', async () => {
+    const baseOptions = schoolTimetableOptions();
+    const multiSectionOptions: AcademicOptions = {
+      ...baseOptions,
+      classes: [
+        ...baseOptions.classes,
+        {
+          id: 252,
+          name: 'Class 7B',
+          grade_level_id: 1,
+          academic_year_id: 53,
+          grade_level: { id: 1, name: 'Grade 7', sequence: 7 },
+          academic_year: { id: 53, name: '2026-2027' },
+          sections: [{ id: 302, name: 'B', capacity: 40 }],
+        },
+      ],
+      class_subjects: [
+        ...baseOptions.class_subjects,
+        {
+          id: 402,
+          section_id: 302,
+          subject_id: 2,
+          section: { id: 302, school_class_id: 252, name: 'B' },
+          subject: { id: 2, name: 'Physics', code: 'PHY' },
+          teacher_assignments: [
+            {
+              id: 502,
+              teacher_id: 260,
+              teacher: { first_name: 'Teacher', last_name: 'Physics', employee_number: 'T-260', status: 'active' },
+            },
+          ],
+        },
+      ],
+    };
+
+    const existingSectionAEntry: TimetableView = {
+      id: 91,
+      school_id: 5,
+      academic_year_id: 53,
+      academic_year: '2026-2027',
+      term_id: null,
+      term: null,
+      section_id: 300,
+      section: 'A',
+      school_class: 'Class 7A',
+      grade: 'Grade 7',
+      class_subject_id: 400,
+      teacher_assignment_id: 500,
+      subject: 'Physics',
+      teacher: { id: 260, name: 'Teacher Physics' },
+      weekday: 1,
+      period_number: 1,
+      starts_at: '08:00',
+      ends_at: '08:45',
+      status: 'approved',
+      review_note: null,
+    };
+
+    const api = {
+      options: vi.fn(() => of({ data: multiSectionOptions })),
+      index: vi.fn(() => of({ data: [existingSectionAEntry], meta: { total: 1, current_page: 1, last_page: 1 } })),
+      create: vi.fn(() => of({ data: existingSectionAEntry })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [TimetableWorkspaceComponent],
+      providers: [
+        { provide: AuthService, useValue: recordOfficerAuth() },
+        { provide: TimetableApiService, useValue: api },
+        { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [] })) } },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(TimetableWorkspaceComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+
+    // Select Class 7B / Section B on Monday 08:30-09:15 (overlaps Teacher 260 in Class 7A / Section A)
+    component.classSubjectChanged(402);
+    component.weekdayChanged(1);
+    component.periodChanged(2);
+    component.startsAtChanged('08:30');
+    component.endsAtChanged('09:15');
+    fixture.detectChanges();
+
+    const formSection = fixture.nativeElement.querySelector('#timetable-entry-form') as HTMLElement;
+    const teacherOptionsText = Array.from(
+      formSection.querySelectorAll('select[name="teacherAssignment"] option') as NodeListOf<HTMLOptionElement>,
+    ).map((opt) => opt.textContent?.trim() ?? '').join(' | ');
+    expect(teacherOptionsText).toContain('Busy 08:00–08:45');
+    expect(component.teacherFieldError()).toContain('Teacher Physics');
+    expect(component.teacherFieldError()).toContain('Monday');
+    expect(component.teacherFieldError()).toContain('08:00–08:45');
+    expect(component.canSubmitDraft()).toBe(false);
+
+    // Changing time to non-overlapping 08:45-09:30 clears the conflict immediately
+    component.startsAtChanged('08:45');
+    component.endsAtChanged('09:30');
+    fixture.detectChanges();
+    expect(component.teacherFieldError()).toBeNull();
+    expect(component.canSubmitDraft()).toBe(true);
+
+    // Restoring overlap then moving to Tuesday clears the conflict immediately
+    component.startsAtChanged('08:15');
+    component.endsAtChanged('09:00');
+    fixture.detectChanges();
+    expect(component.canSubmitDraft()).toBe(false);
+
+    component.weekdayChanged(2);
+    fixture.detectChanges();
+    expect(component.teacherFieldError()).toBeNull();
+    expect(component.canSubmitDraft()).toBe(true);
+
+    // Editing the existing entry excludes itself from conflict checks
+    component.edit(existingSectionAEntry);
+    fixture.detectChanges();
+    expect(component.draftConflict()).toBeNull();
+    expect(component.canSubmitDraft()).toBe(true);
   });
 });

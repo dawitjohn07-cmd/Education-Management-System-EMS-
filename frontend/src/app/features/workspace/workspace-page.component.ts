@@ -58,7 +58,7 @@ interface DashboardLink {
               <div class="welcome-top">
                 <div class="welcome-copy">
                   <p class="eyebrow">{{ primaryRole(user.roles) }} workspace</p>
-                  <h1>Good to see you, {{ firstName(user.name) }}.</h1>
+                  <h1>Good to see you, <span class="welcome-name">{{ firstName(user.name) }}.</span></h1>
                   <p>{{ welcomeDescription(user.roles) }}</p>
                   @if (user.roles.includes('record_officer')) { <p class="assigned-school">Assigned school: <strong>{{ user.schools?.[0]?.name ?? 'No school assigned' }}</strong></p> }
                   <div class="role-list" aria-label="Assigned roles">@for (role of user.roles; track role) { <span>{{ roleLabel(role) }}</span> }</div>

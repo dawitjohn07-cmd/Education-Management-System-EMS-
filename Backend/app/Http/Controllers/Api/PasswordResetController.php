@@ -3,26 +3,29 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\User;
-use Illuminate\Auth\Events\PasswordReset;
+use App\Services\PasswordResetOtpService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Password;
-use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 
 class PasswordResetController extends Controller
 {
-    public function sendLink(Request $request): JsonResponse
+    public function __construct(
+        private readonly PasswordResetOtpService $passwordResetOtpService,
+    ) {}
+
+    public function sendCode(Request $request): JsonResponse
     {
         $validated = $request->validate([
             'email' => ['required', 'email', 'max:255'],
         ]);
 
-        Password::sendResetLink(['email' => $validated['email']]);
+        $this->passwordResetOtpService->requestCode(
+            email: (string) $validated['email'],
+            ipAddress: (string) ($request->ip() ?? 'unknown'),
+        );
 
         return response()->json([
-            'message' => 'If an account uses that email address, a password reset link will be sent.',
+            'message' => 'If an account uses that email address, a password reset code has been sent.',
         ], 202);
     }
 
@@ -30,27 +33,21 @@ class PasswordResetController extends Controller
     {
         $validated = $request->validate([
             'email' => ['required', 'email', 'max:255'],
-            'token' => ['required', 'string'],
+            'otp' => ['required', 'string', 'regex:/^\d{6}$/'],
             'password' => ['required', 'string', 'min:12', 'confirmed'],
+        ], [
+            'otp.regex' => 'Enter the 6-digit verification code sent to your email.',
         ]);
 
-        $status = Password::reset($validated, function (User $user, string $password): void {
-            $user->forceFill([
-                'password' => $password,
-                'temporary_password' => null,
-                'remember_token' => Str::random(60),
-                'must_change_password' => false,
-            ])->save();
+        $this->passwordResetOtpService->resetPassword(
+            email: (string) $validated['email'],
+            otpCode: (string) $validated['otp'],
+            newPassword: (string) $validated['password'],
+            ipAddress: (string) ($request->ip() ?? 'unknown'),
+        );
 
-            event(new PasswordReset($user));
-        });
-
-        if ($status !== Password::PASSWORD_RESET) {
-            throw ValidationException::withMessages([
-                'email' => ['This password reset link is invalid or has expired. Request a new link and try again.'],
-            ]);
-        }
-
-        return response()->json(['message' => 'Password reset successfully.']);
+        return response()->json([
+            'message' => 'Password reset successfully.',
+        ]);
     }
 }

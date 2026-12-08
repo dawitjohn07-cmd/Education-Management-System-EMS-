@@ -52,20 +52,81 @@ class StudentController extends Controller
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
+        $isTeacherOnly = $user->hasRole('teacher')
+            && ! $user->hasRole('record_officer')
+            && ! $user->hasRole('director');
+        $teacherSchoolId = null;
+
+        if ($isTeacherOnly) {
+            $teacher = $user->teacherProfile;
+            $hasActiveMembership = $teacher !== null && $user->schools()
+                ->where('schools.id', $teacher->school_id)
+                ->wherePivot('status', 'active')
+                ->exists();
+            abort_unless($teacher !== null && $teacher->status === 'active' && $hasActiveMembership, 403);
+            $teacherSchoolId = (int) $teacher->school_id;
+
+            if (isset($filters['school_id']) && (int) $filters['school_id'] !== $teacherSchoolId) {
+                abort(404);
+            }
+        }
+
+        $section = null;
+        if (isset($filters['section_id'])) {
+            $section = Section::query()
+                ->with(['schoolClass.gradeLevel', 'schoolClass.academicYear'])
+                ->findOrFail((int) $filters['section_id']);
+            $sectionSchoolId = (int) $section->schoolClass->gradeLevel->school_id;
+            abort_unless($sectionSchoolId === (int) $section->schoolClass->academicYear->school_id, 404);
+
+            if ($isTeacherOnly) {
+                abort_unless($sectionSchoolId === $teacherSchoolId, 404);
+                $isAssignedToSection = DB::table('teacher_assignments')
+                    ->join('class_subjects', 'class_subjects.id', '=', 'teacher_assignments.class_subject_id')
+                    ->where('teacher_assignments.teacher_id', $user->teacherProfile->id)
+                    ->where('class_subjects.section_id', $section->id)
+                    ->exists();
+                abort_unless($isAssignedToSection, 404);
+            } elseif ($user->hasRole('record_officer')) {
+                abort_unless($sectionSchoolId === $this->recordOfficerSchoolId($user), 404);
+            } elseif ($user->hasRole('director')) {
+                $directorInSchool = $user->schools()
+                    ->where('schools.id', $sectionSchoolId)
+                    ->wherePivot('status', 'active')
+                    ->exists();
+                abort_unless($directorInSchool, 404);
+            }
+        }
+
         $students = Student::query()
             ->visibleTo($user)
             ->when(
                 $user->hasRole('record_officer'),
                 fn (Builder $query) => $query->where('students.school_id', $this->recordOfficerSchoolId($user)),
-                fn (Builder $query) => $query->when(isset($filters['school_id']), fn (Builder $filterQuery) => $filterQuery->where('school_id', $filters['school_id'])),
+                fn (Builder $query) => $isTeacherOnly
+                    ? $query->where('students.school_id', $teacherSchoolId)
+                    : $query->when(isset($filters['school_id']), fn (Builder $filterQuery) => $filterQuery->where('students.school_id', $filters['school_id'])),
             )
             ->when(
-                isset($filters['academic_year_id']) || isset($filters['section_id']),
-                fn (Builder $query) => $query->whereHas('enrollments', function (Builder $enrollmentQuery) use ($filters): void {
-                    $enrollmentQuery->where('status', 'active')
-                        ->when(isset($filters['academic_year_id']), fn (Builder $query) => $query->where('academic_year_id', $filters['academic_year_id']))
-                        ->when(isset($filters['section_id']), fn (Builder $query) => $query->where('section_id', $filters['section_id']));
-                }),
+                $section !== null,
+                fn (Builder $query) => $query
+                    ->where('students.school_id', (int) $section->schoolClass->gradeLevel->school_id)
+                    ->whereHas('enrollments', function (Builder $enrollmentQuery) use ($section, $filters): void {
+                        $enrollmentQuery
+                            ->where('status', 'active')
+                            ->where('section_id', $section->id)
+                            ->where('school_class_id', $section->school_class_id)
+                            ->where('academic_year_id', $section->schoolClass->academic_year_id)
+                            ->when(isset($filters['academic_year_id']), fn (Builder $q) => $q->where('academic_year_id', $filters['academic_year_id']));
+                    }),
+                fn (Builder $query) => $query->when(
+                    isset($filters['academic_year_id']),
+                    fn (Builder $yearQuery) => $yearQuery->whereHas('enrollments', function (Builder $enrollmentQuery) use ($filters): void {
+                        $enrollmentQuery
+                            ->where('status', 'active')
+                            ->where('academic_year_id', $filters['academic_year_id']);
+                    }),
+                ),
             )
             ->when(isset($filters['search']), fn (Builder $query) => $query->where(function (Builder $searchQuery) use ($filters): void {
                 $term = '%'.$filters['search'].'%';
@@ -75,6 +136,10 @@ class StudentController extends Controller
             }))
             ->with(['enrollments' => fn (HasMany $query) => $query
                 ->where('status', 'active')
+                ->when($section !== null, fn (Builder $enrollmentQuery) => $enrollmentQuery
+                    ->where('section_id', $section->id)
+                    ->where('school_class_id', $section->school_class_id)
+                    ->where('academic_year_id', $section->schoolClass->academic_year_id))
                 ->with(['academicYear', 'schoolClass.gradeLevel', 'section'])])
             ->orderBy('last_name')
             ->orderBy('first_name')

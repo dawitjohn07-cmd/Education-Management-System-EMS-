@@ -265,6 +265,15 @@
   }
 }
 
+.field-error {
+  display: block;
+  margin-top: 0.3rem;
+  color: var(--red-ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .planner-card {
     transition: none;

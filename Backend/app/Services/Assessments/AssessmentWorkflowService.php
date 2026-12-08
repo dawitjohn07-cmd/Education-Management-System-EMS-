@@ -3,8 +3,10 @@
 namespace App\Services\Assessments;
 
 use App\Models\Assessment;
+use App\Models\AssessmentMark;
 use App\Models\AssessmentResultBatch;
 use App\Models\AssessmentWorkflowEvent;
+use App\Models\StudentEnrollment;
 use App\Models\User;
 use App\Notifications\AssessmentWorkflowNotification;
 use Illuminate\Database\Eloquent\Builder;
@@ -87,6 +89,77 @@ class AssessmentWorkflowService
             'results_published',
             'Results have been published for '.$assessment->title.'.',
         );
+    }
+
+    /** @param Assessment|Collection<int, Assessment> $assessments */
+    public function attachProgress(Assessment|Collection $assessments): void
+    {
+        $items = $assessments instanceof Assessment ? collect([$assessments]) : $assessments;
+
+        if ($items->isEmpty()) {
+            return;
+        }
+
+        $sectionIds = $items->pluck('section_id')->unique()->values();
+        $academicYearIds = $items->pluck('academic_year_id')->unique()->values();
+        $assessmentIds = $items->pluck('id')->unique()->values();
+
+        $activeEnrollments = StudentEnrollment::query()
+            ->select([
+                'student_enrollments.id',
+                'student_enrollments.academic_year_id',
+                'student_enrollments.school_class_id',
+                'student_enrollments.section_id',
+                'students.school_id',
+            ])
+            ->join('students', 'students.id', '=', 'student_enrollments.student_id')
+            ->whereNull('students.deleted_at')
+            ->where('student_enrollments.status', 'active')
+            ->whereIn('student_enrollments.section_id', $sectionIds)
+            ->whereIn('student_enrollments.academic_year_id', $academicYearIds)
+            ->get();
+
+        $enrollmentsByScope = [];
+        foreach ($activeEnrollments as $enrollment) {
+            $scopeKey = implode(':', [
+                (int) $enrollment->school_id,
+                (int) $enrollment->academic_year_id,
+                (int) $enrollment->school_class_id,
+                (int) $enrollment->section_id,
+            ]);
+            $enrollmentsByScope[$scopeKey][(int) $enrollment->id] = true;
+        }
+
+        $marksByAssessment = AssessmentMark::query()
+            ->whereIn('assessment_id', $assessmentIds)
+            ->get(['assessment_id', 'student_enrollment_id'])
+            ->groupBy('assessment_id');
+
+        foreach ($items as $assessment) {
+            $scopeKey = implode(':', [
+                (int) $assessment->school_id,
+                (int) $assessment->academic_year_id,
+                (int) $assessment->school_class_id,
+                (int) $assessment->section_id,
+            ]);
+            $eligibleIds = $enrollmentsByScope[$scopeKey] ?? [];
+            $total = count($eligibleIds);
+            $graded = 0;
+
+            if ($total > 0) {
+                $assessmentMarks = $marksByAssessment->get($assessment->id, collect());
+                foreach ($assessmentMarks as $mark) {
+                    if (isset($eligibleIds[(int) $mark->student_enrollment_id])) {
+                        $graded++;
+                    }
+                }
+            }
+
+            $assessment->setAttribute('grading_progress', [
+                'graded' => $graded,
+                'total' => $total,
+            ]);
+        }
     }
 
     /** @param Collection<int, User> $recipients */

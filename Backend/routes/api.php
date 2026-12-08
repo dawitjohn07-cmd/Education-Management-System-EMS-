@@ -49,7 +49,7 @@ Route::get('/status', function (): JsonResponse {
 
 Route::prefix('auth')->middleware('throttle:6,1')->group(function (): void {
     Route::post('/login', [AuthController::class, 'login'])->name('auth.login');
-    Route::post('/password/forgot', [PasswordResetController::class, 'sendLink'])->name('auth.password.forgot');
+    Route::post('/password/forgot', [PasswordResetController::class, 'sendCode'])->name('auth.password.forgot');
     Route::post('/password/reset', [PasswordResetController::class, 'reset'])->name('auth.password.reset');
     Route::get('/email/verify/{id}/{hash}', [EmailVerificationController::class, 'verify'])
         ->middleware('signed')
@@ -186,6 +186,7 @@ Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->pre
     Route::put('/{assignment}', [AssignmentController::class, 'update'])->name('update');
     Route::delete('/{assignment}', [AssignmentController::class, 'destroy'])->name('destroy');
     Route::post('/{assignment}/publish', [AssignmentController::class, 'publish'])->name('publish');
+    Route::get('/{assignment}/attachment', [AssignmentController::class, 'downloadAssignmentAttachment'])->name('attachment.download');
     Route::get('/{assignment}/submissions', [AssignmentController::class, 'submissions'])->name('submissions.index');
     Route::post('/{assignment}/submissions', [AssignmentController::class, 'submit'])->name('submissions.store');
     Route::get('/{assignment}/submissions/{submission}/attachment', [AssignmentController::class, 'downloadAttachment'])->name('submissions.attachment.download');
@@ -251,6 +252,7 @@ Route::prefix('assessments')->middleware(['auth:sanctum', 'password.setup', 'sys
     Route::get('/reports/regional-options', [AssessmentReportsController::class, 'regionalOptions'])->name('reports.regional-options');
     Route::get('/reports/regional-summary', [AssessmentReportsController::class, 'regionalSummary'])->name('reports.regional-summary');
     Route::get('/{assessment}', [AssessmentController::class, 'show'])->name('show');
+    Route::get('/{assessment}/attachment', [AssessmentController::class, 'downloadAttachment'])->name('attachment');
     Route::put('/{assessment}', [AssessmentController::class, 'update'])->name('update');
     Route::delete('/{assessment}', [AssessmentController::class, 'destroy'])->name('destroy');
     Route::post('/{assessment}/activate', [AssessmentController::class, 'activate'])->name('activate');

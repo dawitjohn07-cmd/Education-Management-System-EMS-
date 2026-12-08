@@ -52,16 +52,17 @@ class Student extends Model
                 ->exists();
 
             if ($user->hasRole('teacher') && $teacher?->status === 'active' && $teacherHasActiveMembership) {
-                $studentQuery->orWhereHas(
-                    'enrollments.section.classSubjects.teacherAssignments',
-                    function (Builder $assignmentQuery) use ($teacher): void {
-                        $assignmentQuery
-                            ->where('teacher_id', $teacher->id)
-                            ->whereHas('teacher', function (Builder $teacherQuery): void {
-                                $teacherQuery->whereColumn('teachers.school_id', 'students.school_id');
-                            });
-                    },
-                );
+                $studentQuery->orWhere(function (Builder $teacherStudentQuery) use ($teacher): void {
+                    $teacherStudentQuery
+                        ->where('students.school_id', $teacher->school_id)
+                        ->whereHas('enrollments', function (Builder $enrollmentQuery) use ($teacher): void {
+                            $enrollmentQuery
+                                ->where('status', 'active')
+                                ->whereHas('section.classSubjects.teacherAssignments', function (Builder $assignmentQuery) use ($teacher): void {
+                                    $assignmentQuery->where('teacher_id', $teacher->id);
+                                });
+                        });
+                });
                 $hasVisibilityScope = true;
             }
 

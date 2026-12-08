@@ -3,10 +3,18 @@ import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 
-export interface AssignmentSubmissionAttachmentView {
+export interface AssignmentAttachmentView {
   original_name: string;
   mime_type: string;
   size_bytes: number | null;
+}
+
+export type AssignmentSubmissionAttachmentView = AssignmentAttachmentView;
+
+export interface AssignmentLinkedChildView {
+  id: number;
+  registration_number: string;
+  name: string;
 }
 
 export interface AssignmentSubmissionView {
@@ -39,9 +47,11 @@ export interface AssignmentView {
   teacher: string;
   title: string;
   instructions: string;
+  attachment?: AssignmentAttachmentView | null;
   due_at: string;
   maximum_score: string | null;
   status: 'draft' | 'published';
+  linked_children?: AssignmentLinkedChildView[];
   submissions?: AssignmentSubmissionView[];
 }
 
@@ -72,16 +82,39 @@ export class AssignmentApiService {
     return this.http.get<AssignmentPage<AssignmentView>>(this.endpoint, { params });
   }
 
-  create(payload: AssignmentPayload): Observable<AssignmentEnvelope<AssignmentView>> {
-    return this.http.post<AssignmentEnvelope<AssignmentView>>(this.endpoint, payload);
+  create(
+    payload: AssignmentPayload,
+    attachment: File | null = null,
+  ): Observable<HttpEvent<AssignmentEnvelope<AssignmentView>>> {
+    const form = this.buildAssignmentFormData(payload, attachment, false);
+    return this.http.post<AssignmentEnvelope<AssignmentView>>(this.endpoint, form, {
+      reportProgress: true,
+      observe: 'events',
+    });
   }
 
-  update(id: number, payload: AssignmentPayload): Observable<AssignmentEnvelope<AssignmentView>> {
-    return this.http.put<AssignmentEnvelope<AssignmentView>>(`${this.endpoint}/${id}`, payload);
+  update(
+    id: number,
+    payload: AssignmentPayload,
+    attachment: File | null = null,
+    removeAttachment = false,
+  ): Observable<HttpEvent<AssignmentEnvelope<AssignmentView>>> {
+    const form = this.buildAssignmentFormData(payload, attachment, removeAttachment);
+    form.append('_method', 'PUT');
+    return this.http.post<AssignmentEnvelope<AssignmentView>>(`${this.endpoint}/${id}`, form, {
+      reportProgress: true,
+      observe: 'events',
+    });
   }
 
   remove(id: number): Observable<{ message: string }> { return this.http.delete<{ message: string }>(`${this.endpoint}/${id}`); }
   publish(id: number): Observable<AssignmentEnvelope<AssignmentView>> { return this.http.post<AssignmentEnvelope<AssignmentView>>(`${this.endpoint}/${id}/publish`, {}); }
+
+  downloadAssignmentAttachment(assignmentId: number): Observable<Blob> {
+    return this.http.get(`${this.endpoint}/${assignmentId}/attachment`, {
+      responseType: 'blob',
+    });
+  }
 
   submit(
     id: number,
@@ -116,5 +149,31 @@ export class AssignmentApiService {
 
   grade(assignmentId: number, submissionId: number, score: number | null, feedback: string | null): Observable<AssignmentEnvelope<AssignmentSubmissionView>> {
     return this.http.post<AssignmentEnvelope<AssignmentSubmissionView>>(`${this.endpoint}/${assignmentId}/submissions/${submissionId}/grade`, { score, feedback });
+  }
+
+  private buildAssignmentFormData(
+    payload: AssignmentPayload,
+    attachment: File | null,
+    removeAttachment: boolean,
+  ): FormData {
+    const form = new FormData();
+    form.append('academic_year_id', String(payload.academic_year_id));
+    if (payload.term_id !== null) {
+      form.append('term_id', String(payload.term_id));
+    }
+    form.append('class_subject_id', String(payload.class_subject_id));
+    form.append('teacher_assignment_id', String(payload.teacher_assignment_id));
+    form.append('title', payload.title);
+    form.append('instructions', payload.instructions);
+    form.append('due_at', payload.due_at);
+    if (payload.maximum_score !== null) {
+      form.append('maximum_score', String(payload.maximum_score));
+    }
+    if (attachment) {
+      form.append('attachment', attachment, attachment.name);
+    } else if (removeAttachment) {
+      form.append('remove_attachment', '1');
+    }
+    return form;
   }
 }
