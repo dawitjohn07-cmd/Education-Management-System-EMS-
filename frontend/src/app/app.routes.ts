@@ -36,6 +36,18 @@ export const routes: Routes = [
     loadComponent: () => import('./features/admin/account-management.component').then((module) => module.AccountManagementComponent),
   },
   {
+    path: 'admin/accounts/create',
+    canActivate: [authenticatedGuard, roleGuard],
+    data: { roles: ['system_admin'] },
+    loadComponent: () => import('./features/admin/account-create.component').then((module) => module.CreateAccountComponent),
+  },
+  {
+    path: 'admin/audit-log',
+    canActivate: [authenticatedGuard, roleGuard],
+    data: { roles: ['system_admin'] },
+    loadComponent: () => import('./features/admin/account-audit-log.component').then((module) => module.AccountAuditLogComponent),
+  },
+  {
     path: 'regional-reporting',
     canActivate: [authenticatedGuard, roleGuard],
     data: { roles: ['education_officer', 'director'] },
@@ -124,6 +136,12 @@ export const routes: Routes = [
     canActivate: [authenticatedGuard, roleGuard],
     data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] },
     loadComponent: () => import('./features/communication/communication-workspace.component').then((module) => module.CommunicationWorkspaceComponent),
+  },
+  {
+    path: 'notifications',
+    canActivate: [authenticatedGuard, roleGuard],
+    data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] },
+    loadComponent: () => import('./features/communication/notifications-workspace.component').then((module) => module.NotificationsWorkspaceComponent),
   },
   { path: '', pathMatch: 'full', redirectTo: 'home' },
   { path: '**', redirectTo: 'workspace' },

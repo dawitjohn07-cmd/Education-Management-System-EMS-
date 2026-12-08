@@ -48,7 +48,9 @@ class StudentController extends Controller
                 : ['sometimes', 'integer', 'exists:schools,id'],
             'academic_year_id' => ['sometimes', 'integer', 'exists:academic_years,id'],
             'section_id' => ['sometimes', 'integer', 'exists:sections,id'],
+            'status' => ['sometimes', Rule::in(['active', 'inactive', 'graduated', 'transferred'])],
             'search' => ['sometimes', 'string', 'max:120'],
+            'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
@@ -69,6 +71,12 @@ class StudentController extends Controller
             if (isset($filters['school_id']) && (int) $filters['school_id'] !== $teacherSchoolId) {
                 abort(404);
             }
+        } elseif (! $user->hasRole('record_officer') && isset($filters['school_id'])) {
+            $directorInSchool = $user->schools()
+                ->where('schools.id', (int) $filters['school_id'])
+                ->wherePivot('status', 'active')
+                ->exists();
+            abort_unless($directorInSchool, 404);
         }
 
         $section = null;
@@ -98,6 +106,8 @@ class StudentController extends Controller
             }
         }
 
+        $searchTerm = isset($filters['search']) ? trim($filters['search']) : '';
+
         $students = Student::query()
             ->visibleTo($user)
             ->when(
@@ -107,6 +117,7 @@ class StudentController extends Controller
                     ? $query->where('students.school_id', $teacherSchoolId)
                     : $query->when(isset($filters['school_id']), fn (Builder $filterQuery) => $filterQuery->where('students.school_id', $filters['school_id'])),
             )
+            ->when(isset($filters['status']), fn (Builder $query) => $query->where('students.status', $filters['status']))
             ->when(
                 $section !== null,
                 fn (Builder $query) => $query
@@ -128,10 +139,11 @@ class StudentController extends Controller
                     }),
                 ),
             )
-            ->when(isset($filters['search']), fn (Builder $query) => $query->where(function (Builder $searchQuery) use ($filters): void {
-                $term = '%'.$filters['search'].'%';
+            ->when($searchTerm !== '', fn (Builder $query) => $query->where(function (Builder $searchQuery) use ($searchTerm): void {
+                $term = '%'.$searchTerm.'%';
                 $searchQuery->where('registration_number', 'ilike', $term)
                     ->orWhere('first_name', 'ilike', $term)
+                    ->orWhere('middle_name', 'ilike', $term)
                     ->orWhere('last_name', 'ilike', $term);
             }))
             ->with(['enrollments' => fn (HasMany $query) => $query
@@ -140,9 +152,16 @@ class StudentController extends Controller
                     ->where('section_id', $section->id)
                     ->where('school_class_id', $section->school_class_id)
                     ->where('academic_year_id', $section->schoolClass->academic_year_id))
+                ->when(
+                    $section === null && isset($filters['academic_year_id']),
+                    fn (Builder $enrollmentQuery) => $enrollmentQuery->where('academic_year_id', $filters['academic_year_id']),
+                )
+                ->orderByDesc('academic_year_id')
+                ->orderByDesc('id')
                 ->with(['academicYear', 'schoolClass.gradeLevel', 'section'])])
             ->orderBy('last_name')
             ->orderBy('first_name')
+            ->orderBy('students.id')
             ->paginate($filters['per_page'] ?? 25);
 
         return StudentResource::collection($students);

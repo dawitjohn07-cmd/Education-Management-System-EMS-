@@ -1,4 +1,59 @@
-/* Scoped strictly to the Staff accounts table on the System Admin Accounts & access page. */
+/* Scoped strictly to the System Admin Accounts & Access page. */
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+header .header-actions a.create-account-link,
+header .header-actions a.create-account-link:link,
+header .header-actions a.create-account-link:visited,
+header .header-actions a.create-account-link:focus-visible {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  margin-bottom: 0;
+  padding: 0.55rem 1.1rem;
+  border-radius: 13px;
+  background: linear-gradient(135deg, var(--brand-2), var(--brand));
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 10px 22px -10px rgba(10, 84, 67, 0.55);
+}
+
+header .header-actions a.create-account-link:hover {
+  background: linear-gradient(135deg, var(--brand-3), var(--brand-2));
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.accounts-filter-panel .panel-heading,
+.staff-accounts-panel .panel-heading {
+  margin-bottom: 0.9rem;
+}
+
+.accounts-filter-panel .help,
+.staff-accounts-panel .help {
+  margin: 0.25rem 0 0;
+}
+
+.staff-accounts-panel .empty-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+}
+
+.staff-accounts-panel .empty-state .empty {
+  margin: 0;
+}
+
 .staff-accounts-panel .staff-accounts-table-wrap {
   width: 100%;
   max-width: 100%;

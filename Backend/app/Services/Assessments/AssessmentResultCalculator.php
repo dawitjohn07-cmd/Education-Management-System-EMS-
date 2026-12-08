@@ -58,11 +58,15 @@ class AssessmentResultCalculator
             : ($resultSchoolIds->isEmpty() ? $scalesBySchool->get((int) $student->school_id) : null);
         $overallScale = $resultSchoolIds->count() === 1 ? $scale : null;
 
+        $scoredMarks = $resultMarks
+            ->filter(fn (AssessmentMark $mark): bool => ! $mark->is_absent && $mark->marks_obtained !== null)
+            ->values();
+
         $assessmentRows = $resultMarks
             ->map(fn (AssessmentMark $mark): array => $this->assessmentRow($mark))
             ->values();
 
-        $subjectResults = $this->groupSubjectResults($resultMarks, $scalesBySchool);
+        $subjectResults = $this->groupSubjectResults($scoredMarks, $scalesBySchool);
         $termSummaries = $this->groupTermSummaries($subjectResults, $scalesBySchool);
         $overall = $this->totalSummary($subjectResults, $overallScale);
 
@@ -91,7 +95,8 @@ class AssessmentResultCalculator
     {
         $assessment = $mark->assessment;
         $maximumHundredths = $this->hundredths($assessment->maximum_marks);
-        $markHundredths = $this->hundredths($mark->marks_obtained);
+        $isAbsent = (bool) $mark->is_absent || $mark->marks_obtained === null;
+        $markHundredths = $isAbsent ? 0 : $this->hundredths($mark->marks_obtained);
 
         return [
             'id' => $assessment->id,
@@ -111,15 +116,11 @@ class AssessmentResultCalculator
                 'academic_year_id' => $assessment->academic_year_id,
                 'academic_year' => $assessment->academicYear->name,
             ],
-            'marks_obtained' => $this->asDecimal($markHundredths),
+            'is_absent' => $isAbsent,
+            'marks_obtained' => $isAbsent ? null : $this->asDecimal($markHundredths),
             'maximum_marks' => $this->asDecimal($maximumHundredths),
-            'percentage' => $this->percentage($markHundredths, $maximumHundredths),
+            'percentage' => $isAbsent ? null : $this->percentage($markHundredths, $maximumHundredths),
             'feedback' => $mark->feedback,
-            'attachment' => $assessment->attachment_storage_path === null ? null : [
-                'original_name' => $assessment->attachment_original_name,
-                'mime_type' => $assessment->attachment_mime_type,
-                'size_bytes' => $assessment->attachment_size_bytes,
-            ],
             'published_at' => $assessment->resultBatch->published_at?->toIso8601String(),
         ];
     }
@@ -297,7 +298,7 @@ class AssessmentResultCalculator
             return null;
         }
 
-        return round(($marksHundredths / $maximumHundredths) * 100, 2);
+        return round(($marksHundredths / $maximumHundredths) * 100, 2, PHP_ROUND_HALF_UP);
     }
 
     private function hundredths(int|float|string $value): int

@@ -77,7 +77,10 @@ class AssessmentMarksController extends Controller
                 ],
                 'mark' => $enrollment->assessmentMarks->first() === null ? null : [
                     'id' => $enrollment->assessmentMarks->first()->id,
-                    'marks_obtained' => $enrollment->assessmentMarks->first()->marks_obtained,
+                    'marks_obtained' => $enrollment->assessmentMarks->first()->is_absent
+                        ? null
+                        : $enrollment->assessmentMarks->first()->marks_obtained,
+                    'is_absent' => (bool) $enrollment->assessmentMarks->first()->is_absent,
                     'feedback' => $enrollment->assessmentMarks->first()->feedback,
                 ],
             ]);
@@ -108,7 +111,10 @@ class AssessmentMarksController extends Controller
                     ->where('student_enrollment_id', $record['student_enrollment_id'])
                     ->lockForUpdate()
                     ->first();
-                $previous = $mark?->marks_obtained;
+                $previousMarks = $mark?->marks_obtained;
+                $previousAbsent = (bool) ($mark?->is_absent ?? false);
+                $isAbsent = filter_var($record['is_absent'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $newMarks = $isAbsent ? null : $record['marks_obtained'];
 
                 if ($mark === null) {
                     $mark = new AssessmentMark([
@@ -117,18 +123,32 @@ class AssessmentMarksController extends Controller
                     ]);
                 }
 
+                $hadExistingRecord = $mark->exists;
                 $mark->fill([
                     'entered_by' => $user->id,
-                    'marks_obtained' => $record['marks_obtained'],
+                    'marks_obtained' => $newMarks,
+                    'is_absent' => $isAbsent,
                     'feedback' => $record['feedback'] ?? null,
                 ])->save();
 
-                if ($previous !== null && round((float) $previous, 2) !== round((float) $record['marks_obtained'], 2)) {
+                $absentChanged = $hadExistingRecord && $previousAbsent !== $isAbsent;
+                $scoreChanged = $hadExistingRecord
+                    && ! $previousAbsent
+                    && ! $isAbsent
+                    && $previousMarks !== null
+                    && $newMarks !== null
+                    && round((float) $previousMarks, 2) !== round((float) $newMarks, 2);
+
+                if ($absentChanged || $scoreChanged) {
+                    $reason = $absentChanged
+                        ? ($isAbsent ? 'Marked absent before submission.' : 'Cleared absent status and entered score before submission.')
+                        : 'Draft mark updated before submission.';
+
                     $mark->changes()->create([
                         'changed_by' => $user->id,
-                        'previous_marks' => $previous,
-                        'new_marks' => $record['marks_obtained'],
-                        'reason' => 'Draft mark updated before submission.',
+                        'previous_marks' => $previousMarks,
+                        'new_marks' => $newMarks,
+                        'reason' => $reason,
                     ]);
                 }
             }

@@ -71,9 +71,9 @@ Route::prefix('admin/accounts')->middleware(['auth:sanctum', 'password.setup', '
     Route::get('/audit', [AccountManagementController::class, 'audit'])->name('audit');
     Route::get('/', [AccountManagementController::class, 'index'])->name('index');
     Route::post('/', [AccountManagementController::class, 'store'])->name('store');
-    Route::put('/{user}/access', [AccountManagementController::class, 'updateAccess'])->name('access.update');
-    Route::put('/{user}/status', [AccountManagementController::class, 'updateStatus'])->name('status.update');
-    Route::delete('/{user}', [AccountManagementController::class, 'destroy'])->name('destroy');
+    Route::put('/{user}/access', [AccountManagementController::class, 'updateAccess'])->whereNumber('user')->name('access.update');
+    Route::put('/{user}/status', [AccountManagementController::class, 'updateStatus'])->whereNumber('user')->name('status.update');
+    Route::delete('/{user}', [AccountManagementController::class, 'destroy'])->whereNumber('user')->name('destroy');
 });
 
 Route::prefix('regional-reporting')->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('regional-reporting.')->group(function (): void {
@@ -155,6 +155,8 @@ Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->nam
     Route::post('/student-documents/{studentDocument}/review', [StudentRecordsController::class, 'reviewDocument'])->name('documents.review');
     Route::get('/students/{student}/id-card', [StudentRecordsController::class, 'currentIdCard'])->name('id-cards.show');
     Route::post('/students/{student}/id-card', [StudentRecordsController::class, 'issueIdCard'])->name('id-cards.store');
+    Route::get('/students/{student}/photo', [StudentRecordsController::class, 'showPhoto'])->name('photo.show');
+    Route::post('/students/{student}/photo', [StudentRecordsController::class, 'uploadPhoto'])->name('photo.store');
 });
 
 Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->prefix('timetables')->name('timetables.')->group(function (): void {
@@ -200,6 +202,7 @@ Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->pre
     Route::get('/messages', [CommunicationController::class, 'messages'])->name('messages.index');
     Route::post('/messages', [CommunicationController::class, 'sendMessage'])->name('messages.store');
     Route::post('/messages/{message}/read', [CommunicationController::class, 'markMessageRead'])->name('messages.read');
+    Route::get('/unread-counts', [CommunicationController::class, 'unreadCounts'])->name('unread-counts');
 });
 
 Route::middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('academics.')->group(function (): void {
@@ -252,7 +255,6 @@ Route::prefix('assessments')->middleware(['auth:sanctum', 'password.setup', 'sys
     Route::get('/reports/regional-options', [AssessmentReportsController::class, 'regionalOptions'])->name('reports.regional-options');
     Route::get('/reports/regional-summary', [AssessmentReportsController::class, 'regionalSummary'])->name('reports.regional-summary');
     Route::get('/{assessment}', [AssessmentController::class, 'show'])->name('show');
-    Route::get('/{assessment}/attachment', [AssessmentController::class, 'downloadAttachment'])->name('attachment');
     Route::put('/{assessment}', [AssessmentController::class, 'update'])->name('update');
     Route::delete('/{assessment}', [AssessmentController::class, 'destroy'])->name('destroy');
     Route::post('/{assessment}/activate', [AssessmentController::class, 'activate'])->name('activate');
@@ -284,5 +286,6 @@ Route::prefix('grading-scales')->middleware(['auth:sanctum', 'password.setup', '
 
 Route::prefix('notifications')->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('notifications.')->group(function (): void {
     Route::get('/', [AssessmentNotificationsController::class, 'index'])->name('index');
+    Route::post('/read-all', [AssessmentNotificationsController::class, 'markAllRead'])->name('read-all');
     Route::post('/{notification}/read', [AssessmentNotificationsController::class, 'read'])->name('read');
 });

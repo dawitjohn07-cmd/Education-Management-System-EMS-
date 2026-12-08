@@ -115,20 +115,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
       } @else {
         <section class="panel filters" id="student-search-filters">
           @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ assignedSchoolName() }}</strong></p> }
-          @else { <label>School<select name="school" [(ngModel)]="selectedSchoolId" (ngModelChange)="loadSchoolOptions()"><option [ngValue]="null">Choose a school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
-          @if (options(); as setup) { <label>Academic year<select name="year" [(ngModel)]="filters.academic_year_id" (ngModelChange)="loadStudents()"><option [ngValue]="null">All active years</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }</select></label>
-            <label>Section<select name="section" [(ngModel)]="filters.section_id" (ngModelChange)="loadStudents()"><option [ngValue]="null">All sections</option>@for (schoolClass of setup.classes; track schoolClass.id) { @for (section of schoolClass.sections; track section.id) { <option [ngValue]="section.id">{{ schoolClass.grade_level.name }} section {{ section.name }}</option> } }</select></label> }
+          @else { <label>School<select name="school" [(ngModel)]="selectedSchoolId" (ngModelChange)="loadSchoolOptions()"><option [ngValue]="null">All authorized schools</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
+          @if (options(); as setup) { <label>Academic year<select name="year" [(ngModel)]="filters.academic_year_id" (ngModelChange)="academicYearChanged()"><option [ngValue]="null">All academic years</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }</select></label>
+            <label>Section<select name="section" [(ngModel)]="filters.section_id" (ngModelChange)="loadStudents(1)"><option [ngValue]="null">All sections</option>@for (schoolClass of filterClasses(setup); track schoolClass.id) { @for (section of schoolClass.sections; track section.id) { <option [ngValue]="section.id">{{ schoolClass.grade_level.name }} section {{ section.name }}@if (filters.academic_year_id === null) { ({{ academicYearName(setup, schoolClass.academic_year_id) }}) }</option> } }</select></label> }
+          <label>Status<select name="status" [(ngModel)]="filters.status" (ngModelChange)="loadStudents(1)"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="graduated">Graduated</option><option value="transferred">Transferred</option></select></label>
           <label>Search<input name="search" type="search" [(ngModel)]="filters.search" (ngModelChange)="searchChanged()" placeholder="Name or registration number"></label>
+          @if (hasActiveFilters()) { <div class="filter-action"><button class="secondary" type="button" (click)="resetFilters()" [disabled]="busy()">Clear filters</button></div> }
         </section>
       }
 
-      <section class="panel" id="student-roster-panel"><div class="panel-heading"><div><p class="eyebrow">Authorized roster</p><h2>Students <small>{{ studentCount() }}</small></h2></div><div class="card-actions"><button class="secondary" type="button" (click)="loadStudents()">Search</button>@if (canManageAcademics()) { <button type="button" (click)="downloadRoster()" [disabled]="busy() || !selectedSchoolId || !isSelectedYearCurrent()">Download current-year roster CSV</button> }</div></div>
+      <section class="panel" id="student-roster-panel"><div class="panel-heading"><div><p class="eyebrow">Authorized roster</p><h2>Students <small>{{ studentCount() }}</small></h2></div><div class="card-actions"><button class="secondary" type="button" (click)="loadStudents(1)">Search</button>@if (canManageAcademics()) { <button type="button" (click)="downloadRoster()" [disabled]="busy() || !selectedSchoolId || !isSelectedYearCurrent()">Download current-year roster CSV</button> }</div></div>
         @if (rosterError()) { <div class="notice error" role="alert">{{ rosterError() }}</div> }
         @if (rosterNotice()) { <div class="notice success" role="status">{{ rosterNotice() }}</div> }
         @if (canManageAcademics() && filters.academic_year_id && !isSelectedYearCurrent()) { <p class="help">Choose the school's active current academic year to export its roster.</p> }
         @if (canManageAcademics() && !filters.academic_year_id) { <p class="help">Select the school's active current academic year to export its roster.</p> }
         @if (students().length === 0 && !busy()) { <p class="empty">No students matched these filters.</p> }
         <div class="table-wrap"><table><thead><tr><th>Registration</th><th>Student</th><th>Class</th><th>Status</th>@if (canRegister()) { <th>Actions</th> }</tr></thead><tbody>@for (student of students(); track student.id) { <tr><td>{{ student.registration_number }}</td><td>{{ student.first_name }} {{ student.middle_name || '' }} {{ student.last_name }}</td><td>{{ student.enrollments[0]?.class || 'Not enrolled' }}</td><td><span class="badge" [attr.data-tone]="student.status === 'active' ? 'ok' : student.status === 'inactive' ? 'bad' : 'info'">{{ student.status }}</span></td>@if (canRegister()) { <td><div class="table-actions"><button class="secondary" type="button" (click)="editStudent(student)">Edit</button><button class="secondary" type="button" (click)="openEnrollment(student)">Enroll for another year</button><button class="danger" type="button" (click)="deleteStudent(student)" [disabled]="busy()">Delete</button></div></td> }</tr> }</tbody></table></div>
+        @if (studentCount() > 0) {
+          <nav class="pagination-bar" aria-label="Students pagination">
+            <p class="pagination-summary">Showing {{ rangeFrom() ?? 0 }}–{{ rangeTo() ?? students().length }} of {{ studentCount() }} students</p>
+            <div class="pagination-controls">
+              <label class="pagination-size">Rows per page
+                <select name="per_page" [ngModel]="perPage()" (ngModelChange)="perPageChanged($event)">
+                  <option [ngValue]="25">25</option>
+                  <option [ngValue]="50">50</option>
+                  <option [ngValue]="100">100</option>
+                </select>
+              </label>
+              <button class="secondary" type="button" (click)="goToPage(currentPage() - 1)" [disabled]="busy() || currentPage() <= 1">Previous</button>
+              <span class="pagination-page">Page {{ currentPage() }} of {{ lastPage() }}</span>
+              <button class="secondary" type="button" (click)="goToPage(currentPage() + 1)" [disabled]="busy() || currentPage() >= lastPage()">Next</button>
+            </div>
+          </nav>
+        }
       </section>
     </main>
   `,
@@ -158,6 +177,11 @@ export class StudentOperationsComponent {
   readonly rosterNotice = signal<string | null>(null);
   readonly students = signal<StudentView[]>([]);
   readonly studentCount = signal(0);
+  readonly currentPage = signal(1);
+  readonly lastPage = signal(1);
+  readonly perPage = signal(25);
+  readonly rangeFrom = signal<number | null>(null);
+  readonly rangeTo = signal<number | null>(null);
   readonly assignments = signal<AssessmentAssignment[]>([]);
   readonly options = signal<AcademicOptions | null>(null);
   readonly optionsLoading = signal(false);
@@ -169,7 +193,12 @@ export class StudentOperationsComponent {
   selectedSchoolId: number | null = null;
   assignmentKey = '';
   studentDeleteChoice = '';
-  filters = { academic_year_id: null as number | null, section_id: null as number | null, search: '' };
+  filters = {
+    academic_year_id: null as number | null,
+    section_id: null as number | null,
+    status: '' as '' | 'active' | 'inactive' | 'graduated' | 'transferred',
+    search: '',
+  };
   registration = {
     registration_number: '', first_name: '', middle_name: '', last_name: '', date_of_birth: '',
     gender: '' as '' | 'female' | 'male' | 'other',
@@ -204,7 +233,9 @@ export class StudentOperationsComponent {
         error: (error: unknown) => this.fail(error),
       });
     } else {
-      this.selectedSchoolId = this.schools()[0]?.id ?? null;
+      this.selectedSchoolId = (this.isRecordOfficer() || this.schools().length === 1)
+        ? (this.schools()[0]?.id ?? null)
+        : null;
       this.loadSchoolOptions();
     }
   }
@@ -393,7 +424,15 @@ export class StudentOperationsComponent {
   }
 
   loadSchoolOptions(): void {
-    if (!this.selectedSchoolId) return;
+    this.filters.academic_year_id = null;
+    this.filters.section_id = null;
+    if (!this.selectedSchoolId) {
+      this.options.set(null);
+      this.optionsLoading.set(false);
+      this.optionsError.set(null);
+      this.loadStudents(1);
+      return;
+    }
     this.optionsLoading.set(true);
     this.optionsError.set(null);
     this.busy.set(true);
@@ -402,8 +441,7 @@ export class StudentOperationsComponent {
         this.options.set(data);
         this.optionsLoading.set(false);
         this.busy.set(false);
-        this.filters.academic_year_id = data.academic_years.find((year) => year.is_current)?.id ?? null;
-        this.loadStudents();
+        this.loadStudents(1);
       },
       error: (error: unknown) => {
         this.optionsLoading.set(false);
@@ -413,31 +451,102 @@ export class StudentOperationsComponent {
     });
   }
 
-  loadStudents(): void {
+  filterClasses(setup: AcademicOptions): AcademicOptions['classes'] {
+    if (this.filters.academic_year_id === null) return setup.classes;
+    return setup.classes.filter((schoolClass) => schoolClass.academic_year_id === this.filters.academic_year_id);
+  }
+
+  academicYearName(setup: AcademicOptions, academicYearId: number): string {
+    return setup.academic_years.find((year) => year.id === academicYearId)?.name ?? 'Year';
+  }
+
+  academicYearChanged(): void {
+    const setup = this.options();
+    if (setup && this.filters.section_id !== null) {
+      const validSection = this.filterClasses(setup).some((schoolClass) =>
+        schoolClass.sections.some((section) => section.id === this.filters.section_id));
+      if (!validSection) this.filters.section_id = null;
+    }
+    this.loadStudents(1);
+  }
+
+  hasActiveFilters(): boolean {
+    return this.filters.academic_year_id !== null
+      || this.filters.section_id !== null
+      || this.filters.status !== ''
+      || this.filters.search.trim() !== '';
+  }
+
+  resetFilters(): void {
+    this.filters.academic_year_id = null;
+    this.filters.section_id = null;
+    this.filters.status = '';
+    this.filters.search = '';
+    this.loadStudents(1);
+  }
+
+  goToPage(page: number): void {
+    if (page < 1 || page > this.lastPage() || page === this.currentPage()) return;
+    this.loadStudents(page);
+  }
+
+  perPageChanged(nextPerPage: number): void {
+    this.perPage.set(Number(nextPerPage) || 25);
+    this.loadStudents(1);
+  }
+
+  loadStudents(page = this.currentPage()): void {
     this.error.set(null);
     this.busy.set(true);
+    this.currentPage.set(page);
     const assignment = this.selectedAssignment();
+    const search = this.filters.search.trim() || undefined;
+    const status = this.filters.status || undefined;
     this.api.list(this.isTeacher() ? {
       school_id: assignment?.school_id,
       academic_year_id: assignment?.academic_year_id,
       section_id: assignment?.section_id,
-      search: this.filters.search || undefined,
+      status,
+      search,
+      page,
+      per_page: this.perPage(),
     } : this.isRecordOfficer() ? {
       academic_year_id: this.filters.academic_year_id ?? undefined,
       section_id: this.filters.section_id ?? undefined,
-      search: this.filters.search || undefined,
+      status,
+      search,
+      page,
+      per_page: this.perPage(),
     } : {
       school_id: this.selectedSchoolId ?? undefined,
       academic_year_id: this.filters.academic_year_id ?? undefined,
       section_id: this.filters.section_id ?? undefined,
-      search: this.filters.search || undefined,
+      status,
+      search,
+      page,
+      per_page: this.perPage(),
     }).subscribe({
-      next: (response) => { this.students.set(response.data); this.studentCount.set(response.meta.total); this.busy.set(false); },
+      next: (response) => {
+        const lastPage = Math.max(1, response.meta.last_page ?? 1);
+        if (page > lastPage && response.meta.total > 0) {
+          this.loadStudents(lastPage);
+          return;
+        }
+        const activePage = response.meta.current_page ?? page;
+        const pageSize = response.meta.per_page ?? this.perPage();
+        this.students.set(response.data);
+        this.studentCount.set(response.meta.total);
+        this.currentPage.set(activePage);
+        this.lastPage.set(lastPage);
+        this.rangeFrom.set(response.meta.from ?? (response.data.length > 0 ? ((activePage - 1) * pageSize) + 1 : null));
+        this.rangeTo.set(response.meta.to ?? (response.data.length > 0 ? ((activePage - 1) * pageSize) + response.data.length : null));
+        this.busy.set(false);
+      },
       error: (error: unknown) => this.fail(error),
     });
   }
 
-  loadAssignedRoster(): void { this.loadStudents(); }
+  loadAssignedRoster(): void { this.loadStudents(1); }
 
   downloadRoster(): void {
     if (!this.selectedSchoolId || !this.filters.academic_year_id || !this.canManageAcademics() || !this.isSelectedYearCurrent()) return;
@@ -471,7 +580,7 @@ export class StudentOperationsComponent {
 
   searchChanged(): void {
     if (this.searchTimer) clearTimeout(this.searchTimer);
-    this.searchTimer = setTimeout(() => this.loadStudents(), 250);
+    this.searchTimer = setTimeout(() => this.loadStudents(1), 250);
   }
 
   register(): void {

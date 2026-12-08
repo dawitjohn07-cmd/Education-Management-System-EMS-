@@ -92,6 +92,8 @@ class StudentRankingService
             ->whereColumn('assessments.school_class_id', 'enrollments.school_class_id')
             ->whereColumn('assessments.section_id', 'enrollments.section_id')
             ->where('batches.status', 'published')
+            ->where('marks.is_absent', false)
+            ->whereNotNull('marks.marks_obtained')
             ->whereNull('assessments.deleted_at')
             ->where('assessments.maximum_marks', '>', 0)
             ->when($termId !== null, fn ($query) => $query->where('assessments.term_id', $termId))
@@ -129,9 +131,9 @@ class StudentRankingService
                 continue;
             }
 
-            $marksObtained = round((float) $stats->total_marks, 2);
-            $maximumMarks = round((float) $stats->total_maximum, 2);
-            $percentage = round(($marksObtained / $maximumMarks) * 100, 2);
+            $marksObtained = (float) $stats->total_marks;
+            $maximumMarks = (float) $stats->total_maximum;
+            $percentage = round(($marksObtained / $maximumMarks) * 100, 2, PHP_ROUND_HALF_UP);
 
             $eligible[] = [
                 'student_id' => (int) $enrollment->student_id,

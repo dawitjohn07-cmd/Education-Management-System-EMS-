@@ -177,6 +177,13 @@ class UserDeletionService
             });
         }
 
+        if ($table === 'students' && ! empty($record['photo_storage_path'])) {
+            $photoPath = (string) $record['photo_storage_path'];
+            DB::afterCommit(static function () use ($photoPath): void {
+                Storage::disk('local')->delete($photoPath);
+            });
+        }
+
         $delete = DB::table($table);
         foreach ($keyValues as $column => $value) {
             $delete->where($column, $value);

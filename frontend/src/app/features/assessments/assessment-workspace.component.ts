@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { HttpErrorResponse, HttpEventType } from '@angular/common/http';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, HostListener, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
@@ -8,7 +8,6 @@ import { SubjectTone, subjectToneFor } from '../../shared/subject-tone';
 import { AssessmentApiService } from './assessment-api.service';
 import {
   AssessmentAssignment,
-  AssessmentAttachment,
   AssessmentMark,
   AssessmentRecord,
   AssessmentRosterEntry,
@@ -19,13 +18,14 @@ import { StudentApiService, AcademicOptions } from '../students/student-api.serv
 
 interface EditableRosterEntry extends AssessmentRosterEntry {
   markInput: number | string | null;
+  absentInput: boolean;
   feedbackInput: string;
   initialMarkInput: string;
+  initialAbsentInput: boolean;
   initialFeedbackInput: string;
 }
 
-const ALLOWED_ATTACHMENT_EXTENSIONS = new Set(['pdf', 'doc', 'docx', 'txt', 'jpg', 'jpeg', 'png']);
-const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const PRIMARY_TYPES = ['Quiz', 'Test', 'Exam'] as const;
 
 @Component({
   selector: 'app-assessment-workspace',
@@ -51,159 +51,134 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
       @if (busy()) { <p class="loading" role="status">Loading…</p> }
 
       @if (isTeacher()) {
-        <section class="panel" id="teacher-assessment-form">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">{{ editingAssessmentId() ? 'Editing draft' : 'Teacher' }}</p>
-              <h2>{{ editingAssessmentId() ? 'Edit draft assessment' : 'Create assessment' }}</h2>
+        <div class="teacher-toolbar">
+          <button
+            type="button"
+            id="new-assessment-btn"
+            (click)="toggleAssessmentForm()"
+            [disabled]="busy()">
+            {{ showAssessmentForm() ? (editingAssessmentId() ? 'Cancel edit' : 'Hide assessment form') : 'New assessment' }}
+          </button>
+        </div>
+
+        @if (createError() && !showAssessmentForm()) { <div class="notice error" role="alert">{{ createError() }}</div> }
+        @if (createNotice() && !showAssessmentForm()) { <div class="notice success" role="status">{{ createNotice() }}</div> }
+
+        @if (showAssessmentForm()) {
+          <section class="panel" id="teacher-assessment-form">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">{{ editingAssessmentId() ? 'Editing draft' : 'Teacher' }}</p>
+                <h2>{{ editingAssessmentId() ? 'Edit draft assessment' : 'New assessment' }}</h2>
+              </div>
+              <button type="button" class="secondary" (click)="cancelEditDraft()" [disabled]="busy()">
+                {{ editingAssessmentId() ? 'Cancel edit' : 'Close' }}
+              </button>
             </div>
-            @if (editingAssessmentId()) {
-              <button type="button" class="secondary" (click)="cancelEditDraft()" [disabled]="busy()">Cancel edit</button>
-            }
-          </div>
 
-          @if (createError()) { <div class="notice error" role="alert">{{ createError() }}</div> }
-          @if (createNotice()) { <div class="notice success" role="status">{{ createNotice() }}</div> }
+            @if (createError()) { <div class="notice error" role="alert">{{ createError() }}</div> }
+            @if (createNotice()) { <div class="notice success" role="status">{{ createNotice() }}</div> }
 
-          @if (assignments().length === 0 && !editingAssessmentId()) {
-            <p class="empty">No active subject and section assignments are available.</p>
-          } @else {
-            <form (ngSubmit)="saveAssessmentDraft()" class="form-grid">
-              @if (editingAssessmentId()) {
-                <div class="wide locked-scope-box">
-                  <span class="locked-scope-label">Assigned section and subject</span>
-                  <strong>{{ editingScopeLabel() }}</strong>
-                </div>
-              } @else {
-                <label class="wide">
-                  Assigned section and subject
-                  <select name="assignment" [(ngModel)]="selectedAssignmentKey" (ngModelChange)="assignmentChanged()" required>
-                    @for (assignment of assignments(); track assignment.section_id + ':' + assignment.subject_id) {
-                      <option [value]="assignment.section_id + ':' + assignment.subject_id">
-                        {{ assignment.grade }} · {{ assignment.school_class }} / {{ assignment.section }} · {{ assignment.subject }} ({{ assignment.academic_year }})
-                      </option>
+            @if (assignments().length === 0 && !editingAssessmentId()) {
+              <p class="empty">No active subject and section assignments are available.</p>
+            } @else {
+              <form (ngSubmit)="saveAssessmentDraft()" class="form-grid">
+                @if (editingAssessmentId()) {
+                  <div class="wide locked-scope-box">
+                    <span class="locked-scope-label">Assigned section and subject</span>
+                    <strong>{{ editingScopeLabel() }}</strong>
+                  </div>
+                } @else {
+                  <label class="wide">
+                    Assigned section and subject
+                    <select name="assignment" [(ngModel)]="selectedAssignmentKey" (ngModelChange)="assignmentChanged()" required>
+                      @for (assignment of assignments(); track assignment.section_id + ':' + assignment.subject_id) {
+                        <option [value]="assignment.section_id + ':' + assignment.subject_id">
+                          {{ assignment.grade }} · {{ assignment.school_class }} / {{ assignment.section }} · {{ assignment.subject }} ({{ assignment.academic_year }})
+                        </option>
+                      }
+                    </select>
+                  </label>
+                }
+
+                <label>
+                  Assessment title
+                  <input name="title" [(ngModel)]="draft.title" maxlength="180" placeholder="e.g., Chapter 3 Physics Quiz" required>
+                </label>
+
+                <label>
+                  Type
+                  <select name="type" [(ngModel)]="draft.type" required>
+                    @for (type of availableFormTypes(); track type) {
+                      <option [value]="type">{{ type }}</option>
                     }
                   </select>
                 </label>
-              }
 
-              <label>
-                Assessment title
-                <input name="title" [(ngModel)]="draft.title" maxlength="180" placeholder="e.g., Chapter 3 Physics Quiz" required>
-              </label>
+                <label>
+                  Maximum marks
+                  <input name="maximum_marks" type="number" min="0.01" max="1000000" step="0.01" [(ngModel)]="draft.maximum_marks" required>
+                </label>
 
-              <label>
-                Type
-                <select name="type" [(ngModel)]="draft.type" required>
-                  @for (type of types(); track type) {
-                    <option [value]="type">{{ type }}</option>
-                  }
-                </select>
-              </label>
+                <label>
+                  Assessment date
+                  <input name="assessment_date" type="date" [(ngModel)]="draft.assessment_date" required>
+                </label>
 
-              <label>
-                Maximum marks
-                <input name="maximum_marks" type="number" min="0.01" max="1000000" step="0.01" [(ngModel)]="draft.maximum_marks" required>
-              </label>
-
-              <label>
-                Assessment date
-                <input name="assessment_date" type="date" [(ngModel)]="draft.assessment_date">
-              </label>
-
-              <label>
-                Term
-                <select name="term_id" [(ngModel)]="draft.term_id">
-                  <option [ngValue]="null">No term</option>
-                  @for (term of availableFormTerms(); track term.id) {
-                    <option [ngValue]="term.id">{{ term.name }}</option>
-                  }
-                </select>
-              </label>
-
-              <label>
-                Submission deadline
-                <input name="submission_deadline" type="datetime-local" [(ngModel)]="draft.submission_deadline">
-              </label>
-
-              <label class="wide">
-                Instructions
-                <textarea name="instructions" rows="3" [(ngModel)]="draft.instructions" placeholder="Optional assessment instructions, scope, or grading rubric"></textarea>
-              </label>
-
-              <div class="wide attachment-picker">
-                <label for="assessment-attachment-input">Resource or instruction file (optional)</label>
-                <p class="field-hint">Allowed: PDF, DOC, DOCX, TXT, JPG, PNG · Max 10 MB · Stored privately and shared only with authorized users.</p>
-
-                @if (editingExistingAttachment(); as existingFile) {
-                  <div class="attachment-chip" [class.removed]="removeExistingAttachment()">
-                    <div class="attachment-meta">
-                      <strong>{{ existingFile.original_name }}</strong>
-                      <span>{{ formatFileSize(existingFile.size_bytes) }}@if (removeExistingAttachment()) { · Marked for removal }</span>
-                    </div>
-                    <div class="attachment-chip-actions">
-                      @if (!removeExistingAttachment()) {
-                        <button type="button" class="secondary compact-btn" (click)="downloadAttachment(editingAssessmentId()!, existingFile.original_name)" [disabled]="downloadingId() === editingAssessmentId()">
-                          {{ downloadingId() === editingAssessmentId() ? 'Downloading…' : 'Download' }}
-                        </button>
+                <label>
+                  Term
+                  <select name="term_id" [(ngModel)]="draft.term_id" [required]="availableFormTerms().length > 0">
+                    @if (availableFormTerms().length === 0) {
+                      <option [ngValue]="null">No terms configured</option>
+                    } @else {
+                      <option [ngValue]="null" disabled>Choose term</option>
+                      @for (term of availableFormTerms(); track term.id) {
+                        <option [ngValue]="term.id">{{ term.name }}</option>
                       }
-                      <button type="button" class="secondary compact-btn" (click)="toggleRemoveExistingAttachment()">
-                        {{ removeExistingAttachment() ? 'Keep file' : 'Remove file' }}
-                      </button>
-                    </div>
-                  </div>
-                }
+                    }
+                  </select>
+                </label>
 
-                <div class="file-input-row">
-                  <input
-                    id="assessment-attachment-input"
-                    type="file"
-                    accept=".pdf,.doc,.docx,.txt,.jpg,.jpeg,.png"
-                    (change)="onDraftFileSelected($event)">
-                  @if (draftFile(); as picked) {
-                    <div class="attachment-chip selected">
-                      <div class="attachment-meta">
-                        <strong>{{ picked.name }}</strong>
-                        <span>{{ formatFileSize(picked.size) }}</span>
-                      </div>
-                      <button type="button" class="secondary compact-btn" (click)="clearDraftFile()">Clear</button>
-                    </div>
-                  }
-                </div>
-
-                @if (draftFileError()) {
-                  <p class="field-error" role="alert">{{ draftFileError() }}</p>
-                }
-
-                @if (uploadProgress() !== null) {
-                  <div class="upload-progress" role="progressbar" [attr.aria-valuenow]="uploadProgress()" aria-valuemin="0" aria-valuemax="100">
-                    <div class="upload-progress-track">
-                      <span class="upload-progress-fill" [style.width.%]="uploadProgress()"></span>
-                    </div>
-                    <span>Uploading {{ uploadProgress() }}%…</span>
-                  </div>
-                }
-              </div>
-
-              <div class="wide form-actions">
-                <button type="submit" [disabled]="busy() || draftFileError() !== null">
-                  {{ editingAssessmentId() ? 'Save draft changes' : 'Save draft' }}
-                </button>
-                @if (editingAssessmentId()) {
+                <div class="wide form-actions">
+                  <button type="submit" [disabled]="busy()">
+                    {{ editingAssessmentId() ? 'Save draft changes' : 'Save draft' }}
+                  </button>
                   <button type="button" class="secondary" (click)="cancelEditDraft()" [disabled]="busy()">Cancel</button>
-                }
-              </div>
-            </form>
-          }
-        </section>
+                </div>
+              </form>
+            }
+          </section>
+        }
 
         <section class="panel" id="teacher-assessments-list">
           <div class="section-heading list-heading">
             <div>
               <p class="eyebrow">My work</p>
-              <h2>Assessments <span class="count-pill">{{ filteredAssessments().length }}</span></h2>
+              <h2>My assessments <span class="count-pill">{{ filteredAssessments().length }}</span></h2>
             </div>
             <div class="list-filters">
+              <label class="inline-filter">
+                <span class="sr-only">Filter by section</span>
+                <select name="assessmentSectionFilter" [ngModel]="assessmentSectionFilter()" (ngModelChange)="assessmentSectionFilter.set($event === null ? null : +$event)">
+                  <option [ngValue]="null">All sections</option>
+                  @for (sec of teacherSectionFilters(); track sec.id) {
+                    <option [ngValue]="sec.id">{{ sec.label }}</option>
+                  }
+                </select>
+              </label>
+              <label class="inline-filter">
+                <span class="sr-only">Filter by status</span>
+                <select name="assessmentStatusFilter" [ngModel]="assessmentStatusFilter()" (ngModelChange)="assessmentStatusFilter.set($event)">
+                  <option value="all">All statuses</option>
+                  <option value="draft">Draft</option>
+                  <option value="open">Open</option>
+                  <option value="submitted">Submitted for review</option>
+                  <option value="rejected">Returned for revision</option>
+                  <option value="approved">Approved</option>
+                  <option value="published">Published</option>
+                  <option value="closed">Closed</option>
+                </select>
+              </label>
               <label class="inline-filter">
                 <span class="sr-only">Search assessments</span>
                 <input
@@ -211,20 +186,7 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                   name="assessmentSearch"
                   [ngModel]="assessmentSearch()"
                   (ngModelChange)="assessmentSearch.set($event)"
-                  placeholder="Search title, subject, or section">
-              </label>
-              <label class="inline-filter">
-                <span class="sr-only">Filter by status</span>
-                <select name="assessmentStatusFilter" [ngModel]="assessmentStatusFilter()" (ngModelChange)="assessmentStatusFilter.set($event)">
-                  <option value="all">All statuses</option>
-                  <option value="draft">Draft</option>
-                  <option value="open">Open for grading</option>
-                  <option value="submitted">Submitted for review</option>
-                  <option value="rejected">Rejected (needs revision)</option>
-                  <option value="approved">Approved</option>
-                  <option value="published">Published</option>
-                  <option value="closed">Closed</option>
-                </select>
+                  placeholder="Search title or subject">
               </label>
             </div>
           </div>
@@ -233,9 +195,9 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
           @if (listNotice()) { <div class="notice success" role="status">{{ listNotice() }}</div> }
 
           @if (assessments().length === 0) {
-            <p class="empty">No assessments yet. Create a draft assessment above to begin.</p>
+            <p class="empty">No assessments yet. Click “New assessment” above to create a draft.</p>
           } @else if (filteredAssessments().length === 0) {
-            <p class="empty">No assessments match your current search or status filter.</p>
+            <p class="empty">No assessments match your selected status, section, or search filter.</p>
           } @else {
             <div class="card-list">
               @for (assessment of filteredAssessments(); track assessment.id) {
@@ -257,9 +219,7 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                     </div>
 
                     <p class="card-meta">
-                      {{ assessment.type }} · Maximum {{ assessment.maximum_marks }} marks
-                      @if (assessment.assessment_date) { · Date {{ assessment.assessment_date }} }
-                      @if (assessment.submission_deadline) { · Deadline {{ assessment.submission_deadline | date:'medium' }} }
+                      {{ assessment.type }} · {{ assessment.term?.name ?? 'No term' }} · {{ assessment.assessment_date || 'No date' }} · Maximum {{ assessment.maximum_marks }} marks
                     </p>
 
                     @if (assessment.progress; as prog) {
@@ -268,7 +228,7 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                           @if (prog.total === 0) {
                             No active students enrolled
                           } @else {
-                            {{ prog.graded }} / {{ prog.total }} students graded
+                            {{ prog.graded }} of {{ prog.total }} entered@if ((prog.absent ?? 0) > 0) { ({{ prog.absent }} absent) }
                           }
                         </span>
                         @if (prog.total > 0) {
@@ -281,28 +241,15 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
                     @if (assessment.result_batch?.status === 'rejected' && assessment.result_batch?.review_note) {
                       <div class="review-note-callout" role="status">
-                        <strong>Director rejection note:</strong> {{ assessment.result_batch?.review_note }}
-                      </div>
-                    }
-
-                    @if (assessment.attachment; as file) {
-                      <div class="card-attachment">
-                        <span class="card-attachment-name">{{ file.original_name }} ({{ formatFileSize(file.size_bytes) }})</span>
-                        <button
-                          type="button"
-                          class="secondary compact-btn"
-                          (click)="downloadAttachment(assessment.id, file.original_name)"
-                          [disabled]="downloadingId() === assessment.id">
-                          {{ downloadingId() === assessment.id ? 'Downloading…' : 'Download file' }}
-                        </button>
+                        <strong>Director review comment:</strong> {{ assessment.result_batch?.review_note }}
                       </div>
                     }
                   </div>
 
                   <div class="card-actions">
                     @if (assessment.status === 'draft') {
-                      <button type="button" class="secondary" (click)="startEditDraft(assessment)" [disabled]="busy()">Edit</button>
-                      <button type="button" (click)="activate(assessment)" [disabled]="busy()">Open for grading</button>
+                      <button type="button" class="secondary" (click)="startEditDraft(assessment)" [disabled]="busy()">Edit draft</button>
+                      <button type="button" (click)="activate(assessment)" [disabled]="busy()">Open for mark entry</button>
                       <button type="button" class="danger" (click)="confirmArchiveDraft(assessment)" [disabled]="busy()">Archive</button>
                     } @else if (canTeacherEditMarks(assessment)) {
                       <button type="button" (click)="openRoster(assessment)" [disabled]="busy()">
@@ -325,7 +272,7 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
           <section class="panel" id="teacher-marks-panel">
             <div class="section-heading marks-heading">
               <div>
-                <p class="eyebrow">{{ formatScope(selected) }} · Maximum {{ selected.maximum_marks }} marks</p>
+                <p class="eyebrow">{{ formatScope(selected) }} · {{ selected.type }} · Maximum {{ selected.maximum_marks }} marks</p>
                 <div class="marks-title-row">
                   <h2>{{ selected.title }}</h2>
                   <span class="badge" [attr.data-tone]="workflowTone(selected)">{{ workflowLabel(selected) }}</span>
@@ -333,20 +280,8 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                     <span class="badge" data-tone="warn" role="status">Unsaved changes</span>
                   }
                 </div>
-                @if (selected.instructions) {
-                  <p class="instructions-text">{{ selected.instructions }}</p>
-                }
               </div>
               <div class="marks-header-actions">
-                @if (selected.attachment; as file) {
-                  <button
-                    type="button"
-                    class="secondary"
-                    (click)="downloadAttachment(selected.id, file.original_name)"
-                    [disabled]="downloadingId() === selected.id">
-                    {{ downloadingId() === selected.id ? 'Downloading…' : 'Download resource' }}
-                  </button>
-                }
                 <button type="button" class="secondary" (click)="requestCloseRoster()">Close</button>
               </div>
             </div>
@@ -356,30 +291,25 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
             @if (selected.result_batch?.status === 'rejected' && selected.result_batch?.review_note) {
               <div class="review-note-callout" role="status">
-                <strong>Director review feedback:</strong> {{ selected.result_batch?.review_note }}
+                <strong>Director review comment:</strong> {{ selected.result_batch?.review_note }}
               </div>
             }
 
-            @if (teacherPanelMode() === 'edit') {
+            @if (rosterLoading()) {
+              <p class="loading" role="status">Loading eligible students for {{ formatScope(selected) }}…</p>
+            } @else if (teacherPanelMode() === 'edit') {
               @if (isDeadlinePassed(selected)) {
                 <div class="notice error" role="alert">
-                  The submission deadline for this assessment has passed, so marks can no longer be edited.
+                  The deadline for this assessment has passed, so marks can no longer be edited.
                 </div>
               }
 
               <div class="roster-toolbar">
-                <div class="progress-summary">
-                  <strong>{{ enteredRosterCount() }} / {{ roster().length }} students graded</strong>
-                  @if (roster().length > 0) {
-                    <span class="progress-track" aria-hidden="true">
-                      <span class="progress-fill" [class.complete]="enteredRosterCount() === roster().length" [style.width.%]="progressPercent(enteredRosterCount(), roster().length)"></span>
-                    </span>
-                  }
-                  @if (missingRosterCount() > 0) {
-                    <span class="progress-subtext">{{ missingRosterCount() }} remaining before submission</span>
-                  } @else if (roster().length > 0) {
-                    <span class="progress-subtext ready">All active students have marks entered</span>
-                  }
+                <div class="progress-summary" role="status">
+                  <span class="count-chip" data-tone="ok">{{ enteredRosterCount() }} entered</span>
+                  <span class="count-chip" data-tone="warn">{{ absentRosterCount() }} absent</span>
+                  <span class="count-chip" data-tone="missing">{{ missingRosterCount() }} missing</span>
+                  <span class="progress-subtext">of {{ roster().length }} eligible students</span>
                 </div>
 
                 @if (roster().length > 0) {
@@ -403,8 +333,10 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                     <thead>
                       <tr>
                         <th>Student</th>
-                        <th>Registration</th>
+                        <th>Student ID</th>
                         <th>Mark / {{ selected.maximum_marks }}</th>
+                        <th>Percentage</th>
+                        <th>Absent</th>
                         <th>Feedback (optional)</th>
                       </tr>
                     </thead>
@@ -422,14 +354,34 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                               [max]="selected.maximum_marks"
                               step="0.01"
                               [(ngModel)]="entry.markInput"
-                              (ngModelChange)="markEdited()"
+                              (ngModelChange)="markEdited(entry)"
                               [name]="'mark-' + entry.student_enrollment_id"
-                              [disabled]="busy() || isDeadlinePassed(selected)"
+                              [disabled]="busy() || entry.absentInput || isDeadlinePassed(selected)"
                               [attr.aria-label]="'Mark for ' + formatStudentName(entry.student)"
-                              placeholder="0–{{ selected.maximum_marks }}">
+                              [placeholder]="entry.absentInput ? 'Absent' : '0–' + selected.maximum_marks">
                             @if (rowMarkError(entry); as rowErr) {
                               <span class="inline-field-error" role="alert">{{ rowErr }}</span>
                             }
+                          </td>
+                          <td class="cell-marks cell-nowrap">
+                            @if (entry.absentInput) {
+                              <span class="cell-muted">—</span>
+                            } @else if (rowMarkError(entry) !== null) {
+                              <span class="cell-muted">—</span>
+                            } @else {
+                              {{ formatRowPercent(entry.markInput, selected.maximum_marks, false) }}
+                            }
+                          </td>
+                          <td class="absent-cell">
+                            <label class="absent-toggle">
+                              <input
+                                type="checkbox"
+                                [(ngModel)]="entry.absentInput"
+                                (ngModelChange)="toggleAbsent(entry, $event)"
+                                [name]="'absent-' + entry.student_enrollment_id"
+                                [disabled]="busy() || isDeadlinePassed(selected)">
+                              <span>Absent</span>
+                            </label>
                           </td>
                           <td>
                             <input
@@ -452,11 +404,11 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                 <div class="marks-footer">
                   <p class="help">
                     @if (hasUnsavedMarkChanges()) {
-                      You have unsaved mark changes. Save draft marks before leaving or submitting for Director review.
+                      You have unsaved changes. Save draft marks before closing or submitting for Director review.
                     } @else if (missingRosterCount() > 0) {
-                      Save draft marks anytime. Every active student needs a saved mark before submitting for Director review.
-                    } @else {
-                      Marks are saved for all active students and ready to submit for Director approval.
+                      You can save partial work anytime. Every student must have a mark or be marked Absent before submitting for review.
+                    } @else if (roster().length > 0) {
+                      All {{ roster().length }} students are recorded and saved. Ready to submit for Director review.
                     }
                   </p>
                   <div class="actions">
@@ -464,13 +416,13 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                       type="button"
                       class="secondary"
                       (click)="saveMarks()"
-                      [disabled]="busy() || isDeadlinePassed(selected) || hasInvalidRosterMarks() || enteredRosterCount() === 0">
+                      [disabled]="busy() || isDeadlinePassed(selected) || hasInvalidRosterMarks() || recordedRosterCount() === 0">
                       Save draft marks
                     </button>
                     <button
                       type="button"
                       (click)="submitMarks()"
-                      [disabled]="busy() || hasUnsavedMarkChanges() || missingRosterCount() > 0 || hasInvalidRosterMarks()">
+                      [disabled]="busy() || hasUnsavedMarkChanges() || missingRosterCount() > 0 || hasInvalidRosterMarks() || roster().length === 0">
                       Submit for review
                     </button>
                   </div>
@@ -479,15 +431,24 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
             } @else {
               <p class="help readonly-note">
                 @if (selected.result_batch?.status === 'submitted') {
-                  Submitted for Director review. Marks are locked while awaiting review.
+                  Submitted for Director review. Marks are locked unless returned for revision.
                 } @else if (selected.result_batch?.status === 'approved') {
-                  Approved by Director and awaiting publication. You can request a mark correction if an error is discovered.
+                  Approved by Director and awaiting publication. Post-approval changes require a Director-reviewed mark correction.
                 } @else if (selected.result_batch?.status === 'published') {
-                  Published to enrolled students and linked parents. Post-publication changes require a Director-approved mark correction.
+                  Published to enrolled students and linked parents. Post-publication changes require a Director-reviewed mark correction.
                 } @else {
-                  Read-only mark summary and audit trail.
+                  Read-only mark summary and workflow audit trail.
                 }
               </p>
+
+              <div class="roster-toolbar">
+                <div class="progress-summary" role="status">
+                  <span class="count-chip" data-tone="ok">{{ readonlyCounts(selected).entered }} entered</span>
+                  <span class="count-chip" data-tone="warn">{{ readonlyCounts(selected).absent }} absent</span>
+                  <span class="count-chip" data-tone="missing">{{ readonlyCounts(selected).missing }} missing</span>
+                  <span class="progress-subtext">of {{ readonlyCounts(selected).total }} eligible students</span>
+                </div>
+              </div>
 
               @if ((selected.marks?.length ?? 0) === 0) {
                 <p class="empty">No marks have been recorded for this assessment.</p>
@@ -497,8 +458,9 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                     <thead>
                       <tr>
                         <th>Student</th>
-                        <th>Registration</th>
+                        <th>Student ID</th>
                         <th>Mark</th>
+                        <th>Percentage</th>
                         <th>Feedback</th>
                         <th>Audit & corrections</th>
                       </tr>
@@ -508,18 +470,31 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                         <tr>
                           <td class="cell-strong">{{ formatStudentName(mark.student) }}</td>
                           <td class="cell-muted cell-nowrap">{{ mark.student.registration_number }}</td>
-                          <td class="cell-marks cell-nowrap">{{ mark.marks_obtained }} / {{ selected.maximum_marks }}</td>
+                          <td class="cell-marks cell-nowrap">
+                            @if (mark.is_absent) {
+                              <span class="badge" data-tone="warn">Absent</span>
+                            } @else {
+                              {{ mark.marks_obtained }} / {{ selected.maximum_marks }}
+                            }
+                          </td>
+                          <td class="cell-marks cell-nowrap">
+                            @if (mark.is_absent) {
+                              <span class="cell-muted">—</span>
+                            } @else {
+                              {{ formatMarkPercent(mark.percentage, mark.marks_obtained, selected.maximum_marks, mark.is_absent) }}
+                            }
+                          </td>
                           <td class="cell-feedback">{{ mark.feedback || '—' }}</td>
                           <td class="audit-cell">
                             @for (change of mark.changes ?? []; track change.id ?? $index) {
                               <p class="mini-audit">
-                                Changed {{ change.previous_marks }} → {{ change.new_marks }} by {{ change.changed_by }}
+                                Changed {{ change.previous_marks ?? 'Absent' }} → {{ change.new_marks ?? 'Absent' }} by {{ change.changed_by }}
                                 @if (change.reason) { <span>({{ change.reason }})</span> }
                               </p>
                             }
                             @for (corr of mark.corrections ?? []; track corr.id) {
                               <p class="mini-audit correction-status" [attr.data-status]="corr.status">
-                                Correction {{ corr.status }}: {{ corr.previous_marks }} → {{ corr.requested_marks }}
+                                Correction {{ corr.status }}: {{ corr.previous_marks ?? 'Absent' }} → {{ corr.requested_marks }}
                                 @if (corr.review_note) { <span>— {{ corr.review_note }}</span> }
                               </p>
                             }
@@ -591,18 +566,95 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
           @if (reviewQueue().length === 0) { <p class="empty">There are no submitted result batches to review.</p> }
           <div class="card-list">@for (item of reviewQueue(); track item.id) { <article class="assessment-card"><div><h3>{{ item.title }}</h3><p>{{ item.subject?.name }} · {{ item.school_class?.name }} / {{ item.section?.name }} · {{ item.teacher?.first_name }} {{ item.teacher?.last_name }}</p><p>{{ item.marks?.length ?? 0 }} student marks</p></div>
             <div class="card-actions">
-              @if (item.attachment; as file) { <button type="button" class="secondary" (click)="downloadAttachment(item.id, file.original_name)" [disabled]="downloadingId() === item.id">Download file</button> }
-              <button type="button" class="secondary" (click)="inspectReview(item)">Review marks</button><button type="button" (click)="decide(item, 'approved')">Approve</button><button type="button" class="danger" (click)="decide(item, 'rejected')">Reject</button></div>
+              <button [id]="'director-review-btn-' + item.id" type="button" class="secondary" (click)="inspectReview(item, $event)">Review marks</button><button type="button" (click)="decide(item, 'approved')">Approve</button><button type="button" class="danger" (click)="decide(item, 'rejected')">Reject</button></div>
           </article> }</div>
         </section>
         <section class="panel"><div class="section-heading"><div><p class="eyebrow">Approved</p><h2>Ready to publish</h2></div></div>
           @if (approvedQueue().length === 0) { <p class="empty">No approved results are waiting for publication.</p> }
           <div class="card-list">@for (item of approvedQueue(); track item.id) { <article class="assessment-card"><div><h3>{{ item.title }}</h3><p>{{ item.subject?.name }} · {{ item.school_class?.name }} / {{ item.section?.name }}</p></div><button type="button" (click)="publish(item)">Publish results</button></article> }</div>
         </section>
-        @if (selectedAssessment(); as selected) { <section class="panel"><div class="section-heading"><div><p class="eyebrow">Review details</p><h2>{{ selected.title }}</h2></div><div class="marks-header-actions">@if (selected.attachment; as file) { <button class="secondary" type="button" (click)="downloadAttachment(selected.id, file.original_name)" [disabled]="downloadingId() === selected.id">Download resource</button> }<button class="secondary" type="button" (click)="closeRoster()">Close</button></div></div>
-          <div class="table-wrap"><table><thead><tr><th>Student</th><th>Registration</th><th>Mark</th><th>Feedback</th></tr></thead><tbody>@for (mark of selected.marks ?? []; track mark.id) { <tr><td>{{ mark.student.first_name }} {{ mark.student.last_name }}</td><td>{{ mark.student.registration_number }}</td><td>{{ mark.marks_obtained }} / {{ selected.maximum_marks }}</td><td>{{ mark.feedback || '—' }}</td></tr> }</tbody></table></div>
-          @for (event of selected.workflow_history ?? []; track $index) { <p class="history">{{ formatEventLabel(event.event) }} · {{ event.actor }} · {{ event.occurred_at | date:'medium' }} @if (event.note) { <span>— {{ event.note }}</span> }</p> }
-        </section> }
+        @if (selectedAssessment(); as selected) {
+          <div class="dialog-backdrop review-modal-backdrop" (click)="onDirectorModalBackdropClick($event)">
+            <section
+              id="director-review-modal"
+              class="confirmation-dialog review-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="director-review-modal-title"
+              aria-describedby="director-review-modal-summary"
+              (keydown)="onDirectorModalKeydown($event)">
+              <div class="section-heading marks-heading">
+                <div>
+                  <p class="eyebrow">Review details</p>
+                  <div class="marks-title-row">
+                    <h2 id="director-review-modal-title">{{ selected.title }}</h2>
+                    <span class="badge" [attr.data-tone]="workflowTone(selected)">{{ workflowLabel(selected) }}</span>
+                  </div>
+                </div>
+                <button
+                  id="director-review-close-btn"
+                  class="secondary"
+                  type="button"
+                  aria-label="Close marks review dialog"
+                  (click)="closeDirectorReviewModal()">Close</button>
+              </div>
+
+              <div id="director-review-modal-summary" class="review-meta-grid">
+                <div><span>Class &amp; subject</span><strong>{{ formatScope(selected) }}</strong></div>
+                <div><span>Type &amp; max marks</span><strong>{{ selected.type }} · {{ selected.maximum_marks }} marks</strong></div>
+                <div><span>Teacher</span><strong>{{ selected.teacher ? (selected.teacher.first_name + ' ' + selected.teacher.last_name) : '—' }}</strong></div>
+                <div><span>Term &amp; date</span><strong>{{ selected.term?.name || '—' }} · {{ selected.assessment_date || '—' }}</strong></div>
+              </div>
+
+              <div class="review-modal-body">
+                @if ((selected.marks?.length ?? 0) === 0) {
+                  <p class="empty">No submitted marks were found for this assessment.</p>
+                } @else {
+                  <div class="table-wrap results-table-wrap">
+                    <table class="results-table">
+                      <thead>
+                        <tr><th>Student</th><th>Student ID</th><th>Submitted mark</th><th>Percentage</th><th>Feedback</th></tr>
+                      </thead>
+                      <tbody>
+                        @for (mark of selected.marks ?? []; track mark.id ?? mark.student_enrollment_id) {
+                          <tr>
+                            <td class="cell-strong">{{ formatStudentName(mark.student) }}</td>
+                            <td class="cell-muted cell-nowrap">{{ mark.student.registration_number }}</td>
+                            <td class="cell-marks cell-nowrap">@if (mark.is_absent) { <span class="badge" data-tone="warn">Absent</span> } @else { {{ mark.marks_obtained }} / {{ selected.maximum_marks }} }</td>
+                            <td class="cell-marks cell-nowrap">@if (mark.is_absent) { <span class="cell-muted">—</span> } @else { {{ formatMarkPercent(mark.percentage, mark.marks_obtained, selected.maximum_marks, mark.is_absent) }} }</td>
+                            <td class="cell-feedback">{{ mark.feedback || '—' }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                }
+
+                @if ((selected.workflow_history?.length ?? 0) > 0) {
+                  <div class="audit-section">
+                    <h3>Workflow history</h3>
+                    <ul class="history-list">
+                      @for (event of selected.workflow_history ?? []; track event.id ?? $index) {
+                        <li class="history-item">
+                          <strong>{{ formatEventLabel(event.event) }}</strong>
+                          <span>by {{ event.actor }}</span>
+                          <span class="history-date">{{ event.occurred_at | date:'medium' }}</span>
+                          @if (event.note) { <p class="history-note">{{ event.note }}</p> }
+                        </li>
+                      }
+                    </ul>
+                  </div>
+                }
+              </div>
+
+              <div class="dialog-actions review-modal-footer">
+                <button type="button" class="secondary" (click)="closeDirectorReviewModal()">Close</button>
+                <button type="button" class="danger" (click)="decide(selected, 'rejected')" [disabled]="busy()">Reject</button>
+                <button type="button" (click)="decide(selected, 'approved')" [disabled]="busy()">Approve</button>
+              </div>
+            </section>
+          </div>
+        }
       }
 
       @if (isStudent() || isParent()) {
@@ -610,11 +662,11 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
           @if (resultsError()) { <div class="notice error" role="alert">{{ resultsError() }}</div> }
           @if (isParent()) { <label class="child-select">Choose linked child<select name="child" [ngModel]="selectedChildId()" (ngModelChange)="loadChildResults($event)"><option [ngValue]="null">Select a child</option>@for (child of children(); track child.id) { <option [ngValue]="child.id">{{ child.first_name }} {{ child.last_name }} · {{ child.registration_number }}</option> }</select></label> }
           @if (results(); as result) { <p class="student-name">{{ result.student.first_name }} {{ result.student.last_name }} · {{ result.student.registration_number }}</p>
-            <div class="summary"><strong>{{ result.overall['percentage'] ?? '—' }}%</strong><span>Overall published performance · {{ result.overall['grade'] ?? 'No grade configured' }}</span></div>
+            <div class="summary"><strong>{{ formatPercent(asNumber(result.overall['percentage'])) }}</strong><span>Overall published performance@if (hasNumericTotal(result.overall)) { · {{ result.overall['marks_obtained'] }} / {{ result.overall['maximum_marks'] }} }@if (result.overall['grade']) { · Grade {{ result.overall['grade'] }} }</span></div>
             <h3 class="results-section-title">Published results</h3>
-            <div class="table-wrap results-table-wrap"><table class="results-table"><thead><tr><th>School</th><th>Year</th><th>Term</th><th>Subject</th><th>Marks</th><th>Percent</th><th>Grade</th></tr></thead><tbody>@for (subject of result.subject_results; track subject.school_id + ':' + subject.academic_year_id + ':' + subject.term_id + ':' + subject.subject_id) { <tr><td><span class="school-pill">{{ subject.school_name }}</span></td><td class="cell-muted cell-nowrap">{{ subject.academic_year }}</td><td>@if (subject.term) { <span class="term-pill">{{ subject.term }}</span> } @else { <span class="cell-muted">—</span> }</td><td class="cell-subject"><span class="subject-indicator" [attr.data-subject-tone]="subjectTone(subject.subject)" aria-hidden="true"></span><strong>{{ subject.subject }}</strong></td><td class="cell-marks cell-nowrap">{{ subject.marks_obtained }} / {{ subject.maximum_marks }}</td><td class="cell-percent cell-nowrap"><span class="percent-value">{{ subject.percentage ?? '—' }}%</span><span class="percent-track" aria-hidden="true"><span class="percent-fill" [attr.data-grade-tone]="gradeTone(subject.grade, subject.percentage)" [style.width.%]="clampPercent(subject.percentage)"></span></span></td><td class="cell-grade"><span class="grade-badge" [attr.data-grade-tone]="gradeTone(subject.grade, subject.percentage)">{{ subject.grade ?? '—' }}</span></td></tr> }</tbody></table></div>
+            <div class="table-wrap results-table-wrap"><table class="results-table"><thead><tr><th>School</th><th>Year</th><th>Term</th><th>Subject</th><th>Marks</th><th>Percent</th>@if (hasConfiguredGrade(result)) { <th>Grade</th> }</tr></thead><tbody>@for (subject of result.subject_results; track subject.school_id + ':' + subject.academic_year_id + ':' + subject.term_id + ':' + subject.subject_id) { <tr><td><span class="school-pill">{{ subject.school_name }}</span></td><td class="cell-muted cell-nowrap">{{ subject.academic_year }}</td><td>@if (subject.term) { <span class="term-pill">{{ subject.term }}</span> } @else { <span class="cell-muted">—</span> }</td><td class="cell-subject"><span class="subject-indicator" [attr.data-subject-tone]="subjectTone(subject.subject)" aria-hidden="true"></span><strong>{{ subject.subject }}</strong></td><td class="cell-marks cell-nowrap">{{ subject.marks_obtained }} / {{ subject.maximum_marks }}</td><td class="cell-percent cell-nowrap"><span class="percent-value">{{ formatPercent(subject.percentage) }}</span><span class="percent-track" aria-hidden="true"><span class="percent-fill" [attr.data-grade-tone]="gradeTone(subject.grade, subject.percentage)" [style.width.%]="clampPercent(subject.percentage)"></span></span></td>@if (hasConfiguredGrade(result)) { <td class="cell-grade">@if (subject.grade) { <span class="grade-badge" [attr.data-grade-tone]="gradeTone(subject.grade, subject.percentage)">{{ subject.grade }}</span> } @else { <span class="cell-muted">—</span> }</td> }</tr> }</tbody></table></div>
             <h3 class="results-section-title">Assessment marks</h3>
-            <div class="table-wrap results-table-wrap"><table class="results-table"><thead><tr><th>School</th><th>Assessment</th><th>Subject</th><th>Date</th><th>Marks</th><th>Feedback</th></tr></thead><tbody>@for (assessment of result.assessment_results; track assessment.id) { <tr><td><span class="school-pill">{{ assessment.school_name }}</span></td><td class="cell-strong"><div>{{ assessment.title }}</div>@if (assessment.attachment; as file) { <button type="button" class="secondary inline-resource-btn" (click)="downloadAttachment(assessment.id, file.original_name)" [disabled]="downloadingId() === assessment.id">{{ downloadingId() === assessment.id ? 'Downloading…' : file.original_name }}</button> }</td><td class="cell-subject"><span class="subject-indicator" [attr.data-subject-tone]="subjectTone(assessment.subject.name)" aria-hidden="true"></span><strong>{{ assessment.subject.name }}</strong></td><td class="cell-muted cell-nowrap">{{ assessment.assessment_date || '—' }}</td><td class="cell-marks cell-nowrap">{{ assessment.marks_obtained }} / {{ assessment.maximum_marks }}</td><td class="cell-feedback">{{ assessment.feedback || '—' }}</td></tr> }</tbody></table></div>
+            <div class="table-wrap results-table-wrap"><table class="results-table"><thead><tr><th>School</th><th>Assessment</th><th>Subject</th><th>Date</th><th>Marks</th><th>Percentage</th><th>Feedback</th></tr></thead><tbody>@for (assessment of result.assessment_results; track assessment.id) { <tr><td><span class="school-pill">{{ assessment.school_name }}</span></td><td class="cell-strong">{{ assessment.title }}</td><td class="cell-subject"><span class="subject-indicator" [attr.data-subject-tone]="subjectTone(assessment.subject.name)" aria-hidden="true"></span><strong>{{ assessment.subject.name }}</strong></td><td class="cell-muted cell-nowrap">{{ assessment.assessment_date || '—' }}</td><td class="cell-marks cell-nowrap">@if (assessment.is_absent) { <span class="badge" data-tone="warn">Absent</span> } @else { {{ assessment.marks_obtained }} / {{ assessment.maximum_marks }} }</td><td class="cell-marks cell-nowrap">@if (assessment.is_absent) { <span class="cell-muted">—</span> } @else { {{ formatMarkPercent(assessment.percentage, assessment.marks_obtained, assessment.maximum_marks, assessment.is_absent) }} }</td><td class="cell-feedback">{{ assessment.feedback || '—' }}</td></tr> }</tbody></table></div>
           } @else if (!busy() && (!isParent() || selectedChildId())) { <p class="empty">No published results are available for this learner.</p> }
           @if (results()) { <div class="transcript-actions"><button type="button" class="transcript-button" (click)="printTranscript()" [disabled]="busy()">Prepare and print unofficial transcript</button></div> }
         </section>
@@ -626,10 +678,10 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
           <h2>{{ document.student.first_name }} {{ document.student.middle_name || '' }} {{ document.student.last_name }}</h2>
           <p>{{ document.student.registration_number }} · Generated {{ document.generated_at | date:'medium' }}</p>
           <h3>Published subjects</h3>
-          <div class="table-wrap"><table><thead><tr><th>School</th><th>Year</th><th>Term</th><th>Subject</th><th>Marks</th><th>Percent</th><th>Grade</th></tr></thead><tbody>
-            @for (subject of document.subject_results; track subject.school_id + ':' + subject.academic_year_id + ':' + subject.term_id + ':' + subject.subject_id) { <tr><td>{{ subject.school_name }}</td><td>{{ subject.academic_year }}</td><td>{{ subject.term || '—' }}</td><td>{{ subject.subject }}</td><td>{{ subject.marks_obtained }} / {{ subject.maximum_marks }}</td><td>{{ subject.percentage ?? '—' }}%</td><td>{{ subject.grade ?? '—' }}</td></tr> }
+          <div class="table-wrap"><table><thead><tr><th>School</th><th>Year</th><th>Term</th><th>Subject</th><th>Marks</th><th>Percent</th>@if (hasConfiguredGrade(document)) { <th>Grade</th> }</tr></thead><tbody>
+            @for (subject of document.subject_results; track subject.school_id + ':' + subject.academic_year_id + ':' + subject.term_id + ':' + subject.subject_id) { <tr><td>{{ subject.school_name }}</td><td>{{ subject.academic_year }}</td><td>{{ subject.term || '—' }}</td><td>{{ subject.subject }}</td><td>{{ subject.marks_obtained }} / {{ subject.maximum_marks }}</td><td>{{ formatPercent(subject.percentage) }}</td>@if (hasConfiguredGrade(document)) { <td>{{ subject.grade ?? '—' }}</td> }</tr> }
           </tbody></table></div>
-          <p>Overall: {{ document.overall['percentage'] ?? '—' }}% · {{ document.overall['grade'] ?? 'No grade configured' }}</p>
+          <p>Overall: @if (hasNumericTotal(document.overall)) { {{ document.overall['marks_obtained'] }} / {{ document.overall['maximum_marks'] }} · }{{ formatPercent(asNumber(document.overall['percentage'])) }}@if (document.overall['grade']) { · Grade {{ document.overall['grade'] }} }</p>
           <p class="help">This transcript includes published assessment results only and is not an official certified record.</p>
         </section>
       }
@@ -674,6 +726,7 @@ export class AssessmentWorkspaceComponent {
   private readonly studentsApi = inject(StudentApiService);
 
   readonly busy = signal(false);
+  readonly rosterLoading = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   readonly createError = signal<string | null>(null);
@@ -690,19 +743,15 @@ export class AssessmentWorkspaceComponent {
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
   private pendingDialogAction: ((note: string | null) => void) | null = null;
 
+  readonly showAssessmentForm = signal(false);
   readonly assignments = signal<AssessmentAssignment[]>([]);
   readonly types = signal<string[]>([]);
   readonly assessments = signal<AssessmentRecord[]>([]);
   readonly assessmentSearch = signal('');
   readonly assessmentStatusFilter = signal<string>('all');
+  readonly assessmentSectionFilter = signal<number | null>(null);
   readonly editingAssessmentId = signal<number | null>(null);
   readonly editingScopeLabel = signal('');
-  readonly editingExistingAttachment = signal<AssessmentAttachment | null>(null);
-  readonly removeExistingAttachment = signal(false);
-  readonly draftFile = signal<File | null>(null);
-  readonly draftFileError = signal<string | null>(null);
-  readonly uploadProgress = signal<number | null>(null);
-  readonly downloadingId = signal<number | null>(null);
 
   readonly reviewQueue = signal<AssessmentRecord[]>([]);
   readonly approvedQueue = signal<AssessmentRecord[]>([]);
@@ -772,15 +821,46 @@ export class AssessmentWorkspaceComponent {
   readonly isParent = computed(() => this.hasRole('parent'));
   readonly canReport = computed(() => this.hasRole('record_officer') || this.isDirector());
 
+  readonly teacherSectionFilters = computed<Array<{ id: number; label: string }>>(() => {
+    const byId = new Map<number, string>();
+    for (const item of this.assignments()) {
+      byId.set(item.section_id, `${item.grade} · ${item.school_class} / ${item.section} (${item.academic_year})`);
+    }
+    for (const assessment of this.assessments()) {
+      if (assessment.section_id && !byId.has(assessment.section_id)) {
+        const label = [assessment.school_class?.grade, assessment.school_class?.name].filter(Boolean).join(' · ')
+          + (assessment.section?.name ? ` / ${assessment.section.name}` : '');
+        if (label) byId.set(assessment.section_id, label);
+      }
+    }
+    return [...byId.entries()].map(([id, label]) => ({ id, label }));
+  });
+
+  readonly availableFormTypes = computed<string[]>(() => {
+    const list: string[] = [...PRIMARY_TYPES];
+    const editingId = this.editingAssessmentId();
+    if (editingId !== null) {
+      const current = this.assessments().find((a) => a.id === editingId)?.type;
+      if (current && !list.includes(current)) {
+        list.push(current);
+      }
+    }
+    return list;
+  });
+
   readonly filteredAssessments = computed(() => {
     const query = this.assessmentSearch().trim().toLowerCase();
-    const filter = this.assessmentStatusFilter();
+    const statusFilter = this.assessmentStatusFilter();
+    const sectionFilter = this.assessmentSectionFilter();
     return this.assessments().filter((item) => {
-      if (filter !== 'all') {
+      if (sectionFilter !== null && item.section_id !== sectionFilter) {
+        return false;
+      }
+      if (statusFilter !== 'all') {
         const effective = this.effectiveWorkflowState(item);
-        if (filter === 'closed') {
+        if (statusFilter === 'closed') {
           if (item.status !== 'closed') return false;
-        } else if (effective !== filter) {
+        } else if (effective !== statusFilter) {
           return false;
         }
       }
@@ -812,12 +892,19 @@ export class AssessmentWorkspaceComponent {
 
   readonly enteredRosterCount = computed(() => {
     this.marksVersion();
-    return this.roster().filter((entry) => this.isMarkEntered(entry.markInput)).length;
+    return this.roster().filter((entry) => !entry.absentInput && this.isMarkEntered(entry.markInput)).length;
   });
+
+  readonly absentRosterCount = computed(() => {
+    this.marksVersion();
+    return this.roster().filter((entry) => entry.absentInput).length;
+  });
+
+  readonly recordedRosterCount = computed(() => this.enteredRosterCount() + this.absentRosterCount());
 
   readonly missingRosterCount = computed(() => {
     this.marksVersion();
-    return Math.max(0, this.roster().length - this.enteredRosterCount());
+    return Math.max(0, this.roster().length - this.recordedRosterCount());
   });
 
   readonly hasInvalidRosterMarks = computed(() => {
@@ -832,21 +919,14 @@ export class AssessmentWorkspaceComponent {
     }
     return this.roster().some(
       (entry) =>
-        this.normalizeMarkInput(entry.markInput) !== entry.initialMarkInput
+        entry.absentInput !== entry.initialAbsentInput
+        || (!entry.absentInput && this.normalizeMarkInput(entry.markInput) !== entry.initialMarkInput)
         || entry.feedbackInput.trim() !== entry.initialFeedbackInput,
     );
   });
 
   selectedAssignmentKey = '';
-  draft = {
-    title: '',
-    type: 'Quiz',
-    maximum_marks: 100,
-    assessment_date: '',
-    submission_deadline: '',
-    term_id: null as number | null,
-    instructions: '',
-  };
+  draft = this.emptyDraft();
   report = {
     school_id: null as number | null,
     academic_year_id: null as number | null,
@@ -860,12 +940,33 @@ export class AssessmentWorkspaceComponent {
     this.loadReportOptions();
   }
 
+  private lastReviewTrigger: HTMLElement | null = null;
+  private lastReviewAssessmentId: number | null = null;
+
   @HostListener('window:beforeunload', ['$event'])
   handleBeforeUnload(event: BeforeUnloadEvent): void {
     if (this.hasUnsavedMarkChanges()) {
       event.preventDefault();
       event.returnValue = '';
     }
+  }
+
+  @HostListener('document:keydown.escape')
+  handleEscape(): void {
+    if (this.isDirector() && this.selectedAssessment() !== null && this.activeDialog() === null) {
+      this.closeDirectorReviewModal();
+    }
+  }
+
+  toggleAssessmentForm(): void {
+    if (this.showAssessmentForm()) {
+      this.cancelEditDraft();
+      return;
+    }
+    this.createError.set(null);
+    this.createNotice.set(null);
+    this.resetDraftForm();
+    this.showAssessmentForm.set(true);
   }
 
   private loadReportOptions(): void {
@@ -1004,64 +1105,27 @@ export class AssessmentWorkspaceComponent {
     this.draft.term_id = this.selectedAssignment()?.terms[0]?.id ?? null;
   }
 
-  onDraftFileSelected(event: Event): void {
-    const input = event.target as HTMLInputElement;
-    const file = input.files?.[0] ?? null;
-    this.draftFileError.set(null);
-    if (!file) {
-      this.draftFile.set(null);
-      return;
-    }
-    const validationError = this.validateAttachmentFile(file);
-    if (validationError) {
-      this.draftFile.set(null);
-      this.draftFileError.set(validationError);
-      input.value = '';
-      return;
-    }
-    this.draftFile.set(file);
-    this.removeExistingAttachment.set(false);
-  }
-
-  clearDraftFile(): void {
-    this.draftFile.set(null);
-    this.draftFileError.set(null);
-    this.resetFileInputElement();
-  }
-
-  toggleRemoveExistingAttachment(): void {
-    this.removeExistingAttachment.update((v) => !v);
-    if (this.removeExistingAttachment()) {
-      this.clearDraftFile();
-    }
-  }
-
   startEditDraft(assessment: AssessmentRecord): void {
+    if (assessment.status !== 'draft') return;
     this.editingAssessmentId.set(assessment.id);
     this.editingScopeLabel.set(this.formatScope(assessment) + (assessment.academic_year ? ` (${assessment.academic_year})` : ''));
-    this.editingExistingAttachment.set(assessment.attachment ?? null);
-    this.removeExistingAttachment.set(false);
-    this.clearDraftFile();
     this.createError.set(null);
     this.createNotice.set(null);
+    this.showAssessmentForm.set(true);
     this.draft = {
       title: assessment.title,
       type: assessment.type,
       maximum_marks: Number(assessment.maximum_marks),
-      assessment_date: assessment.assessment_date ?? '',
-      submission_deadline: this.toDatetimeLocal(assessment.submission_deadline),
+      assessment_date: assessment.assessment_date ?? this.localToday(),
       term_id: assessment.term?.id ?? null,
-      instructions: assessment.instructions ?? '',
     };
   }
 
   cancelEditDraft(): void {
     this.editingAssessmentId.set(null);
     this.editingScopeLabel.set('');
-    this.editingExistingAttachment.set(null);
-    this.removeExistingAttachment.set(false);
-    this.clearDraftFile();
     this.createError.set(null);
+    this.showAssessmentForm.set(false);
     this.resetDraftForm();
   }
 
@@ -1077,106 +1141,45 @@ export class AssessmentWorkspaceComponent {
   createAssessment(): void {
     const assignment = this.selectedAssignment();
     if (!assignment) return;
-    if (this.draftFileError()) return;
+
+    const validationError = this.validateDraftForm();
+    if (validationError) {
+      this.setFeedback('create', validationError, null);
+      return;
+    }
 
     const maxMarks = Number(this.draft.maximum_marks);
-    if (!Number.isFinite(maxMarks) || maxMarks <= 0) {
-      this.setFeedback('create', 'Maximum marks must be greater than zero.', null);
-      return;
-    }
-
-    const file = this.draftFile();
-    if (file) {
-      const formData = this.buildDraftFormData({
-        section_id: assignment.section_id,
-        subject_id: assignment.subject_id,
-      }, file, false);
-      this.busy.set(true);
-      this.setFeedback('create', null, null);
-      this.uploadProgress.set(0);
-      this.api.createWithProgress(formData).subscribe({
-        next: (event) => {
-          if (event.type === HttpEventType.UploadProgress) {
-            const total = event.total ?? file.size;
-            this.uploadProgress.set(total > 0 ? Math.min(100, Math.round((event.loaded / total) * 100)) : 50);
-          } else if (event.type === HttpEventType.Response) {
-            this.uploadProgress.set(null);
-            this.busy.set(false);
-            this.setFeedback('create', null, 'Assessment draft created with resource file.');
-            this.resetDraftForm();
-            this.clearDraftFile();
-            this.loadAssessments();
-          }
-        },
-        error: (error: unknown) => {
-          this.uploadProgress.set(null);
-          this.failTarget('create', error);
-        },
-      });
-      return;
-    }
 
     this.runFor('create', this.api.create({
       section_id: assignment.section_id,
       subject_id: assignment.subject_id,
       term_id: this.draft.term_id,
-      title: this.draft.title,
+      title: this.draft.title.trim(),
       type: this.draft.type,
       maximum_marks: maxMarks,
-      assessment_date: this.draft.assessment_date || null,
-      submission_deadline: this.draft.submission_deadline || null,
-      instructions: this.draft.instructions || null,
+      assessment_date: this.draft.assessment_date,
     }), 'Assessment draft created.', () => {
+      this.showAssessmentForm.set(false);
       this.resetDraftForm();
       this.loadAssessments();
     });
   }
 
   private updateDraftAssessment(id: number): void {
-    if (this.draftFileError()) return;
+    const validationError = this.validateDraftForm();
+    if (validationError) {
+      this.setFeedback('create', validationError, null);
+      return;
+    }
 
     const maxMarks = Number(this.draft.maximum_marks);
-    if (!Number.isFinite(maxMarks) || maxMarks <= 0) {
-      this.setFeedback('create', 'Maximum marks must be greater than zero.', null);
-      return;
-    }
-
-    const file = this.draftFile();
-    if (file) {
-      const formData = this.buildDraftFormData({}, file, false);
-      this.busy.set(true);
-      this.setFeedback('create', null, null);
-      this.uploadProgress.set(0);
-      this.api.updateWithProgress(id, formData).subscribe({
-        next: (event) => {
-          if (event.type === HttpEventType.UploadProgress) {
-            const total = event.total ?? file.size;
-            this.uploadProgress.set(total > 0 ? Math.min(100, Math.round((event.loaded / total) * 100)) : 50);
-          } else if (event.type === HttpEventType.Response) {
-            this.uploadProgress.set(null);
-            this.busy.set(false);
-            this.setFeedback('create', null, 'Draft assessment updated.');
-            this.cancelEditDraft();
-            this.loadAssessments();
-          }
-        },
-        error: (error: unknown) => {
-          this.uploadProgress.set(null);
-          this.failTarget('create', error);
-        },
-      });
-      return;
-    }
 
     this.runFor('create', this.api.update(id, {
       term_id: this.draft.term_id,
-      title: this.draft.title,
+      title: this.draft.title.trim(),
       type: this.draft.type,
       maximum_marks: maxMarks,
-      assessment_date: this.draft.assessment_date || null,
-      submission_deadline: this.draft.submission_deadline || null,
-      instructions: this.draft.instructions || null,
-      remove_attachment: this.removeExistingAttachment(),
+      assessment_date: this.draft.assessment_date,
     }), 'Draft assessment updated.', () => {
       this.cancelEditDraft();
       this.loadAssessments();
@@ -1196,7 +1199,7 @@ export class AssessmentWorkspaceComponent {
     this.activeDialog.set({
       eyebrow: 'Archive draft',
       title: `Archive draft “${item.title}”?`,
-      message: 'This draft assessment and any attached resource file will be removed from your active list.',
+      message: 'This draft assessment will be removed from your active list.',
       confirmLabel: 'Archive draft',
       tone: 'danger',
     });
@@ -1236,6 +1239,7 @@ export class AssessmentWorkspaceComponent {
 
   private loadRosterForAssessment(item: AssessmentRecord): void {
     this.busy.set(true);
+    this.rosterLoading.set(true);
     this.marksError.set(null);
     this.marksNotice.set(null);
     this.rosterSearch.set('');
@@ -1248,30 +1252,43 @@ export class AssessmentWorkspaceComponent {
           next: (rosterResponse) => {
             this.roster.set(
               rosterResponse.data.map((entry) => {
-                const initialMark = entry.mark ? Number(entry.mark.marks_obtained) : null;
+                const isAbsent = Boolean(entry.mark?.is_absent);
+                const initialMark = !isAbsent && entry.mark && entry.mark.marks_obtained !== null
+                  ? Number(entry.mark.marks_obtained)
+                  : null;
                 const initialFeedback = entry.mark?.feedback ?? '';
                 return {
                   ...entry,
                   markInput: initialMark,
+                  absentInput: isAbsent,
                   feedbackInput: initialFeedback,
                   initialMarkInput: this.normalizeMarkInput(initialMark),
+                  initialAbsentInput: isAbsent,
                   initialFeedbackInput: initialFeedback.trim(),
                 };
               }),
             );
             this.marksVersion.update((v) => v + 1);
+            this.rosterLoading.set(false);
             this.busy.set(false);
           },
-          error: (error: unknown) => this.failTarget('marks', error),
+          error: (error: unknown) => {
+            this.rosterLoading.set(false);
+            this.failTarget('marks', error);
+          },
         });
       },
-      error: (error: unknown) => this.failTarget('list', error),
+      error: (error: unknown) => {
+        this.rosterLoading.set(false);
+        this.failTarget('list', error);
+      },
     });
   }
 
   inspectTeacherAssessment(item: AssessmentRecord): void {
     this.guardUnsavedChanges(() => {
       this.busy.set(true);
+      this.rosterLoading.set(true);
       this.marksError.set(null);
       this.marksNotice.set(null);
       this.correctionMarkId.set(null);
@@ -1280,20 +1297,35 @@ export class AssessmentWorkspaceComponent {
       this.api.assessment(item.id).subscribe({
         next: (response) => {
           this.selectedAssessment.set(response.data);
+          this.rosterLoading.set(false);
           this.busy.set(false);
         },
-        error: (error: unknown) => this.failTarget('list', error),
+        error: (error: unknown) => {
+          this.rosterLoading.set(false);
+          this.failTarget('list', error);
+        },
       });
     });
   }
 
-  markEdited(): void {
+  toggleAbsent(entry: EditableRosterEntry, isAbsent: boolean): void {
+    entry.absentInput = Boolean(isAbsent);
+    if (entry.absentInput) {
+      entry.markInput = null;
+    }
+    this.marksVersion.update((v) => v + 1);
+  }
+
+  markEdited(entry?: EditableRosterEntry): void {
+    if (entry && this.isMarkEntered(entry.markInput) && entry.absentInput) {
+      entry.absentInput = false;
+    }
     this.marksVersion.update((v) => v + 1);
   }
 
   rowMarkError(entry: EditableRosterEntry): string | null {
     const selected = this.selectedAssessment();
-    if (!selected || !this.isMarkEntered(entry.markInput)) {
+    if (!selected || entry.absentInput || !this.isMarkEntered(entry.markInput)) {
       return null;
     }
     const parsed = Number(entry.markInput);
@@ -1314,23 +1346,24 @@ export class AssessmentWorkspaceComponent {
     const selected = this.selectedAssessment();
     if (!selected) return;
 
-    const enteredEntries = this.roster().filter((entry) => this.isMarkEntered(entry.markInput));
-    if (enteredEntries.length === 0) {
-      const msg = 'Enter at least one student mark before saving.';
+    const recordedEntries = this.roster().filter((entry) => entry.absentInput || this.isMarkEntered(entry.markInput));
+    if (recordedEntries.length === 0) {
+      const msg = 'Enter at least one student mark or record Absent before saving.';
       this.marksError.set(msg);
       this.error.set(msg);
       return;
     }
 
     const maxMarks = Number(selected.maximum_marks);
-    const marks = enteredEntries.map((entry) => ({
+    const marks = recordedEntries.map((entry) => ({
       student_enrollment_id: entry.student_enrollment_id,
-      marks_obtained: Number(entry.markInput),
+      marks_obtained: entry.absentInput ? null : Number(entry.markInput),
+      is_absent: entry.absentInput,
       feedback: entry.feedbackInput.trim() || null,
     }));
 
-    if (marks.some((entry) => !Number.isFinite(entry.marks_obtained) || entry.marks_obtained < 0 || entry.marks_obtained > maxMarks)) {
-      const msg = 'Every mark must be numeric and between 0 and the maximum marks.';
+    if (marks.some((entry) => !entry.is_absent && (entry.marks_obtained === null || !Number.isFinite(entry.marks_obtained) || entry.marks_obtained < 0 || entry.marks_obtained > maxMarks))) {
+      const msg = 'Every entered mark must be numeric and between 0 and the maximum marks.';
       this.marksError.set(msg);
       this.error.set(msg);
       return;
@@ -1351,14 +1384,14 @@ export class AssessmentWorkspaceComponent {
       return;
     }
     if (this.missingRosterCount() > 0) {
-      this.setFeedback('marks', 'Enter and save a mark for every active student before submitting for review.', null);
+      this.setFeedback('marks', 'Enter a mark or record Absent for every eligible student before submitting for review.', null);
       return;
     }
 
     this.activeDialog.set({
       eyebrow: 'Confirm submission',
       title: `Submit marks for “${selected.title}”?`,
-      message: 'Submit all marks for Director review? You will not be able to edit them unless they are rejected.',
+      message: 'Submit all marks for Director review? Marks become read-only unless the Director returns them for revision.',
       confirmLabel: 'Submit for review',
       tone: 'primary',
     });
@@ -1375,7 +1408,7 @@ export class AssessmentWorkspaceComponent {
   startCorrection(mark: AssessmentMark): void {
     if (!mark.id) return;
     this.correctionMarkId.set(mark.id);
-    this.correctionRequestedMarks = Number(mark.marks_obtained);
+    this.correctionRequestedMarks = mark.is_absent || mark.marks_obtained === null ? 0 : Number(mark.marks_obtained);
     this.correctionReason = '';
     this.marksError.set(null);
     this.marksNotice.set(null);
@@ -1425,32 +1458,68 @@ export class AssessmentWorkspaceComponent {
     this.selectedAssessment.set(null);
     this.roster.set([]);
     this.rosterSearch.set('');
+    this.rosterLoading.set(false);
     this.correctionMarkId.set(null);
     this.marksError.set(null);
     this.marksNotice.set(null);
     this.marksVersion.update((v) => v + 1);
   }
 
-  downloadAttachment(assessmentId: number, filename: string): void {
-    this.downloadingId.set(assessmentId);
-    this.api.downloadAttachment(assessmentId).subscribe({
-      next: (blob) => {
-        this.downloadingId.set(null);
-        this.downloadBlob(blob, filename || 'assessment-file');
+  inspectReview(item: AssessmentRecord, event?: Event): void {
+    this.lastReviewTrigger = (event?.currentTarget as HTMLElement | null) ?? null;
+    this.lastReviewAssessmentId = item.id;
+    this.reviewError.set(null);
+    this.api.assessment(item.id).subscribe({
+      next: (response) => {
+        this.selectedAssessment.set(response.data);
+        setTimeout(() => {
+          document.getElementById('director-review-close-btn')?.focus();
+        }, 0);
       },
-      error: (error: unknown) => {
-        this.downloadingId.set(null);
-        const target = this.isTeacher() ? 'list' : this.isDirector() ? 'review' : 'results';
-        this.failTarget(target, error);
-      },
+      error: (error: unknown) => this.failTarget('review', error),
     });
   }
 
-  inspectReview(item: AssessmentRecord): void {
-    this.api.assessment(item.id).subscribe({
-      next: (response) => this.selectedAssessment.set(response.data),
-      error: (error: unknown) => this.failTarget('review', error),
-    });
+  onDirectorModalBackdropClick(event: MouseEvent): void {
+    if (event.target === event.currentTarget && this.activeDialog() === null) {
+      this.closeDirectorReviewModal();
+    }
+  }
+
+  onDirectorModalKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Tab' || this.activeDialog() !== null) return;
+    const modal = event.currentTarget as HTMLElement | null;
+    if (!modal) return;
+    const focusables = Array.from(
+      modal.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => el.offsetParent !== null || el.getClientRects().length > 0);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  closeDirectorReviewModal(): void {
+    const trigger = this.lastReviewTrigger;
+    const fallbackId = this.lastReviewAssessmentId;
+    this.lastReviewTrigger = null;
+    this.lastReviewAssessmentId = null;
+    this.closeRoster();
+    setTimeout(() => {
+      if (trigger?.isConnected) {
+        trigger.focus();
+      } else if (fallbackId !== null) {
+        document.getElementById(`director-review-btn-${fallbackId}`)?.focus();
+      }
+    }, 0);
   }
 
   decide(item: AssessmentRecord, decision: 'approved' | 'rejected'): void {
@@ -1471,7 +1540,7 @@ export class AssessmentWorkspaceComponent {
     this.pendingDialogAction = (note) => {
       this.runFor('review', this.api.decide(item.id, decision, note ?? undefined), `Results ${decision}.`, () => {
         this.closeDialog();
-        this.selectedAssessment.set(null);
+        this.closeDirectorReviewModal();
         this.refresh();
       }, () => this.closeDialog());
     };
@@ -1621,7 +1690,7 @@ export class AssessmentWorkspaceComponent {
       case 'draft': return 'Draft';
       case 'open': return 'Open';
       case 'submitted': return 'Submitted for review';
-      case 'rejected': return 'Rejected';
+      case 'rejected': return 'Returned for revision';
       case 'approved': return 'Approved';
       case 'published': return 'Published';
       case 'closed': return 'Closed';
@@ -1650,23 +1719,17 @@ export class AssessmentWorkspaceComponent {
     return [student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' ');
   }
 
-  formatFileSize(bytes: number): string {
-    if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, bytes || 0)} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  }
-
   formatEventLabel(event: string): string {
     const labels: Record<string, string> = {
       assessment_created: 'Assessment draft created',
       assessment_updated: 'Draft assessment updated',
       assessment_archived: 'Draft assessment archived',
-      assessment_activated: 'Opened for grading',
+      assessment_activated: 'Opened for mark entry',
       assessment_closed: 'Assessment closed',
-      results_revision_started: 'Revision started after rejection',
+      results_revision_started: 'Revision started after return',
       results_submitted: 'Submitted for Director review',
       results_approved: 'Approved by Director',
-      results_rejected: 'Rejected by Director',
+      results_rejected: 'Returned by Director',
       results_published: 'Published to students & parents',
       mark_correction_requested: 'Mark correction requested',
       mark_correction_approved: 'Mark correction approved',
@@ -1688,7 +1751,7 @@ export class AssessmentWorkspaceComponent {
     this.activeDialog.set({
       eyebrow: 'Unsaved marks',
       title: 'Discard unsaved mark changes?',
-      message: 'You have unsaved student marks or feedback. Save draft marks first, or discard them to continue.',
+      message: 'You have unsaved student marks or absent statuses. Save draft marks first, or discard them to continue.',
       confirmLabel: 'Discard changes',
       tone: 'danger',
     });
@@ -1698,60 +1761,52 @@ export class AssessmentWorkspaceComponent {
     };
   }
 
-  private validateAttachmentFile(file: File): string | null {
-    const ext = file.name.includes('.') ? file.name.split('.').pop()?.toLowerCase() ?? '' : '';
-    if (!ALLOWED_ATTACHMENT_EXTENSIONS.has(ext)) {
-      return 'Unsupported file type. Allowed formats: PDF, DOC, DOCX, TXT, JPG, or PNG.';
+  private validateDraftForm(): string | null {
+    if (!this.draft.title.trim()) {
+      return 'Enter an assessment title.';
     }
-    if (file.size > MAX_ATTACHMENT_BYTES) {
-      return 'File exceeds the 10 MB size limit.';
+    if (!this.draft.type.trim()) {
+      return 'Choose an assessment type.';
+    }
+    const maxMarks = Number(this.draft.maximum_marks);
+    if (!Number.isFinite(maxMarks) || maxMarks <= 0) {
+      return 'Maximum marks must be greater than zero.';
+    }
+    if (!this.draft.assessment_date) {
+      return 'Choose an assessment date.';
+    }
+    if (this.availableFormTerms().length > 0 && this.draft.term_id === null) {
+      return 'Choose a term for this assessment.';
     }
     return null;
   }
 
-  private buildDraftFormData(extra: Record<string, unknown>, file: File | null, removeAttachment: boolean): FormData {
-    const formData = new FormData();
-    for (const [key, value] of Object.entries(extra)) {
-      if (value !== null && value !== undefined && value !== '') {
-        formData.append(key, String(value));
-      }
-    }
-    if (this.draft.term_id !== null) formData.append('term_id', String(this.draft.term_id));
-    formData.append('title', this.draft.title);
-    formData.append('type', this.draft.type);
-    formData.append('maximum_marks', String(this.draft.maximum_marks));
-    if (this.draft.assessment_date) formData.append('assessment_date', this.draft.assessment_date);
-    if (this.draft.submission_deadline) formData.append('submission_deadline', this.draft.submission_deadline);
-    if (this.draft.instructions) formData.append('instructions', this.draft.instructions);
-    if (removeAttachment) formData.append('remove_attachment', '1');
-    if (file) formData.append('attachment', file, file.name);
-    return formData;
+  private emptyDraft() {
+    return {
+      title: '',
+      type: 'Quiz',
+      maximum_marks: 100,
+      assessment_date: this.localToday(),
+      term_id: null as number | null,
+    };
   }
 
   private resetDraftForm(): void {
     this.draft = {
       title: '',
-      type: this.types()[0] ?? 'Quiz',
+      type: 'Quiz',
       maximum_marks: 100,
-      assessment_date: '',
-      submission_deadline: '',
+      assessment_date: this.localToday(),
       term_id: this.selectedAssignment()?.terms[0]?.id ?? null,
-      instructions: '',
     };
   }
 
-  private resetFileInputElement(): void {
-    if (typeof document === 'undefined') return;
-    const input = document.getElementById('assessment-attachment-input') as HTMLInputElement | null;
-    if (input) input.value = '';
-  }
-
-  private toDatetimeLocal(iso: string | null | undefined): string {
-    if (!iso) return '';
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return '';
-    const pad = (n: number): string => String(n).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  private localToday(): string {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
   }
 
   private isMarkEntered(value: number | string | null | undefined): boolean {
@@ -1895,5 +1950,85 @@ export class AssessmentWorkspaceComponent {
   clampPercent(percentage: number | null | undefined): number {
     if (percentage === null || percentage === undefined || !Number.isFinite(percentage)) return 0;
     return Math.max(0, Math.min(100, percentage));
+  }
+
+  asNumber(value: unknown): number | null {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'string' && value.trim() !== '') {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }
+
+  hasNumericTotal(overall: Record<string, unknown>): boolean {
+    const max = this.asNumber(overall['maximum_marks']);
+    return max !== null && max > 0;
+  }
+
+  hasConfiguredGrade(result: StudentResults): boolean {
+    return result.grading_scale !== null || result.subject_results.some((item) => Boolean(item.grade));
+  }
+
+  readonlyCounts(assessment: AssessmentRecord): { entered: number; absent: number; missing: number; total: number } {
+    if (assessment.progress) {
+      const total = assessment.progress.total ?? 0;
+      const entered = assessment.progress.entered
+        ?? (assessment.marks?.filter((mark) => !mark.is_absent && mark.marks_obtained !== null).length ?? assessment.progress.graded ?? 0);
+      const absent = assessment.progress.absent
+        ?? (assessment.marks?.filter((mark) => mark.is_absent).length ?? 0);
+      const missing = assessment.progress.missing ?? Math.max(0, total - entered - absent);
+      return { entered, absent, missing, total };
+    }
+    const marks = assessment.marks ?? [];
+    const absent = marks.filter((mark) => mark.is_absent).length;
+    const entered = marks.filter((mark) => !mark.is_absent && mark.marks_obtained !== null).length;
+    return { entered, absent, missing: 0, total: marks.length };
+  }
+
+  calculatePercent(earned: number | string | null | undefined, max: number | string | null | undefined): number | null {
+    if (!this.isMarkEntered(earned) || !this.isMarkEntered(max)) return null;
+    const earnedNum = Number(earned);
+    const maxNum = Number(max);
+    if (!Number.isFinite(earnedNum) || !Number.isFinite(maxNum) || earnedNum < 0 || maxNum <= 0) return null;
+
+    const earnedHundredths = BigInt(Math.round(earnedNum * 100));
+    const maxHundredths = BigInt(Math.round(maxNum * 100));
+    if (maxHundredths <= 0n) return null;
+
+    const roundedBasisPoints = (earnedHundredths * 10000n * 2n + maxHundredths) / (2n * maxHundredths);
+    return Number(roundedBasisPoints) / 100;
+  }
+
+  formatPercent(percentage: number | null | undefined): string {
+    if (percentage === null || percentage === undefined || !Number.isFinite(percentage)) return '—';
+    return `${percentage.toFixed(2)}%`;
+  }
+
+  entryRowPercent(entry: EditableRosterEntry, maximumMarks: string): string {
+    if (entry.absentInput || !this.isMarkEntered(entry.markInput)) return '—';
+    return this.formatPercent(this.calculatePercent(entry.markInput, maximumMarks));
+  }
+
+  formatMarkPercent(
+    serverPercentage: number | null | undefined,
+    earned: number | string | null | undefined,
+    maximumMarks: string,
+    isAbsent: boolean | undefined,
+  ): string {
+    if (isAbsent) return '—';
+    if (serverPercentage !== null && serverPercentage !== undefined && Number.isFinite(serverPercentage)) {
+      return this.formatPercent(serverPercentage);
+    }
+    return this.formatPercent(this.calculatePercent(earned, maximumMarks));
+  }
+
+  formatRowPercent(
+    earned: number | string | null | undefined,
+    maximumMarks: string,
+    isAbsent: boolean | undefined,
+  ): string {
+    if (isAbsent) return '—';
+    return this.formatPercent(this.calculatePercent(earned, maximumMarks));
   }
 }

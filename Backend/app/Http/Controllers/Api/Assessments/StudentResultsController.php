@@ -30,7 +30,8 @@ class StudentResultsController extends Controller
         abort_unless($parent !== null, 404);
 
         return response()->json(['data' => $parent->students()
-            ->select('students.id', 'students.registration_number', 'students.first_name', 'students.middle_name', 'students.last_name')
+            ->select('students.id', 'students.school_id', 'students.registration_number', 'students.first_name', 'students.middle_name', 'students.last_name', 'students.status')
+            ->with('school:id,name')
             ->orderBy('students.last_name')->orderBy('students.first_name')->get()]);
     }
 

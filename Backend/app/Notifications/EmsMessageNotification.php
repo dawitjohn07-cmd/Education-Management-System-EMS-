@@ -14,6 +14,8 @@ class EmsMessageNotification extends Notification
         public readonly string $title,
         public readonly string $message,
         public readonly ?int $relatedId = null,
+        public readonly ?string $senderName = null,
+        public readonly ?string $source = null,
     ) {}
 
     /** @return list<string> */
@@ -22,14 +24,22 @@ class EmsMessageNotification extends Notification
         return ['database'];
     }
 
-    /** @return array{event: string, title: string, message: string, related_id: int|null} */
+    /** @return array{event: string, title: string, message: string, related_id: int|null, sender_name?: string, source?: string} */
     public function toArray(object $notifiable): array
     {
-        return [
+        $payload = [
             'event' => $this->event,
             'title' => $this->title,
             'message' => $this->message,
             'related_id' => $this->relatedId,
         ];
+        if ($this->senderName !== null && $this->senderName !== '') {
+            $payload['sender_name'] = $this->senderName;
+        }
+        if ($this->source !== null && $this->source !== '') {
+            $payload['source'] = $this->source;
+        }
+
+        return $payload;
     }
 }

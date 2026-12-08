@@ -181,7 +181,7 @@ app-root .app-content :is(.page > header, .topbar, .page-head) {
   margin-bottom: 1.5rem;
 }
 
-app-root .app-content :is(.page > header, .topbar, .page-head) > div > a[routerLink] {
+app-root .app-content :is(.page > header, .topbar, .page-head) > div > a[routerLink]:not(.create-account-link):not(.button-link) {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -452,7 +452,7 @@ app-root .app-content :is(.form-actions, .actions, .card-actions, .dialog-action
   gap: 0.65rem;
 }
 
-app-root .app-content button:not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button) {
+app-root .app-content button:not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):not(.id-card-photo-trigger) {
   display: inline-flex;
   min-height: 42px;
   align-items: center;
@@ -471,12 +471,12 @@ app-root .app-content button:not(.secondary):not(.refresh-button):not(.danger):n
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.08s ease, box-shadow 0.15s ease;
 }
 
-app-root .app-content button:not(:disabled):not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):hover {
+app-root .app-content button:not(:disabled):not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):not(.id-card-photo-trigger):hover {
   background: linear-gradient(135deg, var(--brand-3), var(--brand-2));
   box-shadow: 0 12px 24px -10px rgba(10, 84, 67, 0.62);
 }
 
-app-root .app-content button:not(:disabled):not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):active {
+app-root .app-content button:not(:disabled):not(.secondary):not(.refresh-button):not(.danger):not(.ghost):not(.remove-student):not(.signout):not(.topbar-signout):not(.drawer-toggle):not(.close-button):not(.id-card-photo-trigger):active {
   transform: translateY(1px);
   box-shadow: none;
 }
@@ -752,7 +752,7 @@ app-root .app-content .dialog-backdrop {
   backdrop-filter: blur(6px);
 }
 
-app-root .app-content .confirmation-dialog {
+app-root .app-content .confirmation-dialog:not(.review-modal) {
   width: min(100%, 33rem);
   padding: 1.75rem;
   border: 1px solid var(--line);

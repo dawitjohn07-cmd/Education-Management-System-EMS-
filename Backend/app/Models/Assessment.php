@@ -24,10 +24,6 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'type',
     'description',
     'instructions',
-    'attachment_original_name',
-    'attachment_storage_path',
-    'attachment_mime_type',
-    'attachment_size_bytes',
     'maximum_marks',
     'assessment_date',
     'submission_deadline',
@@ -99,7 +95,6 @@ class Assessment extends Model
             'maximum_marks' => 'decimal:2',
             'assessment_date' => 'date',
             'submission_deadline' => 'datetime',
-            'attachment_size_bytes' => 'integer',
         ];
     }
 

@@ -1,7 +1,7 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../core/auth/auth.service';
 import { AccountManagementComponent } from './account-management.component';
@@ -127,5 +127,125 @@ describe('AccountManagementComponent (Staff accounts table layout)', () => {
     expect(rows[1].textContent).toContain('Active');
     expect(rows[1].textContent).toContain('Password setup required');
     expect(rows[2].textContent).toContain('Inactive');
+  });
+
+  it('filters by school, role, and name together, renders empty/reset and error states, and excludes restricted roles', async () => {
+    const accounts: ManagedAccount[] = [
+      {
+        id: 101,
+        name: 'Dawit Record Officer',
+        email: 'dawit.officer@ems-demo.test',
+        is_active: true,
+        roles: ['record_officer'],
+        schools: [{ id: 5, name: 'Menelik' }],
+        must_change_password: false,
+        scope: { school_ids: [5], education_access_level: null, region_id: null, school_id: 5 },
+        profile: { first_name: null, last_name: null, employee_number: null },
+      },
+    ];
+
+    const api = {
+      options: vi.fn(() => of({
+        data: {
+          roles: [
+            { name: 'system_admin', label: 'System Admin' },
+            { name: 'director', label: 'Director' },
+            { name: 'record_officer', label: 'Record Officer' },
+            { name: 'education_officer', label: 'Education Officer' },
+          ],
+          create_roles: [
+            { name: 'director', label: 'Director' },
+            { name: 'record_officer', label: 'Record Officer' },
+            { name: 'education_officer', label: 'Education Officer' },
+          ],
+          schools: [{ id: 5, name: 'Menelik', region_id: 1 }, { id: 6, name: 'Entoto', region_id: 1 }],
+          regions: [],
+        },
+      })),
+      accounts: vi.fn((filters?: { school_id?: number; role?: string; search?: string }) => {
+        if (filters?.search === 'NonExistent') {
+          return of({ data: [] });
+        }
+        return of({ data: accounts });
+      }),
+      audit: vi.fn(() => of({ data: [] })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [AccountManagementComponent],
+      providers: [
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: signal({
+              id: 1,
+              name: 'System Admin',
+              email: 'admin@ems-demo.test',
+              email_verified: true,
+              must_change_password: false,
+              roles: ['system_admin'],
+              schools: [],
+            }),
+          },
+        },
+        { provide: AccountManagementService, useValue: api },
+        provideRouter([]),
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(AccountManagementComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+
+    const filterPanel = fixture.nativeElement.querySelector('#accounts-filter-panel') as HTMLElement | null;
+    expect(filterPanel).not.toBeNull();
+    // Create form is moved off Accounts & Access, replaced by a visible Create Account link
+    const createLink = fixture.nativeElement.querySelector('#open-create-account-link') as HTMLAnchorElement | null;
+    expect(createLink).not.toBeNull();
+    expect(createLink?.textContent?.trim()).toBe('Create Account');
+    expect(createLink?.getAttribute('href')).toBe('/admin/accounts/create');
+    expect(fixture.nativeElement.querySelector('input[name="newName"]')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('Create staff account');
+    // Audit log section is removed from Accounts & Access and kept on its dedicated page
+    expect(api.audit).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.querySelector('.audit-event')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('Recent account activity');
+    const roleOptionTexts = Array.from(filterPanel?.querySelectorAll('#accounts-role-filter option') ?? []).map((o) =>
+      (o as HTMLOptionElement).value,
+    );
+    expect(roleOptionTexts).not.toContain('teacher');
+    expect(roleOptionTexts).not.toContain('student');
+    expect(roleOptionTexts).not.toContain('parent');
+
+    // Combined filters query the backend together
+    vi.useFakeTimers();
+    component.onSchoolFilterChange(5);
+    component.onRoleFilterChange('record_officer');
+    component.onSearchFilterChange('Dawit');
+    vi.advanceTimersByTime(250);
+    fixture.detectChanges();
+    vi.useRealTimers();
+
+    expect(api.accounts).toHaveBeenLastCalledWith({ school_id: 5, role: 'record_officer', search: 'Dawit' });
+    expect(fixture.nativeElement.textContent).toContain('Menelik');
+
+    // Empty state + Reset filters action
+    vi.useFakeTimers();
+    component.onSearchFilterChange('NonExistent');
+    vi.advanceTimersByTime(250);
+    fixture.detectChanges();
+    vi.useRealTimers();
+
+    expect(fixture.nativeElement.textContent).toContain('No staff accounts match your current school, role, or name filters.');
+    component.clearFilters();
+    fixture.detectChanges();
+    expect(component.hasActiveFilters()).toBe(false);
+    expect(api.accounts).toHaveBeenLastCalledWith(undefined);
+
+    // Error state displays inline notice cleanly
+    api.accounts.mockReturnValueOnce(throwError(() => new Error('Network error')));
+    component.loadAccounts();
+    fixture.detectChanges();
+    expect(component.accountsError()).toContain('could not be completed');
   });
 });

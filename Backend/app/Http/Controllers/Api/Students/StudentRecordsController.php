@@ -212,6 +212,78 @@ class StudentRecordsController extends Controller
             ->response()->setStatusCode(201);
     }
 
+    public function showPhoto(Request $request, Student $student): StreamedResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        Gate::authorize('viewIdCard', $student);
+        abort_unless(
+            is_string($student->photo_storage_path)
+            && $student->photo_storage_path !== ''
+            && Storage::disk('local')->exists($student->photo_storage_path),
+            404,
+        );
+
+        return Storage::disk('local')->response($student->photo_storage_path, null, [
+            'Content-Type' => $student->photo_mime_type ?: 'image/jpeg',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store, max-age=0',
+        ]);
+    }
+
+    public function uploadPhoto(Request $request, Student $student): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        Gate::authorize('uploadPhoto', $student);
+
+        $validated = $request->validate([
+            'photo' => ['required', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+        ], [
+            'photo.required' => 'Choose a JPG, PNG, or WEBP photo to upload.',
+            'photo.image' => 'The selected file must be a valid image.',
+            'photo.mimes' => 'Choose a JPG, PNG, or WEBP photo.',
+            'photo.max' => 'The photo must be 5 MB or smaller.',
+        ]);
+
+        $file = $validated['photo'];
+        $storagePath = $file->store('student-photos/'.$student->school_id.'/'.$student->id, 'local');
+        abort_unless(is_string($storagePath) && $storagePath !== '', 500, 'The student photo could not be stored.');
+        $mimeType = $file->getMimeType() ?? 'image/jpeg';
+
+        try {
+            $updatedStudent = DB::transaction(function () use ($student, $storagePath, $mimeType): Student {
+                $lockedStudent = Student::query()->whereKey($student->id)->lockForUpdate()->firstOrFail();
+                $previousPath = $lockedStudent->photo_storage_path;
+
+                $lockedStudent->forceFill([
+                    'photo_storage_path' => $storagePath,
+                    'photo_mime_type' => $mimeType,
+                    'photo_updated_at' => now(),
+                ])->save();
+
+                if (is_string($previousPath) && $previousPath !== '' && $previousPath !== $storagePath) {
+                    DB::afterCommit(static function () use ($previousPath): void {
+                        Storage::disk('local')->delete($previousPath);
+                    });
+                }
+
+                return $lockedStudent;
+            });
+        } catch (Throwable $exception) {
+            Storage::disk('local')->delete($storagePath);
+            throw $exception;
+        }
+
+        return response()->json([
+            'data' => [
+                'has_photo' => true,
+                'photo_updated_at' => $updatedStudent->photo_updated_at?->toIso8601String(),
+            ],
+            'message' => 'Student photo updated.',
+        ]);
+    }
+
     /** @return array<int|string, mixed> */
     private function idCardRelations(): array
     {

@@ -132,7 +132,7 @@ class AssessmentWorkflowService
 
         $marksByAssessment = AssessmentMark::query()
             ->whereIn('assessment_id', $assessmentIds)
-            ->get(['assessment_id', 'student_enrollment_id'])
+            ->get(['assessment_id', 'student_enrollment_id', 'is_absent', 'marks_obtained'])
             ->groupBy('assessment_id');
 
         foreach ($items as $assessment) {
@@ -144,18 +144,29 @@ class AssessmentWorkflowService
             ]);
             $eligibleIds = $enrollmentsByScope[$scopeKey] ?? [];
             $total = count($eligibleIds);
-            $graded = 0;
+            $entered = 0;
+            $absent = 0;
 
             if ($total > 0) {
                 $assessmentMarks = $marksByAssessment->get($assessment->id, collect());
                 foreach ($assessmentMarks as $mark) {
-                    if (isset($eligibleIds[(int) $mark->student_enrollment_id])) {
-                        $graded++;
+                    if (! isset($eligibleIds[(int) $mark->student_enrollment_id])) {
+                        continue;
+                    }
+
+                    if ($mark->is_absent) {
+                        $absent++;
+                    } elseif ($mark->marks_obtained !== null) {
+                        $entered++;
                     }
                 }
             }
 
+            $graded = $entered + $absent;
             $assessment->setAttribute('grading_progress', [
+                'entered' => $entered,
+                'absent' => $absent,
+                'missing' => max(0, $total - $graded),
                 'graded' => $graded,
                 'total' => $total,
             ]);

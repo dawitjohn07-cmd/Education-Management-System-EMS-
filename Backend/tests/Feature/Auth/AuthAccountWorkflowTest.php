@@ -5,6 +5,7 @@ namespace Tests\Feature\Auth;
 use App\Mail\InitialAccountPassword;
 use App\Mail\PasswordResetOtpMail;
 use App\Models\AccountAuditEvent;
+use App\Models\EducationOfficer;
 use App\Models\Role;
 use App\Models\School;
 use App\Models\Teacher;
@@ -550,6 +551,215 @@ class AuthAccountWorkflowTest extends TestCase
             'employee_number' => 'ADMIN-TEACHER-002',
         ])->assertUnprocessable()->assertJsonValidationErrors('role');
         $this->assertTrue($director->fresh()->hasRole('director'));
+    }
+
+    public function test_system_admin_accounts_index_filters_by_school_role_and_name_and_excludes_student_teacher_parent(): void
+    {
+        $this->seed(EmsAccessControlSeeder::class);
+        $admin = $this->createSystemAdmin();
+        $schoolA = School::factory()->create(['name' => 'Alpha High School']);
+        $schoolB = School::factory()->create(['name' => 'Beta High School']);
+
+        $directorA = User::factory()->create(['name' => 'Selam Director', 'email' => 'selam.director@example.test']);
+        $this->assignRole($directorA, 'director', 'Director');
+        $directorA->schools()->attach($schoolA, ['position' => 'Director', 'status' => 'active']);
+
+        $officerA = User::factory()->create(['name' => 'Dawit Officer', 'email' => 'dawit.officer@example.test']);
+        $this->assignRole($officerA, 'record_officer', 'Record Officer');
+        $officerA->schools()->attach($schoolA, ['position' => 'Record Officer', 'status' => 'active']);
+
+        $schoolEduOfficer = User::factory()->create(['name' => 'Sara School Officer', 'email' => 'sara.edu@example.test']);
+        $this->assignRole($schoolEduOfficer, 'education_officer', 'Education Officer');
+        EducationOfficer::query()->create([
+            'user_id' => $schoolEduOfficer->id,
+            'school_id' => $schoolA->id,
+            'access_level' => 'school',
+            'employee_number' => 'EO-FILTER-001',
+        ]);
+
+        $directorB = User::factory()->create(['name' => 'Mulu Director', 'email' => 'mulu.director@example.test']);
+        $this->assignRole($directorB, 'director', 'Director');
+        $directorB->schools()->attach($schoolB, ['position' => 'Director', 'status' => 'active']);
+
+        $teacher = User::factory()->create(['name' => 'Selam Teacher', 'email' => 'selam.teacher@example.test']);
+        $this->assignRole($teacher, 'teacher', 'Teacher');
+        $teacher->schools()->attach($schoolA, ['position' => 'Teacher', 'status' => 'active']);
+
+        $student = User::factory()->create(['name' => 'Selam Student', 'email' => 'selam.student@example.test']);
+        $this->assignRole($student, 'student', 'Student');
+        $student->schools()->attach($schoolA, ['position' => 'Student', 'status' => 'active']);
+
+        $parent = User::factory()->create(['name' => 'Selam Parent', 'email' => 'selam.parent@example.test']);
+        $this->assignRole($parent, 'parent', 'Parent');
+        $parent->schools()->attach($schoolA, ['position' => 'Parent', 'status' => 'active']);
+
+        $mixedRoleUser = User::factory()->create(['name' => 'Mixed Staff Teacher', 'email' => 'mixed.teacher@example.test']);
+        $this->assignRole($mixedRoleUser, 'director', 'Director');
+        $this->assignRole($mixedRoleUser, 'teacher', 'Teacher');
+        $mixedRoleUser->schools()->attach($schoolA, ['position' => 'Director', 'status' => 'active']);
+
+        $this->actingAs($admin, 'sanctum');
+
+        $options = $this->getJson('/api/admin/accounts/options')->assertOk();
+        $roleNames = collect($options->json('data.roles'))->pluck('name')->all();
+        $createRoleNames = collect($options->json('data.create_roles'))->pluck('name')->all();
+        $this->assertNotContains('teacher', $roleNames);
+        $this->assertNotContains('student', $roleNames);
+        $this->assertNotContains('parent', $roleNames);
+        $this->assertNotContains('teacher', $createRoleNames);
+        $this->assertNotContains('student', $createRoleNames);
+        $this->assertNotContains('parent', $createRoleNames);
+
+        // Restricted accounts and mixed teacher/director accounts are never listed or manageable
+        $allIds = collect($this->getJson('/api/admin/accounts')->assertOk()->json('data'))->pluck('id')->all();
+        $this->assertContains($directorA->id, $allIds);
+        $this->assertContains($officerA->id, $allIds);
+        $this->assertContains($schoolEduOfficer->id, $allIds);
+        $this->assertContains($directorB->id, $allIds);
+        $this->assertNotContains($teacher->id, $allIds);
+        $this->assertNotContains($student->id, $allIds);
+        $this->assertNotContains($parent->id, $allIds);
+        $this->assertNotContains($mixedRoleUser->id, $allIds);
+
+        $this->putJson('/api/admin/accounts/'.$mixedRoleUser->id.'/access', ['role' => 'director', 'school_id' => $schoolA->id])->assertNotFound();
+        $this->putJson('/api/admin/accounts/'.$mixedRoleUser->id.'/status', ['is_active' => false])->assertNotFound();
+        $this->deleteJson('/api/admin/accounts/'.$mixedRoleUser->id)->assertNotFound();
+
+        foreach (['teacher', 'student', 'parent'] as $restrictedRole) {
+            $this->getJson('/api/admin/accounts?role='.$restrictedRole)
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('role');
+        }
+
+        // School filter includes only active staff assigned to School A
+        $schoolAIds = collect($this->getJson('/api/admin/accounts?school_id='.$schoolA->id)->assertOk()->json('data'))->pluck('id')->all();
+        $this->assertEqualsCanonicalizing([$directorA->id, $officerA->id, $schoolEduOfficer->id], $schoolAIds);
+
+        // Role filter narrows across schools
+        $directorIds = collect($this->getJson('/api/admin/accounts?role=director')->assertOk()->json('data'))->pluck('id')->all();
+        $this->assertContains($directorA->id, $directorIds);
+        $this->assertContains($directorB->id, $directorIds);
+        $this->assertNotContains($officerA->id, $directorIds);
+
+        // Combined school + role + case-insensitive name search
+        $combinedIds = collect(
+            $this->getJson('/api/admin/accounts?school_id='.$schoolA->id.'&role=director&search=selam')
+                ->assertOk()
+                ->json('data'),
+        )->pluck('id')->all();
+        $this->assertSame([$directorA->id], $combinedIds);
+    }
+
+    public function test_system_admin_audit_log_enforces_authorization_immutability_filtering_and_readable_details(): void
+    {
+        $this->seed(EmsAccessControlSeeder::class);
+        $admin = $this->createSystemAdmin();
+        $schoolA = School::factory()->create(['name' => 'Menelik Secondary']);
+        $schoolB = School::factory()->create(['name' => 'Entoto Secondary']);
+
+        // Unauthenticated and non-admin roles cannot read audit logs
+        $this->getJson('/api/admin/accounts/audit')->assertUnauthorized();
+        foreach (['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] as $roleName) {
+            $nonAdmin = User::factory()->create();
+            $this->assignRole($nonAdmin, $roleName, ucfirst(str_replace('_', ' ', $roleName)));
+            $this->actingAs($nonAdmin, 'sanctum')->getJson('/api/admin/accounts/audit')->assertForbidden();
+        }
+
+        // System Admin without accounts.manage permission is also denied
+        $unpermittedAdmin = User::factory()->create();
+        $adminRole = Role::query()->where('name', 'system_admin')->firstOrFail();
+        $adminRole->permissions()->detach();
+        $unpermittedAdmin->roles()->attach($adminRole);
+        $this->actingAs($unpermittedAdmin, 'sanctum')->getJson('/api/admin/accounts/audit')->assertForbidden();
+
+        // Re-seed role permissions for permitted System Admin
+        $this->seed(EmsAccessControlSeeder::class);
+
+        $director = User::factory()->create(['name' => 'Selam Director', 'email' => 'selam.audit@example.test']);
+        $this->assignRole($director, 'director', 'Director');
+        $recordOfficer = User::factory()->create(['name' => 'Dawit Recorder', 'email' => 'dawit.recorder@example.test']);
+        $this->assignRole($recordOfficer, 'record_officer', 'Record Officer');
+        $student = User::factory()->create(['name' => 'Abebe Student', 'email' => 'abebe.student@example.test']);
+        $this->assignRole($student, 'student', 'Student');
+        $teacher = User::factory()->create(['name' => 'Sara Teacher', 'email' => 'sara.teacher@example.test']);
+        $this->assignRole($teacher, 'teacher', 'Teacher');
+
+        $staffCreateEvent = AccountAuditEvent::query()->create([
+            'actor_user_id' => $admin->id,
+            'actor_label' => $admin->email,
+            'subject_user_id' => $director->id,
+            'subject_email' => $director->email,
+            'action' => 'account.created',
+            'new_values' => ['role' => 'director', 'scope' => ['school_ids' => [$schoolA->id], 'school_id' => $schoolA->id]],
+        ]);
+        $staffScopeEvent = AccountAuditEvent::query()->create([
+            'actor_user_id' => $admin->id,
+            'actor_label' => $admin->email,
+            'subject_user_id' => $director->id,
+            'subject_email' => $director->email,
+            'action' => 'account.scope_changed',
+            'old_values' => ['school_ids' => [$schoolA->id]],
+            'new_values' => ['school_ids' => [$schoolB->id]],
+        ]);
+        $studentCreateEvent = AccountAuditEvent::query()->create([
+            'actor_user_id' => $recordOfficer->id,
+            'actor_label' => $recordOfficer->email,
+            'subject_user_id' => $student->id,
+            'subject_email' => $student->email,
+            'action' => 'account.created',
+            'new_values' => ['role' => 'student', 'school_id' => $schoolA->id, 'student_id' => 99],
+        ]);
+        $teacherCreateEvent = AccountAuditEvent::query()->create([
+            'actor_user_id' => $recordOfficer->id,
+            'actor_label' => $recordOfficer->email,
+            'subject_user_id' => $teacher->id,
+            'subject_email' => $teacher->email,
+            'action' => 'account.created',
+            'new_values' => ['role' => 'teacher', 'scope' => ['school_ids' => [$schoolA->id], 'school_id' => $schoolA->id]],
+        ]);
+
+        $this->actingAs($admin, 'sanctum');
+
+        // Immutable ledger: no create/edit/delete audit routes exist
+        $this->postJson('/api/admin/accounts/audit', [])->assertMethodNotAllowed();
+        $this->putJson('/api/admin/accounts/audit', [])->assertMethodNotAllowed();
+        $this->deleteJson('/api/admin/accounts/audit')->assertMethodNotAllowed();
+        $this->putJson('/api/admin/accounts/audit/'.$staffCreateEvent->id, [])->assertNotFound();
+        $this->deleteJson('/api/admin/accounts/audit/'.$staffCreateEvent->id)->assertNotFound();
+
+        // Default staff & admin view excludes Student/Teacher/Parent historical clutter while preserving DB rows
+        $defaultRes = $this->getJson('/api/admin/accounts/audit')->assertOk();
+        $defaultIds = collect($defaultRes->json('data'))->pluck('id')->all();
+        $this->assertContains($staffCreateEvent->id, $defaultIds);
+        $this->assertContains($staffScopeEvent->id, $defaultIds);
+        $this->assertNotContains($studentCreateEvent->id, $defaultIds);
+        $this->assertNotContains($teacherCreateEvent->id, $defaultIds);
+
+        // Readable server-formatted details resolve school & role names cleanly
+        $scopePayload = collect($defaultRes->json('data'))->firstWhere('id', $staffScopeEvent->id);
+        $this->assertSame('Access scope changed', $scopePayload['action_label']);
+        $this->assertSame('Selam Director', $scopePayload['subject_name']);
+        $this->assertStringContainsString('Menelik Secondary', $scopePayload['summary']);
+        $this->assertStringContainsString('Entoto Secondary', $scopePayload['summary']);
+
+        // Historical Student/Teacher/Parent creation events remain intact and inspectable via filters
+        $this->assertDatabaseHas('account_audit_events', ['id' => $studentCreateEvent->id]);
+        $this->assertDatabaseHas('account_audit_events', ['id' => $teacherCreateEvent->id]);
+
+        $schoolRecordsIds = collect(
+            $this->getJson('/api/admin/accounts/audit?category=school_records')->assertOk()->json('data'),
+        )->pluck('id')->all();
+        $this->assertContains($studentCreateEvent->id, $schoolRecordsIds);
+        $this->assertContains($teacherCreateEvent->id, $schoolRecordsIds);
+        $this->assertNotContains($staffCreateEvent->id, $schoolRecordsIds);
+
+        // Combined action + search + all category filters
+        $filteredIds = collect(
+            $this->getJson('/api/admin/accounts/audit?category=all&action=account.created&search=sara.teacher')
+                ->assertOk()
+                ->json('data'),
+        )->pluck('id')->all();
+        $this->assertSame([$teacherCreateEvent->id], $filteredIds);
     }
 
     public function test_system_admin_can_delete_staff_and_purge_linked_data(): void

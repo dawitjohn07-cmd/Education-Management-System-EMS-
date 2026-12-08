@@ -29,6 +29,8 @@ class StudentIdCardResource extends JsonResource
                 'grade' => $activeEnrollment?->schoolClass?->gradeLevel?->name,
                 'school_class' => $activeEnrollment?->schoolClass?->name,
                 'section' => $activeEnrollment?->section?->name,
+                'has_photo' => is_string($this->student->photo_storage_path) && $this->student->photo_storage_path !== '',
+                'photo_updated_at' => $this->student->photo_updated_at?->toIso8601String(),
             ]),
             'issued_by' => $this->whenLoaded('issuer', fn (): array => [
                 'id' => $this->issuer->id,

@@ -2,7 +2,6 @@
 
 namespace App\Http\Requests\Assessments;
 
-use App\Http\Controllers\Api\Assessments\AssessmentController;
 use App\Models\Assessment;
 use App\Models\Section;
 use App\Models\Subject;
@@ -44,7 +43,6 @@ class CreateAssessmentRequest extends FormRequest
             'type' => ['required', 'string', 'max:80'],
             'description' => ['nullable', 'string', 'max:10000'],
             'instructions' => ['nullable', 'string', 'max:10000'],
-            'attachment' => ['nullable', 'file', 'mimes:'.AssessmentController::ATTACHMENT_ALLOWED_MIMES, 'max:'.AssessmentController::ATTACHMENT_MAX_KB],
             'maximum_marks' => ['required', 'numeric', 'gt:0', 'max:1000000'],
             'assessment_date' => ['nullable', 'date'],
             'submission_deadline' => [
@@ -77,14 +75,5 @@ class CreateAssessmentRequest extends FormRequest
                 $validator->errors()->add('term_id', 'The selected term must belong to the section academic year.');
             }
         }];
-    }
-
-    /** @return array<string, string> */
-    public function messages(): array
-    {
-        return [
-            'attachment.mimes' => 'The attachment must be a PDF, DOC, DOCX, TXT, JPG, or PNG file.',
-            'attachment.max' => 'The attachment must not be larger than 10 MB.',
-        ];
     }
 }

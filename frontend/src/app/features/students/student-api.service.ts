@@ -149,7 +149,17 @@ export interface AcademicOptions {
 export type TransferAcademicOptions = Pick<AcademicOptions, 'school' | 'academic_years' | 'grade_levels' | 'classes'>;
 
 export interface ApiEnvelope<T> { data: T; }
-export interface PageEnvelope<T> { data: T[]; meta: { current_page: number; last_page: number; total: number }; }
+export interface PageEnvelope<T> {
+  data: T[];
+  meta: {
+    current_page: number;
+    last_page: number;
+    per_page?: number;
+    total: number;
+    from?: number | null;
+    to?: number | null;
+  };
+}
 
 export interface MobilityRequestView {
   id: number;
@@ -171,7 +181,15 @@ export class StudentApiService {
   private readonly http = inject(HttpClient);
   private readonly api = environment.apiUrl;
 
-  list(filters: { school_id?: number; academic_year_id?: number; section_id?: number; search?: string; per_page?: number }): Observable<PageEnvelope<StudentView>> {
+  list(filters: {
+    school_id?: number;
+    academic_year_id?: number;
+    section_id?: number;
+    status?: string;
+    search?: string;
+    page?: number;
+    per_page?: number;
+  }): Observable<PageEnvelope<StudentView>> {
     let params = new HttpParams();
     for (const [key, value] of Object.entries(filters)) {
       if (value !== undefined && value !== null && value !== '') params = params.set(key, value);

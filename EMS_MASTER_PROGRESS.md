@@ -779,3 +779,255 @@ Strengthened the Angular workflow test to click all three quick-action buttons, 
   - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **12 test files passed (12), 53 tests passed (53)**.
   - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (`0` errors, `0` warnings; initial total `327.64 kB` raw / `86.85 kB` transfer).
   - Headless Edge rendered UI check (`http://localhost:4200/assignments`): verified Teacher (`qa.teacher@ems-demo.test`) sees `"1 submission · 0 graded, 1 awaiting review"`, `"View submissions (1)"`, opens `#teacher-submissions-panel` showing `Dawit Gebre · UGR/4343/19`, attachment `AwraTaxi_Chapter_One_Reformatted 2 (1).pdf (193.8 KB)`, `Download attachment`, `Score (0–20.00)`, `Feedback`, and `Save grade & feedback` with zero console/page errors or overflow (`docOverflow: false`), and Student (`qa.student@ems-demo.test`) sees published assignments cleanly (`docOverflow: false`).
+
+
+## Teacher Assessments & Results Page Workflow Update — 2026-12-08
+
+- **Authoritative backend rules & specification discrepancies resolved**:
+  - Kept backend status lifecycle `draft -> open -> submitted -> approved / rejected -> published -> closed` (`AssessmentPolicy`): teachers activate a draft (`"Open for mark entry"`) before entering/submitting marks; Director review (`Approve` / `Reject` / `Publish`) remains disabled and hidden on the Teacher view.
+  - Kept `CreateAssessmentRequest` `term_id` and `assessment_date` nullable at the API boundary so existing API tests omitting them keep passing, while enforcing them as required in the Teacher Angular form.
+  - Defaulted `AssessmentOptionsController::commonTypes()` to `['Quiz', 'Test', 'Exam']` (preserving any legacy custom type only when editing an existing draft).
+  - Added compatible additive `is_absent` support (`2026_12_08_000001_add_is_absent_to_assessment_marks_table.php` applied to `ems_database` and `ems_test_database`) making `assessment_marks.marks_obtained`, `assessment_mark_changes.new_marks`, and `assessment_mark_corrections.previous_marks` nullable so `Absent` is distinct from `0` and blank/unentered and is excluded from averages/rankings (`AssessmentResultCalculator`, `AssessmentReportsController::classResults()`, `StudentRankingService::calculate()`).
+- **Changes made**:
+  - Backend: `Backend/database/migrations/2026_12_08_000001_add_is_absent_to_assessment_marks_table.php`, `Backend/app/Models/AssessmentMark.php`, `Backend/app/Http/Requests/Assessments/SaveAssessmentMarksRequest.php`, `Backend/app/Http/Controllers/Api/Assessments/AssessmentOptionsController.php`, `Backend/app/Http/Controllers/Api/Assessments/AssessmentMarksController.php`, `Backend/app/Http/Controllers/Api/Assessments/AssessmentReviewController.php`, `Backend/app/Http/Controllers/Api/Assessments/AssessmentReportsController.php`, `Backend/app/Http/Resources/Assessments/AssessmentResource.php`, `Backend/app/Services/Assessments/AssessmentWorkflowService.php`, `Backend/app/Services/Assessments/AssessmentResultCalculator.php`, `Backend/app/Services/Assessments/StudentRankingService.php`, and `Backend/tests/Feature/Assessments/AssessmentResultsWorkflowTest.php`.
+  - Frontend: `frontend/src/app/features/assessments/assessment.models.ts`, `frontend/src/app/features/assessments/assessment-api.service.ts`, `frontend/src/app/features/assessments/assessment-workspace.component.ts`, `frontend/src/app/features/assessments/assessment-workspace.component.scss`, and `frontend/src/app/features/assessments/assessment-workspace-teacher.spec.ts`.
+  - UI workflow order: `Assessments & results` title + `Refresh` button -> `"New assessment"` toggle button opening the create/edit draft form (`Assigned section and subject`, `Assessment title`, `Type` [`Quiz`, `Test`, `Exam`], `Maximum marks` default `100`, `Assessment date`, `Term`, and private `Resource file (optional)` upload; omits `Submission deadline` and `Instructions`) -> `"My assessments"` list with `section`, `status`, and search filters, review note callout (`review_note`), `"X of Y entered"` progress + absent badge, and teacher-only actions -> mark-entry table with automatic active section roster loading, Student Name, Student ID, Mark input (`0 <= score <= maximum_marks`), `Absent` checkbox, live `entered` / `absent` / `missing` counts, partial save, submission lock until complete & saved, unsaved-change guard, and audit history.
+- **Tests & exact verification results**:
+  - Laravel Pint (`vendor/bin/pint --test` on all 12 modified PHP files): **PASS (12 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Assessments`, `tests/Feature/CrossUserWorkflowsAuditTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`): **22 passed (415 assertions)**.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **12 test files passed (12), 53 tests passed (53)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (`0` errors, `0` warnings; initial total `327.59 kB` raw / `86.80 kB` transfer).
+  - Headless Edge rendered UI check (`http://localhost:4200/assessments`): verified Teacher (`qa.teacher@ems-demo.test`) desktop (`1280x900`) and mobile (`390x844`) views render `"Assessments & results"`, `Refresh`, toggled `"New assessment"` form (`hasFilePicker: true`, `hasDeadlineField: false`, `hasInstructionsField: false`, `Quiz`/`Test`/`Exam`), `"My assessments"` (`2 of 2 entered`), `"View marks & history"` read-only published roster (`#teacher-marks-panel`), zero horizontal overflow (`docOverflow: false`), and untouched Student results (`qa.student@ems-demo.test`, `resultsTables: 2`).
+
+
+## Remove File-Upload Functionality from Assessments & Results — 2026-12-08
+
+- **Pre-change inspection of affected tables & storage**:
+  - Verified `assessments` held `16` total rows (including soft-deleted) in `ems_database` and `0` rows in `ems_test_database`, with `0` non-null values in `attachment_original_name`, `attachment_storage_path`, `attachment_mime_type`, or `attachment_size_bytes`, and `0` files under `Storage::disk('local')->allFiles('assessments')`.
+- **Changes made**:
+  - **Backend**:
+    - `Backend/routes/api.php`: removed `GET /api/assessments/{assessment}/attachment` (`assessments.attachment`), leaving assignment upload/submission attachment routes intact.
+    - `Backend/app/Http/Controllers/Api/Assessments/AssessmentController.php`: removed `ATTACHMENT_MAX_KB`, `ATTACHMENT_ALLOWED_MIMES`, upload storage/replacement/deletion handling, `downloadAttachment()`, and attachment authorization helpers (`canDownloadAttachment`, `studentCanAccessAttachment`, `studentsCanAccessAttachment`, `safeOriginalName`).
+    - `Backend/app/Http/Requests/Assessments/CreateAssessmentRequest.php` & `UpdateAssessmentRequest.php`: removed `attachment` and `remove_attachment` rules and error messages.
+    - `Backend/app/Models/Assessment.php`: removed the four `attachment_*` fields from `Fillable` and `attachment_size_bytes` cast.
+    - `Backend/app/Http/Resources/Assessments/AssessmentResource.php` & `Backend/app/Services/Assessments/AssessmentResultCalculator.php`: stopped returning `attachment` metadata on assessment responses and published student assessment results.
+    - `Backend/database/migrations/2026_12_08_000002_drop_attachment_columns_from_assessments_table.php`: safely dropped the four unused nullable `attachment_*` columns (applied cleanly to both `ems_database` and `ems_test_database`).
+  - **Frontend**:
+    - `frontend/src/app/features/assessments/assessment.models.ts` & `assessment-api.service.ts`: removed `AssessmentAttachment`, `attachment` properties, `createWithProgress()`, `updateWithProgress()`, and `downloadAttachment()`.
+    - `frontend/src/app/features/assessments/assessment-workspace.component.ts` & `assessment-workspace.component.scss`: removed file input controls, upload progress indicators, attachment validation/FormData helpers, and assessment attachment download buttons across Teacher, Director, Student, and Parent views, plus unused attachment styles.
+  - **Tests**:
+    - Updated `Backend/tests/Feature/Assessments/AssessmentResultsWorkflowTest.php` and `frontend/src/app/features/assessments/assessment-workspace-teacher.spec.ts` to verify attachment upload/download routes/UI are removed while JSON assessment creation, draft editing, mark entry, review, approval, publication, and cross-school isolation remain enforced.
+- **Tests & exact verification results**:
+  - Laravel Pint (`vendor/bin/pint --test` on all 9 modified PHP files): **PASS (9 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Assessments`, `tests/Feature/Assignments`, `tests/Feature/CrossUserWorkflowsAuditTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`): **30 passed (587 assertions)**.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **12 test files passed (12), 53 tests passed (53)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (`0` errors, `0` warnings; initial total `327.59 kB` raw / `86.65 kB` transfer).
+  - Headless Edge rendered UI check (`http://localhost:4200/assessments`): verified Teacher (`qa.teacher@ems-demo.test`) form opens via `"New assessment"` with `hasFileInput: false`, `hasResourceText: false`, `Quiz`/`Test`/`Exam`, and zero horizontal overflow on desktop (`1280x900`) and mobile (`390x844`), while Student results (`qa.student@ems-demo.test`) remain intact (`resultsTables: 2`).
+
+
+## System Admin Accounts & Access Filters and Restrictions — 2026-12-08
+
+- **Changes made**:
+  - **Backend (`Backend/app/Http/Controllers/Api/AccountManagementController.php`)**:
+    - Restricted `manageableRoles()` to `['system_admin', 'record_officer', 'director', 'education_officer']` and `assignableRoles()` to `['record_officer', 'director', 'education_officer']` (plus `'system_admin'` only when `services.ems.allow_peer_system_admin_creation` is enabled), fixing duplicate keys in `options()` (`roles` + `create_roles`) and `validateAccountAccess()`.
+    - Enforced `isManageableTarget()` and restricted role/profile exclusion (`whereDoesntHave('roles', ... ['student', 'teacher', 'parent'])` and no `teacherProfile`, `studentProfile`, or `parentProfile`) across `index()`, `updateAccess()`, `updateStatus()`, and `destroy()`, rejecting attempts to view, filter (`422`), create, edit, activate/deactivate, or delete Student, Teacher, or Parent accounts (including multi-role accounts).
+    - Added combined server-side query filters on `GET /api/admin/accounts`: `school_id` (matching active `school_user` or school-level `education_officers.school_id`), `role`, and case-insensitive `search` on user name.
+    - Restored `destroy()` delegating to `UserDeletionService::delete()` (preserving last-admin and self-deletion guards and `account.purged` audit logging) and updated `store()` to deliver initial passwords via `InitialAccountPasswordDelivery` without returning `temporary_password` in the response.
+  - **Frontend**:
+    - `frontend/src/app/app.ts` & `frontend/src/app/features/workspace/workspace-page.component.ts`: standardized the System Admin navigation menu and dashboard link label to **Accounts & Access** pointing to `/admin/accounts`.
+    - `frontend/src/app/features/admin/account-management.service.ts`: added `AccountFilterParams` (`school_id`, `role`, `search`) passed as query parameters to `GET /api/admin/accounts`.
+    - `frontend/src/app/features/admin/account-management.component.ts` & `account-management.component.scss`: placed the **Filter staff accounts** bar (`#accounts-filter-panel`) at the top of the page with **School**, **Role**, and **Name** search controls plus **Clear filters**, reactive combined backend querying, loading/empty/reset/error states, and readable school/region names in the **Scope** column.
+- **Tests & exact verification results**:
+  - Added backend test in `Backend/tests/Feature/Auth/AuthAccountWorkflowTest.php` (`test_system_admin_accounts_index_filters_by_school_role_and_name_and_excludes_student_teacher_parent`) and frontend spec in `frontend/src/app/features/admin/account-management.component.spec.ts`.
+  - Laravel Pint (`vendor/bin/pint --test` on `AccountManagementController.php` & `AuthAccountWorkflowTest.php`): **PASS (2 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Students`, `tests/Feature/Auth/AuthAccountWorkflowTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`, `tests/Feature/CrossUserWorkflowsAuditTest.php`): **59 passed (732 assertions)**.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **12 test files passed (12), 54 tests passed (54)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (`0` errors, `0` warnings; initial total `327.59 kB` raw / `86.66 kB` transfer).
+
+
+## System Admin Dedicated Audit Log & Navigation Update — 2026-12-08
+
+- **Changes made**:
+  - **Backend**:
+    - `Backend/routes/api.php`: added `->whereNumber('user')` to the `/{user}/access`, `/{user}/status`, and `/{user}` routes so `DELETE /api/admin/accounts/audit` returns `405 Method Not Allowed` cleanly rather than matching `/{user}`, keeping `GET /api/admin/accounts/audit` read-only with no create/edit/delete endpoints.
+    - `Backend/app/Http/Controllers/Api/AccountManagementController.php`: upgraded `audit()` with `$this->authorizeAdmin()` enforcement (`system_admin` + `accounts.manage` + `system-admin.scope`), combined filters (`category`: `staff` default vs `all` vs `school_records`; `action`; `search` across actor/subject name & email; `date_from`/`date_to`), and human-readable event fields (`action_label`, `actor_name`, `subject_name`, `summary`, `details` resolving school/region/role names) while leaving all `account_audit_events` rows—including historical Student/Teacher/Parent `account.created` records—completely untouched.
+  - **Frontend**:
+    - `frontend/src/app/app.ts`, `frontend/src/app/app.routes.ts`, & `frontend/src/app/features/workspace/workspace-page.component.ts`: added dedicated **Audit Log** menu item (`/admin/audit-log`) and dashboard quick link restricted to `system_admin`.
+    - `frontend/src/app/features/admin/account-audit-log.component.ts` & `account-management.service.ts`: built the dedicated immutable **Audit Log** page showing actor, affected account, action, timestamp, readable summary, expandable `<details>` changes (no raw JSON by default and no edit/delete controls), category/action/search/date filters, reset/clear, and loading/empty/error states.
+    - `frontend/src/app/features/admin/account-management.component.ts`: removed the `"Recent account activity"` audit section, `auditEvents` signal, and `api.audit()` call from **Accounts & Access**.
+- **Tests & exact verification results**:
+  - Added backend test in `Backend/tests/Feature/Auth/AuthAccountWorkflowTest.php` (`test_system_admin_audit_log_enforces_authorization_immutability_filtering_and_readable_details`) and frontend specs in `frontend/src/app/features/admin/account-audit-log.component.spec.ts` and `account-management.component.spec.ts`.
+  - Laravel Pint (`vendor/bin/pint --test` on `routes/api.php`, `AccountManagementController.php`, and `AuthAccountWorkflowTest.php`): **PASS (3 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Auth/AuthAccountWorkflowTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`, `tests/Feature/CrossUserWorkflowsAuditTest.php`, `tests/Feature/Students`): **60 passed (762 assertions)**.
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **13 test files passed (13), 56 tests passed (56)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (`0` errors, `0` warnings; initial total `327.75 kB` raw / `86.82 kB` transfer).
+
+
+## Dedicated Create Account Page for System Admin — 2026-12-08
+
+- **Changes made**:
+  - `frontend/src/app/features/admin/account-create.component.ts`: created dedicated `CreateAccountComponent` (`/admin/accounts/create`) for authorized staff account creation, preserving `create_roles`, school/region/access-level/employee-number validation, email password delivery notices, and `account.created` audit logging via `POST /api/admin/accounts`.
+  - `frontend/src/app/features/admin/account-management.service.ts`: extracted shared draft/role/error helpers (`emptyAccountDraft`, `applyAccountRoleChange`, `applyAccountAccessLevelChange`, `roleNeedsSchool`, `extractAccountErrorMessage`) reused by both `CreateAccountComponent` and `AccountManagementComponent`.
+  - `frontend/src/app/features/admin/account-management.component.ts` & `account-management.component.scss`: removed the embedded account-creation form from **Accounts & Access**, kept the staff list, school/role/name filters, access update, status toggle, and delete dialog, and added a primary **Create Account** link (`#open-create-account-link` -> `/admin/accounts/create`) in the page header.
+  - `frontend/src/app/app.ts`, `frontend/src/app/app.routes.ts`, & `frontend/src/app/features/workspace/workspace-page.component.ts`: added the authorized **Create Account** navigation item, route (`system_admin` role guard), and dashboard quick link.
+  - `frontend/src/app/features/admin/account-create.component.spec.ts`, `account-management.component.spec.ts`, & `account-audit-log.component.spec.ts`: added/updated tests verifying **Create Account** form behavior/role gating, absence of the creation form and presence of the header link on **Accounts & Access**, and System Admin-only sidebar navigation.
+- **Tests & exact verification results**:
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **14 test files passed (14), 57 tests passed (57)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (`0` errors, `0` warnings; initial total `328.08 kB` raw / `86.84 kB` transfer).
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Auth/AuthAccountWorkflowTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`): **24 passed (361 assertions)**.
+
+
+## Director Review Marks Modal — 2026-12-08
+
+- **Changes made**:
+  - `frontend/src/app/features/assessments/assessment-workspace.component.ts` & `assessment-workspace.component.scss`: converted the inline Director `Review details` block into an accessible modal overlay (`#director-review-modal`, `role="dialog"`, `aria-modal="true"`, `z-index: 1100` beneath `<app-confirm-dialog>` at `1200`), displaying assessment and class details (`formatScope`, type, maximum marks, teacher, term, assessment date), submitted student marks (`Absent` badge or score) and feedback, workflow history, top/footer `Close` controls, and existing `Approve` / `Reject` actions with confirmation dialog, `Tab`/`Shift+Tab` focus wrapping, `Escape` handling, backdrop close, and focus restoration to `#director-review-btn-{id}`. Responsive mobile rules ensure single-column metadata and clean scrolling on small screens.
+  - `frontend/src/app/features/assessments/assessment-workspace-director.spec.ts`: added test coverage verifying modal details, `Absent`/numeric marks + feedback, focus movement and restoration, layered `Escape` dismissal above confirmation dialogs, and unchanged `decide()` approval flow.
+- **Tests & exact verification results**:
+  - Frontend Vitest (`npm --prefix d:\EMS\frontend test -- --watch=false`): **15 test files passed (15), 58 tests passed (58)**.
+  - Angular production build (`npm --prefix d:\EMS\frontend run build`): **PASS** (`0` errors, `0` warnings; initial total `328.10 kB` raw / `86.83 kB` transfer).
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Assessments`): **16 passed (193 assertions)**.
+
+
+## Assessment Grading Design Audit & Decision Report — 2026-12-08
+
+- **Inspected facts from source**:
+  1. **Stored per mark**: `assessment_marks` (`2026_11_25_000000_create_assessment_and_results_tables.php`, `2026_12_08_000001_add_is_absent_to_assessment_marks_table.php`, `AssessmentMark.php`) stores `assessment_id`, `student_enrollment_id` (unique per assessment/enrollment), `entered_by`, `marks_obtained` (`decimal(10, 2)`, nullable, `0 <= marks_obtained <= assessment.maximum_marks`), `is_absent` (`boolean`, default `false`), and optional `feedback` (`text`). Pre-submission edits log to `assessment_mark_changes`, batch lifecycle (`draft -> submitted -> rejected -> approved -> published`) is tracked in `assessment_result_batches` and `assessment_workflow_events`, and post-approval/publication correction requests are stored in `assessment_mark_corrections`.
+  2. **Percentages already calculated**: Percentages (`round((marks / maximum) * 100, 2)` or hundredths arithmetic) already exist in four backend paths and two frontend workspaces: `AssessmentResultCalculator::forStudent()` (`assessment_results[].percentage`, `subject_results[].percentage`, `term_summaries[].percentage`, `overall.percentage`), `AssessmentReportsController::classResults()` (`Percentage` CSV column), `StudentRankingService::calculate()` (provisional ranking preview percentage), `RegionalReportingController::reportData()` (student-weighted school & regional subject `average_percent`), and Angular views in `assessment-workspace.component.ts` (Student/Parent `Student results` and `Unofficial student transcript`) and `ranking-workspace.component.ts` (`Ranking preview`).
+  3. **Combining into term results**: Whenever an assessment batch reaches `published`, `AssessmentResultCalculator::forStudent()` automatically sums raw `marks_obtained` and raw `maximum_marks` across all published non-absent marks grouped by `(school_id, academic_year_id, term_id, subject_id)` into `subject_results`, rolls those into `term_summaries` (`school_id, academic_year_id, term_id`) and `overall`. `AssessmentReportsController::classResults()` and `StudentRankingService::calculate()` also sum raw `marks_obtained` / `maximum_marks` over published assessments (optionally filtered by `term_id`). There is no separate term-result entity or separate term-publication step.
+  4. **Letter grades, weights, pass marks, rounding rules**:
+     - **Letter grades**: `grading_scales` and `grading_scale_items` (`GradingScale`, `GradingScaleItem`, `GradingScalesController` at `/api/grading-scales`) exist in backend schema/API (`director`/`record_officer` with `grading.manage`; no Angular management page). When an active school scale exists, `AssessmentResultCalculator` and `AssessmentReportsController::classResults()` map percentage ranges to letter `grade` and `grade_point` (otherwise `grade` is `null` / `"No grade configured"`).
+     - **Weights**: None exist; assessments combine strictly by raw-point totals (`SUM(marks_obtained) / SUM(maximum_marks)`).
+     - **Pass marks**: None exist in backend or frontend.
+     - **Rounding**: Hardcoded `round(..., 2)` (PHP default `PHP_ROUND_HALF_UP`) across `AssessmentResultCalculator`, `AssessmentReportsController`, `StudentRankingService`, and `RegionalReportingController`; no configurable school/institutional rounding rule exists.
+  5. **Absent, excused, and missing marks**:
+     - **Absent**: `is_absent = true` with `marks_obtained = NULL`, distinct from `0.00`. Excluded from `AssessmentResultCalculator` subject/term/overall sums (`assessment_results` still shows `Absent`), excluded from `AssessmentReportsController::classResults()`, and excluded from `StudentRankingService::calculate()` ranked cohorts (students absent or missing any required assessment are placed in `unranked_students`). **Confirmed discrepancy in `RegionalReportingController::reportData()`**: `coverage.interpretation` states absent results are excluded rather than treated as zero, yet lines 293–321 omit `marks.is_absent = false` / `marks_obtained IS NOT NULL`, causing `SUM(assessments.maximum_marks)` to include absent assessments while `SUM(marks.marks_obtained)` ignores `NULL` (effectively counting absent as 0 in regional averages). Left unchanged pending explicit approval of absent/excused calculation rules.
+     - **Excused**: No separate excused flag or status exists; teachers can only mark `Absent` and optionally note an excuse in `feedback`.
+     - **Missing**: Absence of an `assessment_marks` row for an active enrollment (`AssessmentWorkflowService::attachProgress()` reports `missing`). Partial draft saves are allowed, while `POST /submit` rejects submission (`422`) when any active student is unrecorded.
+  6. **Role capabilities**:
+     - **Teacher** (`teacher` + `assessments.manage` + `results.manage` + active `TeacherAssignment` matching section/subject): creates/edits/activates/closes own assessments, saves/submits marks before `submitted` (and before `submission_deadline`), and can submit post-approval/publication numeric correction requests (`POST /api/assessments/{id}/corrections`). Cannot approve, reject, or publish (`403`). Note: `EmsAccessControlSeeder` grants `assessments.manage` to `director`, though `AssessmentPolicy` still restricts creation, editing, mark entry, and submission to assigned `teacher` users.
+     - **Director** (`director` + active school membership): reviews submitted batches (`results.approve` -> approve/reject), publishes approved batches (`results.publish`), reviews numeric correction requests via API (`POST /api/assessment-corrections/{correction}/review` with `results.approve` + `results.correct`, though no Director correction-review UI exists in `assessment-workspace.component.ts`), views assessments/rankings/class CSV reports, and manages grading scales (`grading.manage`) and regional term/subject mappings.
+     - **Record Officer** (`record_officer` + single active school): views school assessments (`results.view`), exports class results CSV (`GET /api/assessments/reports/class-results`), previews provisional rankings (`GET /api/rankings`), and holds `grading.manage` permission. Cannot create assessments, enter marks, approve/reject, or publish (`403`).
+     - **Education Officer** (`education_officer`): read-only assessment visibility, regional reports, and provisional ranking preview within assigned region/school scope; blocked (`403`) from `class-results` CSV export.
+     - **System Admin**: excluded from all assessment, result, ranking, and reporting routes (`403`).
+  7. **Student and linked Parent visibility by workflow stage**:
+     - Before `published` (`draft`, `open`, `submitted`, `rejected`, `approved`): Students and Parents see zero results (`GET /api/results/me`, `/api/results/students/{student}`, `/transcript` query only `resultBatch.status = 'published'`, and `GET /api/assessments*` returns `403`/`404`).
+     - At `published`: Students see only their own (`student.user_id === user.id`) published assessment marks, subject/term rollups, overall summary, and printable unofficial transcript (`StudentPolicy::viewResults`). Parents see only explicitly linked children (`parent_student`) with the same published-only data (`404` for unlinked students). Neither role can access provisional rankings.
+     - Assignments (`assignments`, `assignment_submissions`) are completely separate from assessment results and calculations.
+- **Changes made (confirmed behavior only)**:
+  - Preserved all confirmed raw-mark, approval/publication, school/student/parent access, and assignment-separation rules without introducing any unapproved grading policy behavior.
+  - Added focused boundary test `test_confirmed_grading_boundaries_keep_assignments_separate_and_restrict_roles_before_publication` in `Backend/tests/Feature/Assessments/AssessmentResultsWorkflowTest.php` verifying that graded published assignments never appear in assessment results, Students/Parents cannot view assessments/rankings or unpublished marks, and Record Officers can view assessments/rankings while blocked from entering marks, reviewing, or publishing.
+- **Decisions still needed before further grading changes**:
+  1. **Percentage display & conversion** (raw marks only vs. showing percentages on Student/Parent UI, transcripts, class CSV, and rankings).
+  2. **Term result aggregation & publication** (automatic raw-sum combination on individual assessment publication vs. separate term-result compilation/approval/publication step).
+  3. **Assessment & term weights** (proportional-to-`maximum_marks` unweighted sums vs. category/type or assessment weights).
+  4. **Letter grades, grading scales, pass marks, and UI** (keep active per-school `GradingScale` letter grades vs. hide until configured/approved; whether Record Officers/Directors should have a UI to manage scales; whether pass/fail marks apply).
+  5. **Rounding rules** (keep `round(..., 2)` half-up vs. decimal places / integer rounding / truncation / configurable per institution).
+  6. **Absent, excused, and missing marks policy** (keep excluding `is_absent` as ungraded vs. counting unexcused absent as `0` vs. adding a distinct `excused` state; also whether to fix the `RegionalReportingController::reportData()` SQL mismatch so absent marks are actually excluded as documented).
+  7. **Post-publication mark corrections** (keep `assessment_mark_corrections` workflow and add Director UI + absent support vs. lock published marks or require unpublish/revision workflow).
+  8. **Official vs. provisional ranking & Record Officer authority** (whether `Director` retains co-access to rankings/exports/grading scales or Record Officer owns them exclusively; formal tie-breaking, completeness, cohort rules, and publication eligibility).
+- **Tests & exact verification results**:
+  - Laravel Pint (`docker exec -w /var/www/html -e DB_CONNECTION=pgsql -e DB_DATABASE=ems_test_database -e DB_URL= ems-backend-1 ./vendor/bin/pint --test tests/Feature/Assessments/AssessmentResultsWorkflowTest.php`): **PASS (1 file)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Assessments`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`, `tests/Feature/CrossUserWorkflowsAuditTest.php`): **22 passed (403 assertions)**.
+  - Frontend Vitest (`npx ng test --watch=false`): **15 test files passed (15), 60 tests passed (60)**.
+  - Angular production build (`npx ng build`): **PASS** (`Application bundle generation complete`, output in `D:\EMS\frontend\dist\ems`, initial total `328.11 kB` raw / `86.89 kB` transfer).
+
+
+## Approved Grading Rules Consistency & UI Alignment — 2026-12-08
+
+- **Changes made in this pass**:
+  - **Regional reporting absent exclusion & precision (`Backend/app/Http/Controllers/Api/RegionalReportingController.php`)**:
+    - Excluded absent and null marks (`marks.is_absent = false`, `marks.marks_obtained IS NOT NULL`, `assessments.maximum_marks > 0`) in `reportData()` so absent assessments are excluded from both earned points and maximum points rather than adding maximum points as `0` earned.
+    - Used explicit `PHP_ROUND_HALF_UP` 2-decimal rounding on final regional/school averages and `number_format(..., 2, '.', '')` in CSV exports.
+  - **Consistent half-up 2-decimal percentage calculation across calculators & resources**:
+    - [`AssessmentResultCalculator.php`](file:///d:/EMS/Backend/app/Services/Assessments/AssessmentResultCalculator.php), [`AssessmentReportsController.php`](file:///d:/EMS/Backend/app/Http/Controllers/Api/Assessments/AssessmentReportsController.php), and [`StudentRankingService.php`](file:///d:/EMS/Backend/app/Services/Assessments/StudentRankingService.php): made `PHP_ROUND_HALF_UP` explicit at final percentage rounding, avoided intermediate rounding on summed marks/maximums in `StudentRankingService`, and formatted CSV `Percentage` with two decimals (`number_format(..., 2, '.', '')`).
+    - [`AssessmentResource.php`](file:///d:/EMS/Backend/app/Http/Resources/Assessments/AssessmentResource.php): included server-computed half-up 2-decimal `'percentage'` (`null` when `is_absent`) on each `marks[]` item.
+  - **Consistent assessment & ranking UI presentation**:
+    - [`assessment.models.ts`](file:///d:/EMS/frontend/src/app/features/assessments/assessment.models.ts) & [`assessment-workspace.component.ts`](file:///d:/EMS/frontend/src/app/features/assessments/assessment-workspace.component.ts):
+      - Added exact `BigInt` half-up 2-decimal `Percentage` column to Teacher mark entry (live-updating per valid score, `—` when `Absent` or invalid), Teacher read-only marks & history view (plus `entered` / `absent` / `missing` progress chips), Director `#director-review-modal`, and Student/Parent `Assessment marks` table.
+      - Formatted Student/Parent `overall`, `Published results`, `Assessment marks`, and `Unofficial student transcript` percentages to two decimals (rendering `—` without `%` when null), added overall `earned / maximum` summary alongside overall percentage, preserved `Absent` status without zero, and rendered the `Grade` column/label only when the school has an active configured grading scale / grade.
+    - [`ranking-workspace.component.ts`](file:///d:/EMS/frontend/src/app/features/assessments/ranking-workspace.component.ts): formatted provisional ranking percentages consistently to two decimal places (`toFixed(2)`).
+  - **Focused tests added/updated**:
+    - [`RegionalReportingTest.php`](file:///d:/EMS/Backend/tests/Feature/RegionalReportingTest.php): `test_regional_reporting_excludes_absent_assessments_from_earned_and_maximum_totals`.
+    - [`AssessmentResultsWorkflowTest.php`](file:///d:/EMS/Backend/tests/Feature/Assessments/AssessmentResultsWorkflowTest.php): `test_combined_published_assessments_use_unweighted_raw_totals_with_half_up_two_decimal_rounding`.
+    - [`assessment-workspace-teacher.spec.ts`](file:///d:/EMS/frontend/src/app/features/assessments/assessment-workspace-teacher.spec.ts) & [`assessment-workspace-director.spec.ts`](file:///d:/EMS/frontend/src/app/features/assessments/assessment-workspace-director.spec.ts): verified live and read-only percentages + `entered`/`absent`/`missing` counts for Teachers, Director modal percentages, and Student published `earned / maximum`, `85.00%`, `Absent` status without `0`, and hidden unconfigured grade column.
+- **Actual verification results**:
+  - Laravel Pint (`--test` on all 7 modified PHP files): **PASS (7 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Assessments`, `tests/Feature/RegionalReportingTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`, `tests/Feature/CrossUserWorkflowsAuditTest.php`): **35 passed (636 assertions)**.
+  - Frontend Vitest (`npx ng test --watch=false`): **15 test files passed (15), 61 tests passed (61)**.
+  - Angular production build (`npx ng build`): **PASS** (`D:\EMS\frontend\dist\ems`, initial total `328.11 kB` raw / `86.80 kB` transfer).
+- **Remaining limitations**:
+  - Grading scale management remains backend-API-only (`/api/grading-scales`, per rule not to add a grading-scale setup feature), and post-publication mark correction review (`POST /api/assessment-corrections/{correction}/review`) remains API-only without a dedicated Director UI panel.
+  - Headless browser rendering of the updated Teacher/Director/Student percentage columns was not re-run in this pass (verified via Vitest + production build + restarted `ems-frontend-1`).
+
+
+## Student ID-Card Photo Upload & Private Serving — 2026-12-08
+
+- **Changes made**:
+  - **Database & Model**:
+    - [`2026_12_08_000003_add_photo_columns_to_students_table.php`](file:///d:/EMS/Backend/database/migrations/2026_12_08_000003_add_photo_columns_to_students_table.php): additive migration adding nullable `photo_storage_path`, `photo_mime_type`, and `photo_updated_at` columns to `students` (applied to both `ems_test_database` and `ems_database`).
+    - [`Student.php`](file:///d:/EMS/Backend/app/Models/Student.php) & [`UserDeletionService.php`](file:///d:/EMS/Backend/app/Services/UserDeletionService.php): cast `photo_updated_at` (`photo_storage_path` stays non-fillable), and scheduled private photo deletion after commit when a student record is purged.
+  - **Private API routes, authorization & storage**:
+    - [`StudentPolicy.php`](file:///d:/EMS/Backend/app/Policies/StudentPolicy.php): added `uploadPhoto()` allowing only the owning student (`student` role and `student.user_id === user.id`), while `showPhoto()` reuses existing `viewIdCard()` authorization (owning student, linked parent, same-school Record Officer with `students.id_cards.manage`, or same-school Director with `students.documents.review`).
+    - [`routes/api.php`](file:///d:/EMS/Backend/routes/api.php) & [`StudentRecordsController.php`](file:///d:/EMS/Backend/app/Http/Controllers/Api/Students/StudentRecordsController.php): added private `GET /api/students/{student}/photo` and `POST /api/students/{student}/photo`, validating real images (`image`, `mimes:jpg,jpeg,png,webp`, max `5120` KB), storing privately on `Storage::disk('local')` (`student-photos/{school_id}/{student_id}`), replacing/deleting previous photos after commit, and streaming with `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-store, max-age=0`.
+    - [`StudentIdCardResource.php`](file:///d:/EMS/Backend/app/Http/Resources/Students/StudentIdCardResource.php): added `has_photo` and `photo_updated_at` under `student` without exposing any storage path or public URL.
+  - **Frontend ID-card upload & cropped preview**:
+    - [`student-records-api.service.ts`](file:///d:/EMS/frontend/src/app/features/students/student-records-api.service.ts): added `studentPhoto()` (authenticated Blob download) and `uploadStudentPhoto()` (FormData with HTTP upload progress events).
+    - [`student-records.component.ts`](file:///d:/EMS/frontend/src/app/features/students/student-records.component.ts) & [`student-records.component.scss`](file:///d:/EMS/frontend/src/app/features/students/student-records.component.scss): kept the existing ID-card layout unchanged, added the camera/upload icon button inside `.id-card-photo` exclusively for the owning student, displayed neatly cropped `object-fit: cover` previews inside the existing `76x92` frame for all authorized single-card and bulk-card viewers via private blob object URLs (revoked on clear/destroy and upload trigger hidden in `@media print`), and added client-side JPG/PNG/WEBP + 5 MB validation, upload percentage progress, and success/error feedback inside `#student-id-card-panel`.
+  - **Focused tests added**:
+    - [`StudentRecordsTest.php`](file:///d:/EMS/Backend/tests/Feature/Students/StudentRecordsTest.php): added `test_student_can_upload_and_replace_private_id_card_photo_visible_only_to_authorized_card_viewers` and `test_student_photo_upload_validates_file_type_size_and_enforces_student_ownership`.
+    - [`student-records.component.spec.ts`](file:///d:/EMS/frontend/src/app/features/students/student-records.component.spec.ts): added tests verifying the owning student's camera trigger opens the file chooser, invalid type/size rejection, upload progress, cropped `<img>` preview, and authorized Parent display without upload controls.
+- **Actual verification results**:
+  - Laravel Pint (`--test` on all 8 modified/added PHP files): **PASS (8 files)**.
+  - `StudentRecordsTest` on `ems_test_database`: **10 passed (88 assertions)**.
+  - Broader PHPUnit on `ems_test_database` (`tests/Feature/Students`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`, `tests/Feature/CrossUserWorkflowsAuditTest.php`): **41 passed (537 assertions)**.
+  - Frontend Vitest (`npx ng test --watch=false`): **15 test files passed (15), 63 tests passed (63)**.
+  - Angular production build (`npx ng build`): **PASS** (`D:\EMS\frontend\dist\ems`, initial total `328.11 kB` raw / `86.93 kB` transfer), and restarted `ems-frontend-1`.
+  - **Photo upload button polish (2026-12-08)**: excluded `.id-card-photo-trigger` from the global primary-button rule in `frontend/src/styles.scss` (which previously forced `min-height: 42px` and button padding onto the corner button), wrapped the frame in `.id-card-photo-slot` (`student-records.component.ts` & `.scss`) so a crisp 28×28px circular green button with a centered white camera icon, white border + subtle shadow, hover/focus-visible/disabled states, and `"Upload student photo"` / `"Replace student photo"` `aria-label` sits cleanly at the lower-right corner; re-verified Vitest (`15` files, `63` tests passed) and `npx ng build` (`328.20 kB` raw / `86.88 kB` transfer), then restarted `ems-frontend-1`.
+
+
+## Separated Messages & Notifications Navigation, Unread Badges, and Source Clarity — 2026-12-08
+
+- **Changes made**:
+  - **Backend API & Notification Payloads**:
+    - [`routes/api.php`](file:///d:/EMS/Backend/routes/api.php): added `GET /api/communication/unread-counts` (`communication.unread-counts`) and `POST /api/notifications/read-all` (`notifications.read-all`) inside the existing `['auth:sanctum', 'password.setup', 'system-admin.scope']` middleware groups (`system_admin` remains blocked with `403`).
+    - [`EmsMessageNotification.php`](file:///d:/EMS/Backend/app/Notifications/EmsMessageNotification.php): added optional `senderName` and `source` metadata stored when non-empty.
+    - [`CommunicationController.php`](file:///d:/EMS/Backend/app/Http/Controllers/Api/CommunicationController.php): added `unreadCounts()` (`unread_messages` for recipient-unread messages + `unread_notifications` for user unread database notifications), added `unread_count` to `messages()`, returned updated `unread_messages` from `markMessageRead()`, and passed sender name and source (`message` / `announcement`) when dispatching `EmsMessageNotification`.
+    - [`AssessmentNotificationsController.php`](file:///d:/EMS/Backend/app/Http/Controllers/Api/Assessments/AssessmentNotificationsController.php): enriched `index()` with `source`, `source_label` (`Assignment`, `Assessment`, `Attendance`, `Announcement`, `Message`, `System`), and sender resolution (`sender_name` from payload or participant/school-scoped message sender, announcement author, or `Assignment::creator` for `assignment_published`/`assignment_graded`), added `source` & `unread_only` filtering and top-level `unread_count`, returned updated `unread_notifications` from `read()`, and added `markAllRead()`.
+  - **Frontend Navigation, Unread Badges, and Dedicated Pages**:
+    - [`communication-api.service.ts`](file:///d:/EMS/frontend/src/app/features/communication/communication-api.service.ts): added shared `unreadMessagesCount` and `unreadNotificationsCount` signals, `refreshUnreadCounts()`, `resetUnreadCounts()`, `markAllNotificationsRead()`, and notification filtering/metadata types, keeping unread counts synced on message/notification fetches and read updates.
+    - [`app.ts`](file:///d:/EMS/frontend/src/app/app.ts), [`app.html`](file:///d:/EMS/frontend/src/app/app.html), [`app.scss`](file:///d:/EMS/frontend/src/app/app.scss), [`app.routes.ts`](file:///d:/EMS/frontend/src/app/app.routes.ts), and [`workspace-page.component.ts`](file:///d:/EMS/frontend/src/app/features/workspace/workspace-page.component.ts): renamed the communication nav item to **Messages** (`/communication`), added **Notifications** (`/notifications`) for all six non-admin roles (`teacher`, `record_officer`, `director`, `student`, `parent`, `education_officer`), styled `.nav-unread-badge` as a compact red pill with white text hidden when count is `0`, synced counts via `App`'s `effect()`, and updated workspace card links to **Messages**.
+    - [`communication-workspace.component.ts`](file:///d:/EMS/frontend/src/app/features/communication/communication-workspace.component.ts): removed the notifications feed and read controls so `/communication` focuses solely on **Messages** and announcements.
+    - [`notifications-workspace.component.ts`](file:///d:/EMS/frontend/src/app/features/communication/notifications-workspace.component.ts) & [`notifications-workspace.component.scss`](file:///d:/EMS/frontend/src/app/features/communication/notifications-workspace.component.scss): created dedicated **Notifications** page with source and unread/read filters, `Mark all as read`, `Refresh`, color-coded source pills with readable text labels (`Assignment`, `Assessment`, `Attendance`, `Announcement`, `Message`, `System`), sender metadata, `Unread`/`Read` indicator, and per-item `Mark as read` without duplicating sidebar count cards.
+  - **Focused Tests**:
+    - [`CommunicationWorkflowTest.php`](file:///d:/EMS/Backend/tests/Feature/Communication/CommunicationWorkflowTest.php): added `test_unread_counts_notification_sources_read_updates_and_role_boundaries`.
+    - [`notifications-navigation.spec.ts`](file:///d:/EMS/frontend/src/app/features/communication/notifications-navigation.spec.ts): added Vitest coverage across all six authorized roles vs `system_admin`, sidebar badge show/hide/update behavior, separation of **Messages**, and **Notifications** source labels, sender metadata, and read-state syncing.
+- **Actual verification results**:
+  - Laravel Pint (`--test` on all 5 modified PHP files): **PASS (5 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Communication`, `tests/Feature/Assessments/AssessmentResultsWorkflowTest.php`, `tests/Feature/Assignments`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`, `tests/Feature/CrossUserWorkflowsAuditTest.php`, `tests/Feature/FullEmsDemoDatasetSeederTest.php`): **29 passed (655 assertions)**.
+  - Frontend Vitest (`npx ng test --watch=false`): **16 test files passed (16), 66 tests passed (66)**.
+  - Angular production build (`npx ng build`): **PASS** (`D:\EMS\frontend\dist\ems`, initial total `332.90 kB` raw / `87.91 kB` transfer), and restarted `ems-frontend-1`.
+
+
+## Student and Parent Messages to School Director — 2026-12-08
+
+- **Changes made**:
+  - **Backend Authorization, Scoping & Endpoints**:
+    - [`CommunicationController.php`](file:///d:/EMS/Backend/app/Http/Controllers/Api/CommunicationController.php):
+      - Added `activeStudentAndEnrollment()`, `userHasActiveSchoolRole()`, `activeTeacherForEnrollment()`, `isStudentOrLinkedParent()`, `isStudentOrLinkedParentRecipient()`, and `studentAndParentRecipients()` to enforce student ownership, parent-child links, active student status, active school enrollment matching `students.school_id`, and active `school_user` / user `is_active` checks on the backend without trusting client `school_id`, `student_id`, or `recipient_id` values.
+      - Updated `recipients()` to include active Director(s) of the student's active school (`role: 'director'`, with `school_id` and `school_name`) alongside assigned active teachers for Student and Parent callers, and allowed active school Directors to fetch student/parent recipients (`404` across schools).
+      - Updated `assertParticipantsMayCommunicate()` to support Student/Parent ↔ active school Director messaging and Director replies to own-school linked students/parents, while preserving existing Teacher, Record Officer, Education Officer, and System Admin restrictions.
+      - Scoped `messages()`, `unreadCounts()`, and `markMessageRead()` by `accessibleSchoolIds($user)` as well as participant identity (`sender_id`/`recipient_id`) so Directors and families cannot see or act on messages from other schools.
+    - [`StudentResultsController.php`](file:///d:/EMS/Backend/app/Http/Controllers/Api/Assessments/StudentResultsController.php): included `students.school_id`, `students.status`, and `school:id,name` in `children()` so Parents distinguish children across different schools when composing messages.
+  - **Frontend Compose & Reply UI**:
+    - [`assessment-api.service.ts`](file:///d:/EMS/frontend/src/app/features/assessments/assessment-api.service.ts) & [`communication-api.service.ts`](file:///d:/EMS/frontend/src/app/features/communication/communication-api.service.ts): typed optional `school_id`, `status`, and `school` metadata on parent children, messages, and recipient responses.
+    - [`communication-workspace.component.ts`](file:///d:/EMS/frontend/src/app/features/communication/communication-workspace.component.ts): enabled Director compose and inline **Reply** controls on received/thread messages, listed active school Directors alongside assigned Teachers for Students and Parents with explicit school labels, and made the active child and school unambiguous when a Parent selects among linked children attending different schools.
+  - **Focused Tests**:
+    - [`CommunicationWorkflowTest.php`](file:///d:/EMS/Backend/tests/Feature/Communication/CommunicationWorkflowTest.php): added `test_student_can_message_and_receive_replies_from_own_active_school_director_only` and `test_parent_with_children_in_different_schools_can_message_each_director_and_receive_replies`.
+    - [`notifications-navigation.spec.ts`](file:///d:/EMS/frontend/src/app/features/communication/notifications-navigation.spec.ts): added Vitest coverage for Student → Director compose, multi-school Parent child/school clarity & recipient reloading, and Director inline reply submission.
+- **Actual verification results**:
+  - Laravel Pint (`--test` on all 3 modified PHP files): **PASS (3 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Communication`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`, `tests/Feature/CrossUserWorkflowsAuditTest.php`, `tests/Feature/FullEmsDemoDatasetSeederTest.php`, `tests/Feature/Assessments/AssessmentResultsWorkflowTest.php`, `tests/Feature/Students/StudentOperationsTest.php`): **46 passed (768 assertions)**.
+  - Frontend Vitest (`npx ng test --watch=false`): **16 test files passed (16), 67 tests passed (67)**.
+  - Angular production build (`npx ng build`): **PASS** (`D:\EMS\frontend\dist\ems`, initial total `332.90 kB` raw / `87.89 kB` transfer), and restarted `ems-frontend-1`.
+
+

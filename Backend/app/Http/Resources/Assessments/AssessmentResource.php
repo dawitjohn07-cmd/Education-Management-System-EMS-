@@ -50,11 +50,6 @@ class AssessmentResource extends JsonResource
             'type' => $this->type,
             'description' => $this->description,
             'instructions' => $this->instructions,
-            'attachment' => $this->attachment_storage_path === null ? null : [
-                'original_name' => $this->attachment_original_name,
-                'mime_type' => $this->attachment_mime_type,
-                'size_bytes' => $this->attachment_size_bytes,
-            ],
             'maximum_marks' => $this->maximum_marks,
             'assessment_date' => $this->assessment_date?->toDateString(),
             'submission_deadline' => $this->submission_deadline?->toIso8601String(),
@@ -83,7 +78,11 @@ class AssessmentResource extends JsonResource
                         'middle_name' => $mark->studentEnrollment->student->middle_name,
                         'last_name' => $mark->studentEnrollment->student->last_name,
                     ],
-                    'marks_obtained' => $mark->marks_obtained,
+                    'marks_obtained' => $mark->is_absent ? null : $mark->marks_obtained,
+                    'is_absent' => (bool) $mark->is_absent,
+                    'percentage' => ($mark->is_absent || $mark->marks_obtained === null || (float) $this->maximum_marks <= 0)
+                        ? null
+                        : round(((float) $mark->marks_obtained / (float) $this->maximum_marks) * 100, 2, PHP_ROUND_HALF_UP),
                     'feedback' => $mark->feedback,
                     'changes' => $mark->relationLoaded('changes') ? $mark->changes->map(fn ($change): array => [
                         'id' => $change->id,

@@ -45,7 +45,8 @@ class SaveAssessmentMarksRequest extends FormRequest
                     ->where('section_id', $assessment?->section_id ?? 0)
                     ->where('status', 'active'),
             ],
-            'marks.*.marks_obtained' => ['required', 'numeric', 'min:0', 'max:'.$maximumMarks],
+            'marks.*.marks_obtained' => ['nullable', 'numeric', 'min:0', 'max:'.$maximumMarks],
+            'marks.*.is_absent' => ['sometimes', 'boolean'],
             'marks.*.feedback' => ['nullable', 'string', 'max:2000'],
         ];
     }
@@ -64,6 +65,23 @@ class SaveAssessmentMarksRequest extends FormRequest
 
             if (! is_array($records)) {
                 return;
+            }
+
+            foreach ($records as $index => $record) {
+                if (! is_array($record)) {
+                    continue;
+                }
+
+                $isAbsent = filter_var($record['is_absent'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $rawMarks = $record['marks_obtained'] ?? null;
+                $hasMarks = $rawMarks !== null && $rawMarks !== '';
+
+                if (! $isAbsent && ! $hasMarks) {
+                    $validator->errors()->add(
+                        "marks.{$index}.marks_obtained",
+                        'Enter a numeric score or mark the student as absent.',
+                    );
+                }
             }
 
             $validEnrollmentIds = StudentEnrollment::query()

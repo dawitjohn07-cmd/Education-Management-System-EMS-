@@ -1,4 +1,4 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpEvent, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -42,6 +42,8 @@ export interface StudentIdCardView {
     grade?: string | null;
     school_class?: string | null;
     section?: string | null;
+    has_photo?: boolean;
+    photo_updated_at?: string | null;
   };
   issued_by: { id: number; name: string };
   issued_on: string;
@@ -112,5 +114,22 @@ export class StudentRecordsApiService {
       issued_on: issuedOn,
       expires_on: expiresOn,
     });
+  }
+
+  studentPhoto(studentId: number): Observable<Blob> {
+    return this.http.get(`${this.api}/students/${studentId}/photo`, { responseType: 'blob' });
+  }
+
+  uploadStudentPhoto(
+    studentId: number,
+    file: File,
+  ): Observable<HttpEvent<StudentRecordEnvelope<{ has_photo: boolean; photo_updated_at: string | null }> & { message?: string }>> {
+    const form = new FormData();
+    form.append('photo', file, file.name);
+    return this.http.post<StudentRecordEnvelope<{ has_photo: boolean; photo_updated_at: string | null }> & { message?: string }>(
+      `${this.api}/students/${studentId}/photo`,
+      form,
+      { reportProgress: true, observe: 'events' },
+    );
   }
 }

@@ -172,6 +172,13 @@ class StudentPolicy
         return $this->schoolRoleCanAccess($user, $student, 'record_officer', 'students.id_cards.manage');
     }
 
+    public function uploadPhoto(User $user, Student $student): Response
+    {
+        return $user->hasRole('student') && (int) $student->user_id === (int) $user->id
+            ? Response::allow()
+            : Response::denyAsNotFound();
+    }
+
     public function viewSchoolIdCards(User $user, int $schoolId): Response
     {
         return $this->schoolIdCardAccessResponse($user, $schoolId);

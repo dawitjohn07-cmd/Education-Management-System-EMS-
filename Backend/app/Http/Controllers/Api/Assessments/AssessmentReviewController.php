@@ -193,8 +193,11 @@ class AssessmentReviewController extends Controller
             ])->save();
 
             if ($validated['decision'] === 'approved') {
-                $oldMarks = $mark->marks_obtained;
-                $mark->forceFill(['marks_obtained' => $lockedCorrection->requested_marks])->save();
+                $oldMarks = $mark->is_absent ? null : $mark->marks_obtained;
+                $mark->forceFill([
+                    'marks_obtained' => $lockedCorrection->requested_marks,
+                    'is_absent' => false,
+                ])->save();
                 $mark->changes()->create([
                     'changed_by' => $user->id,
                     'correction_id' => $lockedCorrection->id,

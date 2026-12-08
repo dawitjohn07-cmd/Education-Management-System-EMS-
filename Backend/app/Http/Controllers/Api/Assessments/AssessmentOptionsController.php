@@ -131,12 +131,8 @@ class AssessmentOptionsController extends Controller
     {
         return [
             'Quiz',
-            'Assignment',
             'Test',
-            'Midterm examination',
-            'Final examination',
-            'Project',
-            'Practical examination',
+            'Exam',
         ];
     }
 }

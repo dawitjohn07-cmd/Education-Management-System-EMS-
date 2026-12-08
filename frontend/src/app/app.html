@@ -21,9 +21,12 @@
           <section class="drawer-group">
             <h2>{{ group.label }}</h2>
             @for (item of group.items; track item.path) {
-              <a class="drawer-link" [routerLink]="item.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="mobileNavigationOpen.set(false)" [attr.aria-label]="item.title + ': ' + item.hint">
+              <a class="drawer-link" [routerLink]="item.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="mobileNavigationOpen.set(false)" [attr.aria-label]="item.title + ': ' + item.hint + (badgeCount(item.badgeKey) > 0 ? ' (' + badgeCount(item.badgeKey) + ' unread)' : '')">
                 <span class="drawer-link-tile" [attr.data-tone]="item.tone" aria-hidden="true"><svg class="drawer-link-icon" viewBox="0 0 24 24"><path [attr.d]="item.icon" /></svg></span>
                 <span class="drawer-link-label">{{ item.title }}</span>
+                @if (badgeCount(item.badgeKey) > 0) {
+                  <span class="nav-unread-badge" aria-hidden="true">{{ badgeCount(item.badgeKey) > 99 ? '99+' : badgeCount(item.badgeKey) }}</span>
+                }
               </a>
             }
           </section>

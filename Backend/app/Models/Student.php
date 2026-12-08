@@ -98,7 +98,10 @@ class Student extends Model
 
     protected function casts(): array
     {
-        return ['date_of_birth' => 'date'];
+        return [
+            'date_of_birth' => 'date',
+            'photo_updated_at' => 'datetime',
+        ];
     }
 
     /** @return BelongsTo<User, $this> */

@@ -267,7 +267,7 @@ class RegionalReportingController extends Controller
             $output = fopen('php://output', 'w');
             fputcsv($output, ['Scope', 'School', 'Subject', 'Represented students with published marks', 'Represented schools', 'Average percentage']);
             foreach ($report['regional_subjects'] as $subject) {
-                fputcsv($output, ['Region', '', $subject['subject_name'], $subject['student_count'], $subject['represented_school_count'], $subject['average_percent']]);
+                fputcsv($output, ['Region', '', $subject['subject_name'], $subject['student_count'], $subject['represented_school_count'], number_format((float) $subject['average_percent'], 2, '.', '')]);
             }
             fputcsv($output, ['Region', '', 'Enrollment snapshot at period end', $report['enrollment']['total'], '', '']);
             foreach ($report['enrollment']['schools'] as $school) {
@@ -275,7 +275,7 @@ class RegionalReportingController extends Controller
             }
             foreach ($report['schools'] as $school) {
                 foreach ($school['subjects'] as $subject) {
-                    fputcsv($output, ['School', $school['school_name'], $subject['subject_name'], $subject['student_count'], 1, $subject['average_percent']]);
+                    fputcsv($output, ['School', $school['school_name'], $subject['subject_name'], $subject['student_count'], 1, number_format((float) $subject['average_percent'], 2, '.', '')]);
                 }
             }
             fclose($output);
@@ -314,7 +314,11 @@ class RegionalReportingController extends Controller
             ->whereColumn('enrollments.school_class_id', 'assessments.school_class_id')
             ->whereColumn('enrollments.section_id', 'assessments.section_id')
             ->where('regional_subjects.status', 'active')
-            ->where('batches.status', 'published')->whereNull('assessments.deleted_at')
+            ->where('batches.status', 'published')
+            ->where('marks.is_absent', false)
+            ->whereNotNull('marks.marks_obtained')
+            ->where('assessments.maximum_marks', '>', 0)
+            ->whereNull('assessments.deleted_at')
             ->select(['enrollments.student_id', 'mappings.school_id', 'regional_subjects.id as regional_subject_id',
                 'regional_subjects.name as subject_name', 'regional_subjects.code as subject_code'])
             ->selectRaw('SUM(marks.marks_obtained) as points, SUM(assessments.maximum_marks) as maximum_points')
@@ -348,7 +352,7 @@ class RegionalReportingController extends Controller
                 $representedSchoolsBySubject[$item['regional_subject_id']][$item['school_id']] = true;
                 $subjects[] = ['regional_subject_id' => $item['regional_subject_id'], 'subject_name' => $item['subject_name'],
                     'subject_code' => $item['subject_code'], 'student_count' => count($item['students']),
-                    'average_percent' => round(array_sum($item['students']) / count($item['students']), 2)];
+                    'average_percent' => round(array_sum($item['students']) / count($item['students']), 2, PHP_ROUND_HALF_UP)];
             }
             $schools[] = ['school_id' => (int) $mapping->school_id, 'school_name' => $mapping->school->name, 'subjects' => $subjects];
         }
@@ -364,7 +368,7 @@ class RegionalReportingController extends Controller
             $regional[] = ['regional_subject_id' => $subject['regional_subject_id'], 'subject_name' => $subject['subject_name'],
                 'subject_code' => $subject['subject_code'], 'student_count' => count($subject['percentages']),
                 'represented_school_count' => count($representedSchoolsBySubject[$subject['regional_subject_id']] ?? []),
-                'average_percent' => round(array_sum($subject['percentages']) / count($subject['percentages']), 2)];
+                'average_percent' => round(array_sum($subject['percentages']) / count($subject['percentages']), 2, PHP_ROUND_HALF_UP)];
         }
 
         $mappedSchoolIds = $mappings->pluck('school_id')->unique()->values();

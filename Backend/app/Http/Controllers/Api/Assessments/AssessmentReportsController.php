@@ -121,6 +121,8 @@ class AssessmentReportsController extends Controller
             ->whereColumn('enrollments.school_class_id', 'assessments.school_class_id')
             ->whereColumn('enrollments.section_id', 'assessments.section_id')
             ->where('batches.status', 'published')
+            ->where('marks.is_absent', false)
+            ->whereNotNull('marks.marks_obtained')
             ->whereNull('assessments.deleted_at')
             ->whereNull('students.deleted_at')
             ->when(isset($filters['term_id']), fn ($query) => $query->where('assessments.term_id', $filters['term_id']))
@@ -145,7 +147,7 @@ class AssessmentReportsController extends Controller
             fputcsv($output, ['Registration number', 'Student', 'Subject', 'Marks', 'Maximum', 'Percentage', 'Grade']);
             foreach ($rows as $row) {
                 $maximum = (float) $row->maximum_marks;
-                $percentage = $maximum > 0 ? round(((float) $row->marks_obtained / $maximum) * 100, 2) : null;
+                $percentage = $maximum > 0 ? round(((float) $row->marks_obtained / $maximum) * 100, 2, PHP_ROUND_HALF_UP) : null;
                 $grade = $percentage === null ? null : $scale?->items->first(fn ($item): bool => $percentage >= (float) $item->minimum_percent && $percentage <= (float) $item->maximum_percent,
                 )?->grade;
                 fputcsv($output, [
@@ -154,7 +156,7 @@ class AssessmentReportsController extends Controller
                     $row->subject_name,
                     number_format((float) $row->marks_obtained, 2, '.', ''),
                     number_format($maximum, 2, '.', ''),
-                    $percentage,
+                    $percentage === null ? null : number_format($percentage, 2, '.', ''),
                     $grade,
                 ]);
             }

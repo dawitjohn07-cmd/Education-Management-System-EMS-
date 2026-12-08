@@ -1,6 +1,6 @@
 import { DatePipe } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, inject, signal } from '@angular/core';
+import { HttpErrorResponse, HttpEventType } from '@angular/common/http';
+import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { forkJoin } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
@@ -94,9 +94,13 @@ import {
                     <span class="id-card-status" [attr.data-state]="validityState(card)">{{ validityLabel(card) }}</span>
                   </header>
                   <div class="id-card-body">
-                    <div class="id-card-photo" role="img" [attr.aria-label]="'Photo placeholder for ' + fullName(card)">
-                      <span class="id-card-photo-initials" aria-hidden="true">{{ studentInitials(card) }}</span>
-                      <span class="id-card-photo-caption" aria-hidden="true">Photo</span>
+                    <div class="id-card-photo" [class.has-photo]="photoUrlFor(card.student.id) !== null" role="img" [attr.aria-label]="photoUrlFor(card.student.id) ? ('Photo of ' + fullName(card)) : ('Photo placeholder for ' + fullName(card))">
+                      @if (photoUrlFor(card.student.id); as photoUrl) {
+                        <img class="id-card-photo-img" [src]="photoUrl" [alt]="'Photo of ' + fullName(card)">
+                      } @else {
+                        <span class="id-card-photo-initials" aria-hidden="true">{{ studentInitials(card) }}</span>
+                        <span class="id-card-photo-caption" aria-hidden="true">Photo</span>
+                      }
                     </div>
                     <div class="id-card-identity">
                       <h3 class="id-card-name">{{ fullName(card) }}</h3>
@@ -169,6 +173,7 @@ import {
           <div class="panel-heading"><div><p class="eyebrow">Issued by the school</p><h2>Student ID card</h2></div></div>
           @if (idCardError()) { <div class="notice error" role="alert">{{ idCardError() }}</div> }
           @if (idCardNotice()) { <div class="notice success" role="status">{{ idCardNotice() }}</div> }
+          @if (photoUploading()) { <p class="help photo-progress" role="status">Uploading photo… {{ photoProgress() !== null ? photoProgress() + '%' : '' }}</p> }
           @if (idCard(); as card) {
             <article class="school-id-card" aria-label="Student ID card">
               <header class="id-card-header">
@@ -182,9 +187,46 @@ import {
                 <span class="id-card-status" [attr.data-state]="validityState(card)">{{ validityLabel(card) }}</span>
               </header>
               <div class="id-card-body">
-                <div class="id-card-photo" role="img" [attr.aria-label]="'Photo placeholder for ' + fullName(card)">
-                  <span class="id-card-photo-initials" aria-hidden="true">{{ studentInitials(card) }}</span>
-                  <span class="id-card-photo-caption" aria-hidden="true">Photo</span>
+                <div class="id-card-photo-slot">
+                  <div
+                    class="id-card-photo"
+                    [class.has-photo]="photoUrlFor(card.student.id) !== null"
+                    [class.interactive]="canUploadOwnPhoto(card)"
+                    role="img"
+                    [attr.aria-label]="photoUrlFor(card.student.id) ? ('Photo of ' + fullName(card)) : ('Photo placeholder for ' + fullName(card))"
+                    (click)="openPhotoChooser(card, $event)">
+                    @if (photoUrlFor(card.student.id); as photoUrl) {
+                      <img class="id-card-photo-img" [src]="photoUrl" [alt]="'Photo of ' + fullName(card)">
+                    } @else {
+                      <span class="id-card-photo-initials" aria-hidden="true">{{ studentInitials(card) }}</span>
+                      <span class="id-card-photo-caption" aria-hidden="true">Photo</span>
+                    }
+                    @if (canUploadOwnPhoto(card)) {
+                      <input
+                        #studentPhotoInput
+                        class="id-card-photo-input"
+                        type="file"
+                        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                        [disabled]="photoUploading()"
+                        (change)="onStudentPhotoSelected(card, $event, studentPhotoInput)"
+                        aria-label="Upload student photo file">
+                    }
+                  </div>
+                  @if (canUploadOwnPhoto(card)) {
+                    <button
+                      type="button"
+                      class="id-card-photo-trigger"
+                      [class.is-uploading]="photoUploading()"
+                      [disabled]="busy() || photoUploading()"
+                      (click)="openPhotoChooser(card, $event)"
+                      [attr.aria-label]="photoUploading() ? 'Uploading student photo' : (card.student.has_photo ? 'Replace student photo' : 'Upload student photo')"
+                      [attr.title]="card.student.has_photo ? 'Replace student photo (JPG, PNG, or WEBP up to 5 MB)' : 'Upload student photo (JPG, PNG, or WEBP up to 5 MB)'">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                        <circle cx="12" cy="13" r="4"></circle>
+                      </svg>
+                    </button>
+                  }
                 </div>
                 <div class="id-card-identity">
                   <h3 class="id-card-name">{{ fullName(card) }}</h3>
@@ -225,6 +267,7 @@ export class StudentRecordsComponent {
   private readonly assessmentApi = inject(AssessmentApiService);
   private readonly studentApi = inject(StudentApiService);
   private readonly recordsApi = inject(StudentRecordsApiService);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly user = computed(() => this.auth.currentUser());
   readonly schools = computed(() => this.user()?.schools ?? []);
@@ -254,6 +297,9 @@ export class StudentRecordsComponent {
   readonly docNotice = signal<string | null>(null);
   readonly idCardError = signal<string | null>(null);
   readonly idCardNotice = signal<string | null>(null);
+  readonly photoUploading = signal(false);
+  readonly photoProgress = signal<number | null>(null);
+  readonly photoUrls = signal<Record<number, string>>({});
   readonly bulkIssueError = signal<string | null>(null);
   readonly bulkIssueNotice = signal<string | null>(null);
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
@@ -268,6 +314,7 @@ export class StudentRecordsComponent {
   expiresOn = '';
 
   constructor() {
+    this.destroyRef.onDestroy(() => this.revokeAllPhotos());
     if (this.isSchoolStaff()) {
       this.selectedSchoolId = this.schools()[0]?.id ?? null;
       this.loadStudents();
@@ -348,7 +395,11 @@ export class StudentRecordsComponent {
     }).subscribe({
       next: (response) => {
         this.documents.set(response.documents.data);
-        this.idCard.set(response.idCard.data);
+        const card = response.idCard.data;
+        this.idCard.set(card);
+        if (card?.student.has_photo) {
+          this.loadStudentPhoto(card.student.id);
+        }
         this.busy.set(false);
       },
       error: (error: unknown) => this.fail(error),
@@ -587,6 +638,11 @@ export class StudentRecordsComponent {
         this.bulkCardLastPage.set(response.meta.last_page);
         this.bulkCardTotal.set(response.meta.total);
         this.bulkCardLoading.set(false);
+        for (const card of response.data) {
+          if (card.student.has_photo) {
+            this.loadStudentPhoto(card.student.id);
+          }
+        }
       },
       error: (error: unknown) => {
         this.bulkCardLoading.set(false);
@@ -652,6 +708,115 @@ export class StudentRecordsComponent {
     this.documents.set([]);
     this.idCard.set(null);
     this.selectedFile.set(null);
+    this.photoUploading.set(false);
+    this.photoProgress.set(null);
+    this.revokeAllPhotos();
+  }
+
+  canUploadOwnPhoto(card: StudentIdCardView): boolean {
+    if (!this.isStudent()) return false;
+    const loadedStudentId = this.students()[0]?.id ?? this.selectedStudentId;
+    return loadedStudentId !== null && card.student.id === loadedStudentId;
+  }
+
+  photoUrlFor(studentId: number): string | null {
+    return this.photoUrls()[studentId] ?? null;
+  }
+
+  openPhotoChooser(card: StudentIdCardView, event: Event): void {
+    if (!this.canUploadOwnPhoto(card) || this.busy() || this.photoUploading()) return;
+    const target = event.currentTarget;
+    const slot = target instanceof HTMLElement ? target.closest('.id-card-photo-slot') : null;
+    slot?.querySelector<HTMLInputElement>('.id-card-photo-input')?.click();
+  }
+
+  onStudentPhotoSelected(card: StudentIdCardView, event: Event, input?: HTMLInputElement): void {
+    if (!this.canUploadOwnPhoto(card)) return;
+    const target = event.target;
+    const file = target instanceof HTMLInputElement ? target.files?.[0] ?? null : null;
+    if (!file) return;
+
+    this.idCardError.set(null);
+    this.idCardNotice.set(null);
+
+    const extension = file.name.split('.').pop()?.toLocaleLowerCase() ?? '';
+    const allowedMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    const allowedExtensions = new Set(['jpg', 'jpeg', 'png', 'webp']);
+    if (!allowedExtensions.has(extension) || (file.type && !allowedMimeTypes.has(file.type))) {
+      this.idCardError.set('Choose a JPG, PNG, or WEBP photo.');
+      if (input) input.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      this.idCardError.set('The photo must be 5 MB or smaller.');
+      if (input) input.value = '';
+      return;
+    }
+
+    this.photoUploading.set(true);
+    this.photoProgress.set(0);
+    this.recordsApi.uploadStudentPhoto(card.student.id, file).subscribe({
+      next: (httpEvent) => {
+        if (httpEvent.type === HttpEventType.UploadProgress) {
+          if (httpEvent.total && httpEvent.total > 0) {
+            this.photoProgress.set(Math.min(100, Math.round((100 * httpEvent.loaded) / httpEvent.total)));
+          }
+          return;
+        }
+        if (httpEvent.type === HttpEventType.Response) {
+          this.photoUploading.set(false);
+          this.photoProgress.set(null);
+          if (input) input.value = '';
+          this.setPhotoObjectUrl(card.student.id, URL.createObjectURL(file));
+          this.idCard.update((current) => current && current.student.id === card.student.id
+            ? {
+                ...current,
+                student: {
+                  ...current.student,
+                  has_photo: true,
+                  photo_updated_at: httpEvent.body?.data?.photo_updated_at ?? current.student.photo_updated_at ?? null,
+                },
+              }
+            : current);
+          const message = httpEvent.body?.message ?? 'Student photo updated.';
+          this.idCardNotice.set(message);
+          this.notice.set(message);
+          this.loadStudentPhoto(card.student.id);
+        }
+      },
+      error: (error: unknown) => {
+        this.photoUploading.set(false);
+        this.photoProgress.set(null);
+        if (input) input.value = '';
+        this.idCardError.set(this.errorMessage(error));
+      },
+    });
+  }
+
+  private loadStudentPhoto(studentId: number): void {
+    this.recordsApi.studentPhoto(studentId).subscribe({
+      next: (blob) => {
+        this.setPhotoObjectUrl(studentId, URL.createObjectURL(blob));
+      },
+      error: () => {
+        // Keep initials placeholder if photo cannot be loaded
+      },
+    });
+  }
+
+  private setPhotoObjectUrl(studentId: number, objectUrl: string): void {
+    const previous = this.photoUrls()[studentId];
+    if (previous && previous !== objectUrl) {
+      URL.revokeObjectURL(previous);
+    }
+    this.photoUrls.update((urls) => ({ ...urls, [studentId]: objectUrl }));
+  }
+
+  private revokeAllPhotos(): void {
+    for (const url of Object.values(this.photoUrls())) {
+      URL.revokeObjectURL(url);
+    }
+    this.photoUrls.set({});
   }
 
   private hasRole(role: string): boolean {

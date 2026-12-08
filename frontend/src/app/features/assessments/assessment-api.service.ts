@@ -1,4 +1,4 @@
-import { HttpClient, HttpEvent, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -28,27 +28,12 @@ export class AssessmentApiService {
     return this.http.get<PaginatedEnvelope<AssessmentRecord>>(`${this.api}/assessments`, { params });
   }
 
-  create(payload: Record<string, unknown> | FormData): Observable<ApiEnvelope<AssessmentRecord>> {
+  create(payload: Record<string, unknown>): Observable<ApiEnvelope<AssessmentRecord>> {
     return this.http.post<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments`, payload);
-  }
-
-  createWithProgress(payload: FormData): Observable<HttpEvent<ApiEnvelope<AssessmentRecord>>> {
-    return this.http.post<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments`, payload, {
-      reportProgress: true,
-      observe: 'events',
-    });
   }
 
   update(id: number, payload: Record<string, unknown>): Observable<ApiEnvelope<AssessmentRecord>> {
     return this.http.put<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}`, payload);
-  }
-
-  updateWithProgress(id: number, payload: FormData): Observable<HttpEvent<ApiEnvelope<AssessmentRecord>>> {
-    payload.set('_method', 'PUT');
-    return this.http.post<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}`, payload, {
-      reportProgress: true,
-      observe: 'events',
-    });
   }
 
   delete(id: number): Observable<{ message: string }> {
@@ -57,10 +42,6 @@ export class AssessmentApiService {
 
   assessment(id: number): Observable<ApiEnvelope<AssessmentRecord>> {
     return this.http.get<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}`);
-  }
-
-  downloadAttachment(id: number): Observable<Blob> {
-    return this.http.get(`${this.api}/assessments/${id}/attachment`, { responseType: 'blob' });
   }
 
   activate(id: number): Observable<ApiEnvelope<AssessmentRecord>> {
@@ -77,7 +58,7 @@ export class AssessmentApiService {
 
   saveMarks(
     id: number,
-    marks: Array<{ student_enrollment_id: number; marks_obtained: number; feedback: string | null }>,
+    marks: Array<{ student_enrollment_id: number; marks_obtained: number | null; is_absent?: boolean; feedback: string | null }>,
   ): Observable<ApiEnvelope<AssessmentRecord>> {
     return this.http.put<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}/marks`, { marks });
   }
@@ -107,8 +88,26 @@ export class AssessmentApiService {
     return this.http.post<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}/publish`, {});
   }
 
-  children(): Observable<ApiEnvelope<Array<{ id: number; registration_number: string; first_name: string; middle_name: string; last_name: string }>>> {
-    return this.http.get<ApiEnvelope<Array<{ id: number; registration_number: string; first_name: string; middle_name: string; last_name: string }>>>(`${this.api}/results/children`);
+  children(): Observable<ApiEnvelope<Array<{
+    id: number;
+    school_id?: number;
+    registration_number: string;
+    first_name: string;
+    middle_name: string;
+    last_name: string;
+    status?: string;
+    school?: { id: number; name: string } | null;
+  }>>> {
+    return this.http.get<ApiEnvelope<Array<{
+      id: number;
+      school_id?: number;
+      registration_number: string;
+      first_name: string;
+      middle_name: string;
+      last_name: string;
+      status?: string;
+      school?: { id: number; name: string } | null;
+    }>>>(`${this.api}/results/children`);
   }
 
   results(studentId: number): Observable<ApiEnvelope<StudentResults>> {

@@ -198,6 +198,8 @@ describe('Record Officer school-scoped workspaces', () => {
     expect(router.serializeUrl(guardResult as UrlTree)).toBe('/workspace');
 
     const http = TestBed.inject(HttpClient) as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn> };
+    http.get.mockClear();
+    http.post.mockClear();
     const attendanceFixture = TestBed.createComponent(AttendanceWorkspaceComponent);
     attendanceFixture.detectChanges();
     expect(http.get).not.toHaveBeenCalled();
@@ -988,5 +990,167 @@ describe('separate student and parent registration workflows', () => {
     fixture.componentInstance.register();
     fixture.detectChanges();
     expect(regPanel?.textContent).toContain('Choose a grade level and section before registering the student.');
+  });
+
+  it('loads all authorized students across pages for a director without forcing current-year filter', async () => {
+    const directorAuth = {
+      currentUser: signal({
+        id: 532,
+        name: 'Dawit Director',
+        email: 'dawityohans2026@gmail.com',
+        email_verified: true,
+        must_change_password: false,
+        roles: ['director'],
+        schools: [{ id: 5, name: 'Menelik' }],
+      }),
+    };
+    const setupOptions: AcademicOptions = {
+      school: { id: 5, name: 'Menelik' },
+      academic_years: [
+        { id: 53, name: '2026-2027', is_current: true, status: 'active' },
+        { id: 242, name: '2027-2028', is_current: false, status: 'active' },
+      ],
+      grade_levels: [{ id: 56, name: 'Grade 6', sequence: 6 }],
+      subjects: [],
+      class_subjects: [],
+      teachers: [],
+      classes: [
+        {
+          id: 56,
+          name: 'Class 6',
+          grade_level_id: 56,
+          academic_year_id: 53,
+          grade_level: { id: 56, name: 'Grade 6', sequence: 6 },
+          academic_year: { id: 53, name: '2026-2027' },
+          sections: [{ id: 71, name: 'B', capacity: 40 }],
+        },
+      ],
+    };
+    const makeStudent = (id: number, firstName: string): StudentView => ({
+      id,
+      user_id: null,
+      school_id: 5,
+      registration_number: `REG-${id}`,
+      first_name: firstName,
+      middle_name: null,
+      last_name: 'Student',
+      date_of_birth: null,
+      gender: null,
+      status: 'active',
+      enrollments: [],
+    });
+
+    const api = {
+      academicOptions: vi.fn(() => of({ data: setupOptions })),
+      list: vi.fn((params: { page?: number; per_page?: number; status?: string }) => {
+        if (params.status === 'graduated') {
+          return of({
+            data: [makeStudent(99, 'Graduated')],
+            meta: { current_page: 1, last_page: 1, per_page: params.per_page ?? 25, total: 1, from: 1, to: 1 },
+          });
+        }
+        if (params.page === 2) {
+          return of({
+            data: [makeStudent(26, 'PageTwoStudent')],
+            meta: { current_page: 2, last_page: 2, per_page: 25, total: 26, from: 26, to: 26 },
+          });
+        }
+        return of({
+          data: Array.from({ length: 25 }, (_, idx) => makeStudent(idx + 1, `Student${idx + 1}`)),
+          meta: { current_page: 1, last_page: 2, per_page: 25, total: 26, from: 1, to: 25 },
+        });
+      }),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [StudentOperationsComponent],
+      providers: [
+        { provide: StudentApiService, useValue: api },
+        { provide: AssessmentApiService, useValue: { options: vi.fn(() => of({ data: { assignments: [], assessment_types: [] } })) } },
+        { provide: AuthService, useValue: directorAuth },
+        provideRouter([]),
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(StudentOperationsComponent);
+    fixture.detectChanges();
+
+    // Initial load fetches page 1 with academic_year_id omitted so all years/statuses are included
+    expect(api.list).toHaveBeenCalledWith(expect.objectContaining({
+      school_id: 5,
+      academic_year_id: undefined,
+      page: 1,
+      per_page: 25,
+    }));
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Showing 1–25 of 26 students');
+    expect(text).toContain('Page 1 of 2');
+
+    // Navigate to page 2
+    const nextButton = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
+      .find((button) => button.textContent?.trim() === 'Next');
+    expect(nextButton?.disabled).toBe(false);
+    nextButton?.click();
+    fixture.detectChanges();
+
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({
+      school_id: 5,
+      page: 2,
+      per_page: 25,
+    }));
+    expect(fixture.nativeElement.textContent).toContain('PageTwoStudent');
+    expect(fixture.nativeElement.textContent).toContain('Showing 26–26 of 26 students');
+    expect(fixture.nativeElement.textContent).toContain('Page 2 of 2');
+
+    // Applying a filter resets back to page 1
+    fixture.componentInstance.filters.status = 'graduated';
+    fixture.componentInstance.loadStudents(1);
+    fixture.detectChanges();
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({
+      status: 'graduated',
+      page: 1,
+    }));
+    expect(fixture.nativeElement.textContent).toContain('Graduated');
+  });
+
+  it('defaults multi-school director to all authorized schools', async () => {
+    const multiSchoolDirectorAuth = {
+      currentUser: signal({
+        id: 600,
+        name: 'Multi School Director',
+        email: 'multi.director@example.test',
+        email_verified: true,
+        must_change_password: false,
+        roles: ['director'],
+        schools: [{ id: 5, name: 'Menelik' }, { id: 6, name: 'Tikur Anbessa' }],
+      }),
+    };
+    const api = {
+      academicOptions: vi.fn(),
+      list: vi.fn(() => of({
+        data: [],
+        meta: { current_page: 1, last_page: 1, per_page: 25, total: 0, from: null, to: null },
+      })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [StudentOperationsComponent],
+      providers: [
+        { provide: StudentApiService, useValue: api },
+        { provide: AssessmentApiService, useValue: { options: vi.fn(() => of({ data: { assignments: [], assessment_types: [] } })) } },
+        { provide: AuthService, useValue: multiSchoolDirectorAuth },
+        provideRouter([]),
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(StudentOperationsComponent);
+    fixture.detectChanges();
+
+    expect(api.academicOptions).not.toHaveBeenCalled();
+    expect(api.list).toHaveBeenCalledWith(expect.objectContaining({
+      school_id: undefined,
+      page: 1,
+      per_page: 25,
+    }));
   });
 });

@@ -1,7 +1,8 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { AuthService } from './core/auth/auth.service';
+import { CommunicationApiService } from './features/communication/communication-api.service';
 
 type NavTone = 'emerald' | 'blue' | 'violet' | 'amber' | 'rose' | 'teal';
 
@@ -14,6 +15,7 @@ interface AppMenuItem {
   icon: string;
   tone: NavTone;
   roles: readonly string[];
+  badgeKey?: 'messages' | 'notifications';
 }
 
 interface AppMenuGroup {
@@ -22,7 +24,9 @@ interface AppMenuGroup {
 }
 
 const appMenuItems: AppMenuItem[] = [
-  { title: 'Accounts & access', path: '/admin/accounts', group: 'Administration', hint: 'Staff roles and scope', mark: 'A', icon: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3zM9 12l2 2 4-4', tone: 'emerald', roles: ['system_admin'] },
+  { title: 'Accounts & Access', path: '/admin/accounts', group: 'Administration', hint: 'Staff roles and scope', mark: 'A', icon: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3zM9 12l2 2 4-4', tone: 'emerald', roles: ['system_admin'] },
+  { title: 'Create Account', path: '/admin/accounts/create', group: 'Administration', hint: 'Add authorized staff account', mark: 'C', icon: 'M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8M19 8v6M16 11h6', tone: 'teal', roles: ['system_admin'] },
+  { title: 'Audit Log', path: '/admin/audit-log', group: 'Administration', hint: 'Immutable account activity', mark: 'L', icon: 'M9 12h6M9 16h6M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z', tone: 'blue', roles: ['system_admin'] },
   { title: 'Regional reporting', path: '/regional-reporting', group: 'Reports', hint: 'Periods, mappings and summaries', mark: 'R', icon: 'M12 21a9 9 0 100-18 9 9 0 000 18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18', tone: 'blue', roles: ['education_officer', 'director'] },
   { title: 'Assessments & results', path: '/assessments', group: 'Learning', hint: 'Assessment work and results', mark: 'G', icon: 'M9 4h6v3H9zM7 5H6a1 1 0 00-1 1v14a1 1 0 001 1h12a1 1 0 001-1V6a1 1 0 00-1-1h-1M9 12h6M9 16h4', tone: 'emerald', roles: ['teacher', 'director', 'record_officer', 'education_officer', 'student', 'parent'] },
   { title: 'Attendance', path: '/attendance', group: 'Learning', hint: 'Sessions, history and review', mark: 'T', icon: 'M5 12.5l4.5 4.5L19 7.5', tone: 'blue', roles: ['teacher', 'director', 'education_officer', 'student', 'parent'] },
@@ -36,7 +40,8 @@ const appMenuItems: AppMenuItem[] = [
   { title: 'Promotions & transfers', path: '/student-mobility', group: 'Students', hint: 'Student progression and mobility', mark: 'M', icon: 'M17 3l4 4-4 4M21 7H8a4 4 0 00-4 4M7 21l-4-4 4-4M3 17h13a4 4 0 004-4', tone: 'violet', roles: ['record_officer', 'director'] },
   { title: 'Documents & ID cards', path: '/student-records', group: 'Students', hint: 'Protected records and identification', mark: 'D', icon: 'M3 6h18v12H3zM3 10h18M7 15h4', tone: 'teal', roles: ['record_officer', 'director', 'student', 'parent'] },
   { title: 'Provisional rankings', path: '/rankings', group: 'Reports', hint: 'Staff-only results preview', mark: 'P', icon: 'M12 14a5 5 0 100-10 5 5 0 000 10zM8.5 13.5L7 21l5-3 5 3-1.5-7.5', tone: 'amber', roles: ['record_officer', 'director'] },
-  { title: 'Messages & announcements', path: '/communication', group: 'Community', hint: 'School communication', mark: 'M', icon: 'M4 5h16v11H9l-5 4V5z', tone: 'amber', roles: ['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] },
+  { title: 'Messages', path: '/communication', group: 'Community', hint: 'Messages and announcements', mark: 'M', icon: 'M4 5h16v11H9l-5 4V5z', tone: 'amber', badgeKey: 'messages', roles: ['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] },
+  { title: 'Notifications', path: '/notifications', group: 'Community', hint: 'System alerts and updates', mark: 'N', icon: 'M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0', tone: 'rose', badgeKey: 'notifications', roles: ['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] },
   { title: 'My profile', path: '/account/profile', group: 'Account', hint: 'Personal details and password', mark: 'U', icon: 'M20 21v-1a5 5 0 00-5-5H9a5 5 0 00-5 5v1M12 11a4 4 0 100-8 4 4 0 000 8', tone: 'violet', roles: ['system_admin', 'teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] },
 ];
 
@@ -51,10 +56,13 @@ export class App {
   readonly schoolIconPath = 'M3 9l9-5 9 5-9 5-9-5zM7 11.5V16c0 1.5 2.2 3 5 3s5-1.5 5-3v-4.5';
   readonly logoutIconPath = 'M9 4H5a1 1 0 00-1 1v14a1 1 0 001 1h4M16 8l4 4-4 4M20 12H9';
   private readonly auth = inject(AuthService);
+  private readonly communicationApi = inject(CommunicationApiService);
   private readonly router = inject(Router);
   private readonly currentPath = signal(this.router.url);
   readonly currentUser = this.auth.currentUser;
   readonly mobileNavigationOpen = signal(false);
+  readonly unreadMessagesCount = this.communicationApi.unreadMessagesCount;
+  readonly unreadNotificationsCount = this.communicationApi.unreadNotificationsCount;
   readonly pageTitle = computed(() => {
     const path = this.currentPath().split('?')[0].replace(/\/$/, '') || '/';
     const item = [...appMenuItems].sort((left, right) => right.path.length - left.path.length)
@@ -77,6 +85,21 @@ export class App {
     this.router.events.pipe(filter((event) => event instanceof NavigationEnd)).subscribe((event) => {
       this.currentPath.set(event.urlAfterRedirects);
     });
+    effect(() => {
+      const user = this.currentUser();
+      this.currentPath();
+      if (!this.showNavigation() || !user || user.roles.includes('system_admin')) {
+        this.communicationApi.resetUnreadCounts();
+        return;
+      }
+      this.communicationApi.refreshUnreadCounts().subscribe({ error: () => {} });
+    });
+  }
+
+  badgeCount(badgeKey?: 'messages' | 'notifications'): number {
+    if (badgeKey === 'messages') return this.unreadMessagesCount();
+    if (badgeKey === 'notifications') return this.unreadNotificationsCount();
+    return 0;
   }
 
   initials(name: string): string {

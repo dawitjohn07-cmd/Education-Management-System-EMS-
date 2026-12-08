@@ -1,10 +1,7 @@
-export interface AssessmentAttachment {
-  original_name: string;
-  mime_type: string;
-  size_bytes: number;
-}
-
 export interface AssessmentProgress {
+  entered?: number;
+  absent?: number;
+  missing?: number;
   graded: number;
   total: number;
 }
@@ -54,7 +51,9 @@ export interface AssessmentMark {
     middle_name: string | null;
     last_name: string;
   };
-  marks_obtained: string | number;
+  marks_obtained: string | number | null;
+  is_absent?: boolean;
+  percentage?: number | null;
   feedback: string | null;
   changes?: Array<{
     id?: number;
@@ -85,7 +84,6 @@ export interface AssessmentRecord {
   type: string;
   description?: string | null;
   instructions?: string | null;
-  attachment?: AssessmentAttachment | null;
   maximum_marks: string;
   assessment_date: string | null;
   submission_deadline?: string | null;
@@ -115,7 +113,7 @@ export interface AssessmentRecord {
 export interface AssessmentRosterEntry {
   student_enrollment_id: number;
   student: AssessmentMark['student'];
-  mark: { id: number; marks_obtained: string; feedback: string | null } | null;
+  mark: { id: number; marks_obtained: string | null; is_absent?: boolean; feedback: string | null } | null;
 }
 
 export interface StudentResults {
@@ -128,10 +126,11 @@ export interface StudentResults {
     title: string;
     assessment_date: string | null;
     subject: { id: number; name: string; code: string | null };
-    marks_obtained: string;
+    marks_obtained: string | null;
+    is_absent?: boolean;
     maximum_marks: string;
+    percentage?: number | null;
     feedback: string | null;
-    attachment?: AssessmentAttachment | null;
   }>;
   subject_results: Array<{
     school_id: number;
@@ -142,7 +141,8 @@ export interface StudentResults {
     term: string | null;
     subject_id: number;
     subject: string;
-    marks_obtained: string;
+    marks_obtained: string | null;
+    is_absent?: boolean;
     maximum_marks: string;
     percentage: number | null;
     grade: string | null;

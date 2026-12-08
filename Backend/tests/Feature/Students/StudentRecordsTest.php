@@ -5,6 +5,7 @@ namespace Tests\Feature\Students;
 use App\Models\Student;
 use App\Models\StudentDocument;
 use App\Models\StudentIdCard;
+use App\Models\StudentParent;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -232,5 +233,180 @@ class StudentRecordsTest extends TestCase
             ->assertJsonValidationErrors('expires_on');
 
         $this->assertSame($cardCount, StudentIdCard::query()->count());
+    }
+
+    public function test_student_can_upload_and_replace_private_id_card_photo_visible_only_to_authorized_card_viewers(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+
+        $studentUser = User::factory()->create();
+        $this->assignRole($studentUser, 'student', 'Student');
+        $scenario['student']->forceFill(['user_id' => $studentUser->id])->save();
+
+        $parentUser = User::factory()->create();
+        $this->assignRole($parentUser, 'parent', 'Parent');
+        $parent = StudentParent::query()->create([
+            'user_id' => $parentUser->id,
+            'first_name' => 'Linked',
+            'last_name' => 'Parent',
+        ]);
+        $parent->students()->attach($scenario['student']->id, ['relationship' => 'mother', 'is_primary_contact' => true]);
+
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $director = User::factory()->create();
+        $this->assignRole($director, 'director', 'Director');
+        $director->schools()->attach($scenario['school'], ['position' => 'Director', 'status' => 'active']);
+
+        StudentIdCard::factory()->for($scenario['student'])->for($scenario['school'])->create([
+            'issued_by' => $officer->id,
+            'status' => 'active',
+        ]);
+
+        // Upload initial JPG photo as owning student
+        $this->actingAs($studentUser, 'sanctum')
+            ->withHeader('Accept', 'application/json')
+            ->post('/api/students/'.$scenario['student']->id.'/photo', [
+                'photo' => $this->fakeJpegFile('portrait.jpg'),
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.has_photo', true)
+            ->assertJsonMissingPath('data.photo_storage_path');
+
+        $firstPath = (string) $scenario['student']->fresh()->photo_storage_path;
+        $this->assertNotSame('', $firstPath);
+        Storage::disk('local')->assertExists($firstPath);
+
+        // Replace with PNG photo and verify previous file is cleaned up
+        $this->actingAs($studentUser, 'sanctum')
+            ->withHeader('Accept', 'application/json')
+            ->post('/api/students/'.$scenario['student']->id.'/photo', [
+                'photo' => $this->fakePngFile('portrait-new.png'),
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.has_photo', true);
+
+        $secondPath = (string) $scenario['student']->fresh()->photo_storage_path;
+        $this->assertNotSame($firstPath, $secondPath);
+        Storage::disk('local')->assertMissing($firstPath);
+        Storage::disk('local')->assertExists($secondPath);
+
+        // ID card payload exposes has_photo flag without leaking raw storage path
+        $this->actingAs($studentUser, 'sanctum')
+            ->getJson('/api/students/'.$scenario['student']->id.'/id-card')
+            ->assertOk()
+            ->assertJsonPath('data.student.has_photo', true)
+            ->assertJsonMissingPath('data.student.photo_storage_path');
+
+        // Authorized ID card viewers (owning student, linked parent, school record officer, school director) can stream photo
+        foreach ([$studentUser, $parentUser, $officer, $director] as $viewer) {
+            $this->actingAs($viewer, 'sanctum')
+                ->get('/api/students/'.$scenario['student']->id.'/photo')
+                ->assertOk()
+                ->assertHeader('X-Content-Type-Options', 'nosniff');
+        }
+
+        // Unauthorized viewers are denied
+        $otherStudentUser = User::factory()->create();
+        $this->assignRole($otherStudentUser, 'student', 'Student');
+        Student::factory()->for($scenario['school'])->create(['user_id' => $otherStudentUser->id]);
+
+        $otherParentUser = User::factory()->create();
+        $this->assignRole($otherParentUser, 'parent', 'Parent');
+        StudentParent::query()->create(['user_id' => $otherParentUser->id, 'first_name' => 'Unlinked', 'last_name' => 'Parent']);
+
+        $foreignOfficer = User::factory()->create();
+        $this->assignRole($foreignOfficer, 'record_officer', 'Record Officer');
+        $foreignOfficer->schools()->attach($otherSchool['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $foreignDirector = User::factory()->create();
+        $this->assignRole($foreignDirector, 'director', 'Director');
+        $foreignDirector->schools()->attach($otherSchool['school'], ['position' => 'Director', 'status' => 'active']);
+
+        foreach ([$otherStudentUser, $otherParentUser, $foreignOfficer, $foreignDirector, $scenario['teacher_user']] as $deniedViewer) {
+            $this->actingAs($deniedViewer, 'sanctum')
+                ->get('/api/students/'.$scenario['student']->id.'/photo')
+                ->assertNotFound();
+        }
+
+        $systemAdmin = User::factory()->create();
+        $this->assignRole($systemAdmin, 'system_admin', 'System Admin');
+        $this->actingAs($systemAdmin, 'sanctum')
+            ->getJson('/api/students/'.$scenario['student']->id.'/photo')
+            ->assertForbidden();
+    }
+
+    public function test_student_photo_upload_validates_file_type_size_and_enforces_student_ownership(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $studentUser = User::factory()->create();
+        $this->assignRole($studentUser, 'student', 'Student');
+        $scenario['student']->forceFill(['user_id' => $studentUser->id])->save();
+
+        // Reject invalid mime/extension
+        $this->actingAs($studentUser, 'sanctum')
+            ->withHeader('Accept', 'application/json')
+            ->post('/api/students/'.$scenario['student']->id.'/photo', [
+                'photo' => UploadedFile::fake()->create('document.pdf', 100, 'application/pdf'),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('photo');
+
+        // Reject oversized image (> 5120 KB)
+        $this->actingAs($studentUser, 'sanctum')
+            ->withHeader('Accept', 'application/json')
+            ->post('/api/students/'.$scenario['student']->id.'/photo', [
+                'photo' => UploadedFile::fake()->create('huge.jpg', 5500, 'image/jpeg'),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('photo');
+
+        // Non-owners (another student, linked parent, record officer, director, teacher) cannot upload a student's photo
+        $otherStudentUser = User::factory()->create();
+        $this->assignRole($otherStudentUser, 'student', 'Student');
+        Student::factory()->for($scenario['school'])->create(['user_id' => $otherStudentUser->id]);
+
+        $parentUser = User::factory()->create();
+        $this->assignRole($parentUser, 'parent', 'Parent');
+        $parent = StudentParent::query()->create(['user_id' => $parentUser->id, 'first_name' => 'Linked', 'last_name' => 'Parent']);
+        $parent->students()->attach($scenario['student']->id, ['relationship' => 'father', 'is_primary_contact' => true]);
+
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        foreach ([$otherStudentUser, $parentUser, $officer, $scenario['teacher_user']] as $nonOwner) {
+            $this->actingAs($nonOwner, 'sanctum')
+                ->withHeader('Accept', 'application/json')
+                ->post('/api/students/'.$scenario['student']->id.'/photo', [
+                    'photo' => $this->fakeJpegFile('portrait.jpg'),
+                ])
+                ->assertNotFound();
+        }
+
+        $this->assertNull($scenario['student']->fresh()->photo_storage_path);
+    }
+
+    private function fakeJpegFile(string $name): UploadedFile
+    {
+        $bytes = base64_decode(
+            '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
+            true,
+        );
+
+        return UploadedFile::fake()->createWithContent($name, $bytes !== false ? $bytes : '');
+    }
+
+    private function fakePngFile(string $name): UploadedFile
+    {
+        $bytes = base64_decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+            true,
+        );
+
+        return UploadedFile::fake()->createWithContent($name, $bytes !== false ? $bytes : '');
     }
 }

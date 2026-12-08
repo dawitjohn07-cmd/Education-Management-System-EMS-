@@ -607,6 +607,77 @@ class RegionalReportingTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_regional_reporting_excludes_absent_assessments_from_earned_and_maximum_totals(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $officer = $this->createOfficer($scenario['school']->region);
+        $director = $this->directorFor($scenario['school']);
+        $period = $this->createPeriod($officer, (int) $scenario['school']->region_id);
+        $term = $this->termFor($scenario);
+        $this->map($director, (int) $scenario['school']->id, (int) $term->id, (int) $period->id);
+
+        $localSubject = $scenario['section']->classSubjects()->with('subject')->firstOrFail()->subject;
+        $regionalSubject = $this->createRegionalSubject($officer, $scenario['school']->region, 'Regional '.$localSubject->name, 'R-ABS-'.$localSubject->code);
+        $this->mapSchoolSubject($director, $scenario['school'], $localSubject, $regionalSubject);
+
+        // Student 1: 18/20 on first assessment, Absent (null) on second 80-mark assessment -> should be 18/20 = 90.00%, NOT 18/100 = 18.00%
+        $scoredAssessment = $this->publishedAssessment($scenario, $term, 18);
+        $absentAssessment = Assessment::query()->create([
+            'school_id' => $scenario['school']->id,
+            'academic_year_id' => $scenario['academic_year']->id,
+            'term_id' => $term->id,
+            'school_class_id' => $scenario['section']->school_class_id,
+            'section_id' => $scenario['section']->id,
+            'subject_id' => $localSubject->id,
+            'teacher_id' => $scenario['teacher']->id,
+            'created_by' => $scenario['teacher_user']->id,
+            'title' => 'Absent Assessment',
+            'type' => 'Exam',
+            'maximum_marks' => 80,
+            'status' => 'closed',
+        ]);
+        $absentAssessment->resultBatch()->create(['status' => 'published', 'revision' => 1]);
+        AssessmentMark::query()->create([
+            'assessment_id' => $absentAssessment->id,
+            'student_enrollment_id' => $scenario['enrollment']->id,
+            'entered_by' => $scenario['teacher_user']->id,
+            'marks_obtained' => null,
+            'is_absent' => true,
+        ]);
+
+        // Student 2: Absent on scoredAssessment AND absent on absentAssessment -> completely excluded from student_count
+        $absentOnlyStudent = Student::factory()->for($scenario['school'])->create();
+        $absentOnlyEnrollment = $this->makeEnrollment($absentOnlyStudent, $scenario, '2026-09-02');
+        AssessmentMark::query()->create([
+            'assessment_id' => $scoredAssessment->id,
+            'student_enrollment_id' => $absentOnlyEnrollment->id,
+            'entered_by' => $scenario['teacher_user']->id,
+            'marks_obtained' => null,
+            'is_absent' => true,
+        ]);
+        AssessmentMark::query()->create([
+            'assessment_id' => $absentAssessment->id,
+            'student_enrollment_id' => $absentOnlyEnrollment->id,
+            'entered_by' => $scenario['teacher_user']->id,
+            'marks_obtained' => null,
+            'is_absent' => true,
+        ]);
+
+        $response = $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$period->id.'/summary')
+            ->assertOk()
+            ->assertJsonPath('data.regional_subjects.0.student_count', 1);
+
+        $this->assertEquals(90.0, $response->json('data.regional_subjects.0.average_percent'));
+        $this->assertEquals(90.0, $response->json('data.schools.0.subjects.0.average_percent'));
+
+        $csv = $this->actingAs($officer, 'sanctum')
+            ->get('/api/regional-reporting/periods/'.$period->id.'/export')
+            ->assertOk()
+            ->streamedContent();
+        $this->assertStringContainsString('90.00', $csv);
+    }
+
     /** @param array<string, mixed> $scenario */
     private function termFor(array $scenario): Term
     {

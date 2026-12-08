@@ -8,14 +8,17 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['assessment_id', 'student_enrollment_id', 'entered_by', 'marks_obtained', 'feedback'])]
+#[Fillable(['assessment_id', 'student_enrollment_id', 'entered_by', 'marks_obtained', 'is_absent', 'feedback'])]
 class AssessmentMark extends Model
 {
     use HasFactory;
 
     protected function casts(): array
     {
-        return ['marks_obtained' => 'decimal:2'];
+        return [
+            'marks_obtained' => 'decimal:2',
+            'is_absent' => 'boolean',
+        ];
     }
 
     /** @return BelongsTo<Assessment, $this> */

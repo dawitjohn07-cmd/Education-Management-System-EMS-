@@ -1,4 +1,3 @@
-import { HttpEventType, HttpResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
@@ -43,7 +42,7 @@ function teacherOptions(): AssessmentOptions {
         terms: [{ id: 61, name: 'Term 1', sequence: 1 }],
       },
     ],
-    assessment_types: ['Quiz', 'Test', 'Midterm'],
+    assessment_types: ['Quiz', 'Test', 'Exam'],
   };
 }
 
@@ -63,12 +62,10 @@ function sampleAssessments(): AssessmentRecord[] {
       subject: { id: 51, name: 'Physics', code: 'PHY' },
       title: 'Draft Quiz',
       type: 'Quiz',
-      instructions: 'Answer all 5 questions.',
-      attachment: { original_name: 'quiz-guide.pdf', mime_type: 'application/pdf', size_bytes: 20480 },
       maximum_marks: '20.00',
       assessment_date: '2026-12-07',
       status: 'draft',
-      progress: { graded: 0, total: 2 },
+      progress: { entered: 0, absent: 0, missing: 2, graded: 0, total: 2 },
       result_batch: null,
     },
     {
@@ -83,12 +80,12 @@ function sampleAssessments(): AssessmentRecord[] {
       section: { id: 21, name: 'A' },
       subject_id: 51,
       subject: { id: 51, name: 'Physics', code: 'PHY' },
-      title: 'Rejected Lab Test',
+      title: 'Returned Lab Test',
       type: 'Test',
       maximum_marks: '50.00',
       assessment_date: '2026-12-08',
       status: 'open',
-      progress: { graded: 1, total: 2 },
+      progress: { entered: 1, absent: 0, missing: 1, graded: 1, total: 2 },
       result_batch: { status: 'rejected', review_note: 'Please double-check question 4.' },
     },
     {
@@ -104,11 +101,11 @@ function sampleAssessments(): AssessmentRecord[] {
       subject_id: 51,
       subject: { id: 51, name: 'Physics', code: 'PHY' },
       title: 'Published Midterm',
-      type: 'Midterm',
+      type: 'Exam',
       maximum_marks: '100.00',
       assessment_date: '2026-12-01',
       status: 'closed',
-      progress: { graded: 2, total: 2 },
+      progress: { entered: 1, absent: 1, missing: 0, graded: 2, total: 2 },
       result_batch: { status: 'published', review_note: null },
       marks: [
         {
@@ -116,6 +113,7 @@ function sampleAssessments(): AssessmentRecord[] {
           student_enrollment_id: 701,
           student: { id: 801, registration_number: 'REG-01', first_name: 'Dawit', middle_name: null, last_name: 'Gebre' },
           marks_obtained: '88.00',
+          is_absent: false,
           feedback: 'Strong work',
           changes: [
             {
@@ -127,6 +125,16 @@ function sampleAssessments(): AssessmentRecord[] {
               created_at: '2026-12-02T10:00:00Z',
             },
           ],
+          corrections: [],
+        },
+        {
+          id: 502,
+          student_enrollment_id: 702,
+          student: { id: 802, registration_number: 'REG-02', first_name: 'Hana', middle_name: null, last_name: 'Bekele' },
+          marks_obtained: null,
+          is_absent: true,
+          feedback: 'Medical leave',
+          changes: [],
           corrections: [],
         },
       ],
@@ -148,7 +156,7 @@ function sampleRoster(): AssessmentRosterEntry[] {
     {
       student_enrollment_id: 701,
       student: { id: 801, registration_number: 'REG-01', first_name: 'Dawit', middle_name: null, last_name: 'Gebre' },
-      mark: { id: 501, marks_obtained: '42.00', feedback: 'Good effort' },
+      mark: { id: 501, marks_obtained: '42.00', is_absent: false, feedback: 'Good effort' },
     },
     {
       student_enrollment_id: 702,
@@ -164,22 +172,13 @@ describe('Teacher Assessments & results workspace', () => {
     vi.restoreAllMocks();
   });
 
-  it('validates attachment types/sizes, uploads private files with progress, and hides director-only approve/publish actions', async () => {
+  it('opens the form via New assessment without file upload, Submission deadline, or Instructions, creates JSON draft, and hides Director actions', async () => {
     const assessments = sampleAssessments();
     const assessmentApi = {
       options: vi.fn(() => of({ data: teacherOptions() })),
       assessments: vi.fn(() => of({ data: assessments, links: {}, meta: { current_page: 1, last_page: 1, total: assessments.length } })),
-      createWithProgress: vi.fn((_payload: FormData) =>
-        of(
-          { type: HttpEventType.UploadProgress, loaded: 50, total: 100 },
-          new HttpResponse({ status: 201, body: { data: assessments[0] } }),
-        ),
-      ),
-      downloadAttachment: vi.fn(() => of(new Blob(['pdf-bytes'], { type: 'application/pdf' }))),
+      create: vi.fn(() => of({ data: assessments[0] })),
     };
-    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock');
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
     await TestBed.configureTestingModule({
       imports: [AssessmentWorkspaceComponent],
@@ -195,45 +194,54 @@ describe('Teacher Assessments & results workspace', () => {
     const component = fixture.componentInstance;
     const text = fixture.nativeElement.textContent as string;
 
-    // Shows readable section/subject, progress, and director rejection note, but NEVER approve/publish buttons
+    // Form is initially closed behind "New assessment" button
+    expect(fixture.nativeElement.querySelector('#teacher-assessment-form')).toBeNull();
+    expect(fixture.nativeElement.querySelector('#new-assessment-btn')?.textContent).toContain('New assessment');
+
+    // Shows readable section/subject, entered count, Director review comment, NO file download buttons, and NEVER Approve/Reject/Publish buttons
     expect(text).toContain('Grade 9 · Class 9 / A · Physics');
-    expect(text).toContain('1 / 2 students graded');
+    expect(text).toContain('1 of 2 entered');
     expect(text).toContain('Please double-check question 4.');
     const buttonLabels = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>).map((btn) =>
       btn.textContent?.trim() ?? '',
     );
+    expect(buttonLabels).not.toContain('Download file');
+    expect(buttonLabels).not.toContain('Download resource');
     expect(buttonLabels).not.toContain('Publish results');
     expect(buttonLabels).not.toContain('Approve');
     expect(buttonLabels).not.toContain('Reject');
 
-    // Rejects unsupported file type client-side
-    const invalidFile = new File(['x'], 'malware.exe', { type: 'application/octet-stream' });
-    component.onDraftFileSelected({ target: { files: [invalidFile], value: 'malware.exe' } } as unknown as Event);
+    // Click "New assessment" -> form opens with Quiz/Test/Exam, default max 100, date, term, and WITHOUT file upload, Submission deadline, or Instructions
+    fixture.nativeElement.querySelector('#new-assessment-btn')?.click();
     fixture.detectChanges();
-    expect(component.draftFileError()).toContain('Unsupported file type');
-    expect(component.draftFile()).toBeNull();
+    const formEl = fixture.nativeElement.querySelector('#teacher-assessment-form') as HTMLElement;
+    expect(formEl).not.toBeNull();
+    expect(formEl.querySelector('#assessment-attachment-input')).toBeNull();
+    expect(formEl.querySelector('input[type="file"]')).toBeNull();
+    expect(formEl.textContent).not.toContain('Resource file');
+    expect(formEl.textContent).not.toContain('Submission deadline');
+    expect(formEl.textContent).not.toContain('Instructions');
+    expect(component.availableFormTypes()).toEqual(['Quiz', 'Test', 'Exam']);
+    expect(component.draft.maximum_marks).toBe(100);
 
-    // Accepts valid PDF and sends FormData via createWithProgress
-    const validFile = new File(['%PDF-1.4'], 'worksheet.pdf', { type: 'application/pdf' });
-    component.onDraftFileSelected({ target: { files: [validFile], value: 'worksheet.pdf' } } as unknown as Event);
+    // Saves draft using JSON endpoint (no FormData/file upload)
     component.draft.title = 'Motion Worksheet';
     component.draft.maximum_marks = 30;
     component.saveAssessmentDraft();
     fixture.detectChanges();
 
-    expect(assessmentApi.createWithProgress).toHaveBeenCalledTimes(1);
-    const sentForm = assessmentApi.createWithProgress.mock.calls[0][0] as FormData;
-    expect(sentForm.get('title')).toBe('Motion Worksheet');
-    expect(sentForm.get('attachment')).toBeTruthy();
-    expect(component.createNotice()).toContain('Assessment draft created with resource file.');
-
-    // Protected download triggers authenticated blob request
-    component.downloadAttachment(101, 'quiz-guide.pdf');
-    expect(assessmentApi.downloadAttachment).toHaveBeenCalledWith(101);
-    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(assessmentApi.create).toHaveBeenCalledWith(expect.objectContaining({
+      section_id: 21,
+      subject_id: 51,
+      term_id: 61,
+      title: 'Motion Worksheet',
+      type: 'Quiz',
+      maximum_marks: 30,
+    }));
+    expect(component.createNotice()).toContain('Assessment draft created.');
   });
 
-  it('validates score bounds, tracks unsaved mark changes with confirmation, and saves partial drafts cleanly', async () => {
+  it('tracks live entered, absent, and missing counts, keeps Absent distinct from 0, validates score bounds, and warns on unsaved changes', async () => {
     const assessments = sampleAssessments();
     const assessmentApi = {
       options: vi.fn(() => of({ data: teacherOptions() })),
@@ -260,12 +268,14 @@ describe('Teacher Assessments & results workspace', () => {
     fixture.detectChanges();
 
     expect(component.enteredRosterCount()).toBe(1);
+    expect(component.absentRosterCount()).toBe(0);
     expect(component.missingRosterCount()).toBe(1);
     expect(component.hasUnsavedMarkChanges()).toBe(false);
+    expect(fixture.nativeElement.querySelector('#teacher-marks-panel')?.textContent).toContain('84.00%');
 
     // Out-of-range mark triggers inline validation error
     component.roster()[1].markInput = 55;
-    component.markEdited();
+    component.markEdited(component.roster()[1]);
     fixture.detectChanges();
     expect(component.hasUnsavedMarkChanges()).toBe(true);
     expect(component.rowMarkError(component.roster()[1])).toContain('Cannot exceed 50.00');
@@ -278,24 +288,35 @@ describe('Teacher Assessments & results workspace', () => {
     expect(component.selectedAssessment()?.id).toBe(102);
     component.closeDialog();
 
-    // Negative mark is also rejected
-    component.roster()[1].markInput = -1;
-    component.markEdited();
-    expect(component.rowMarkError(component.roster()[1])).toContain('cannot be negative');
+    // Mark second student Absent (distinct from 0) -> clears mark input and updates absent vs missing counts
+    component.toggleAbsent(component.roster()[1], true);
+    fixture.detectChanges();
+    expect(component.roster()[1].markInput).toBeNull();
+    expect(component.enteredRosterCount()).toBe(1);
+    expect(component.absentRosterCount()).toBe(1);
+    expect(component.missingRosterCount()).toBe(0);
 
-    // Blank second row allows saving partial draft (only entered rows sent)
-    component.roster()[1].markInput = null;
-    component.roster()[0].markInput = 46;
-    component.markEdited();
+    // Clear Absent and enter score 0 -> score 0 counts as entered, not absent
+    component.toggleAbsent(component.roster()[1], false);
+    component.roster()[1].markInput = 0;
+    component.markEdited(component.roster()[1]);
+    fixture.detectChanges();
+    expect(component.enteredRosterCount()).toBe(2);
+    expect(component.absentRosterCount()).toBe(0);
+    expect(component.missingRosterCount()).toBe(0);
+    expect(fixture.nativeElement.querySelector('#teacher-marks-panel')?.textContent).toContain('0.00%');
+
+    // Save partial draft with Absent student
+    component.toggleAbsent(component.roster()[1], true);
     component.saveMarks();
     fixture.detectChanges();
-
     expect(assessmentApi.saveMarks).toHaveBeenCalledWith(102, [
-      { student_enrollment_id: 701, marks_obtained: 46, feedback: 'Good effort' },
+      { student_enrollment_id: 701, marks_obtained: 42, is_absent: false, feedback: 'Good effort' },
+      { student_enrollment_id: 702, marks_obtained: null, is_absent: true, feedback: null },
     ]);
   });
 
-  it('shows read-only audit trail for published assessments and submits Director-reviewed correction requests', async () => {
+  it('shows read-only Absent and numeric marks, audit trail, and Director-reviewed correction requests after submission/publication', async () => {
     const assessments = sampleAssessments();
     const assessmentApi = {
       options: vi.fn(() => of({ data: teacherOptions() })),
@@ -321,9 +342,16 @@ describe('Teacher Assessments & results workspace', () => {
     fixture.detectChanges();
 
     const panelText = fixture.nativeElement.querySelector('#teacher-marks-panel')?.textContent as string;
+    expect(panelText).toContain('1 entered');
+    expect(panelText).toContain('1 absent');
+    expect(panelText).toContain('0 missing');
+    expect(panelText).toContain('88.00 / 100.00');
+    expect(panelText).toContain('88.00%');
     expect(panelText).toContain('Changed 85.00 → 88.00 by Teacher Physics');
+    expect(panelText).toContain('Absent');
     expect(panelText).toContain('Published to students & parents');
     expect(panelText).toContain('Request correction');
+    expect(fixture.nativeElement.querySelector('#teacher-marks-panel input[type="number"]')).toBeNull();
 
     const mark = assessments[2].marks![0];
     component.startCorrection(mark);

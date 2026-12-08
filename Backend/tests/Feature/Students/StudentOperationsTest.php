@@ -7,12 +7,13 @@ use App\Models\AcademicYear;
 use App\Models\SchoolClass;
 use App\Models\Section;
 use App\Models\Student;
+use App\Models\StudentEnrollment;
 use App\Models\StudentParent;
 use App\Models\Teacher;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
@@ -917,5 +918,150 @@ class StudentOperationsTest extends TestCase
         ]);
         $this->assertDatabaseMissing('teachers', ['id' => $scenario['teacher']->id]);
         $this->assertDatabaseMissing('users', ['id' => $scenario['teacher_user']->id]);
+    }
+
+    public function test_director_sees_all_authorized_students_across_pages_without_cross_school_exposure(): void
+    {
+        $schoolA = $this->createAttendanceScenario();
+        $schoolB = $this->createAttendanceScenario();
+        $director = User::factory()->create();
+        $this->assignRole($director, 'director', 'Director');
+        $director->schools()->attach($schoolA['school'], ['position' => 'Director', 'status' => 'active']);
+
+        $futureYear = AcademicYear::factory()->for($schoolA['school'])->create([
+            'name' => '2028-2029',
+            'is_current' => false,
+            'status' => 'active',
+        ]);
+        $futureClass = SchoolClass::factory()->for($schoolA['section']->schoolClass->gradeLevel)->for($futureYear)->create([
+            'name' => 'Future Grade',
+        ]);
+        $futureSection = Section::factory()->for($futureClass)->create(['name' => 'Z']);
+
+        $expectedIds = [(int) $schoolA['student']->id];
+        $schoolA['student']->forceFill(['middle_name' => 'Tesfaye'])->save();
+
+        for ($i = 1; $i <= 27; $i++) {
+            $student = Student::factory()->for($schoolA['school'])->create([
+                'registration_number' => sprintf('DIR-A-%03d', $i),
+                'first_name' => $i <= 4 ? 'Same' : 'Student'.$i,
+                'last_name' => $i <= 4 ? 'Name' : 'Last'.$i,
+                'status' => 'active',
+            ]);
+            StudentEnrollment::factory()->create([
+                'student_id' => $student->id,
+                'academic_year_id' => $schoolA['academic_year']->id,
+                'school_class_id' => $schoolA['section']->school_class_id,
+                'section_id' => $schoolA['section']->id,
+                'status' => 'active',
+            ]);
+            $expectedIds[] = (int) $student->id;
+        }
+
+        $futureStudent = Student::factory()->for($schoolA['school'])->create([
+            'registration_number' => 'DIR-FUTURE-001',
+            'first_name' => 'Future',
+            'last_name' => 'Enrolled',
+            'status' => 'active',
+        ]);
+        StudentEnrollment::factory()->create([
+            'student_id' => $futureStudent->id,
+            'academic_year_id' => $futureYear->id,
+            'school_class_id' => $futureClass->id,
+            'section_id' => $futureSection->id,
+            'status' => 'active',
+        ]);
+        $expectedIds[] = (int) $futureStudent->id;
+
+        $graduatedStudent = Student::factory()->for($schoolA['school'])->create([
+            'registration_number' => 'DIR-GRAD-001',
+            'first_name' => 'Graduated',
+            'last_name' => 'Unenrolled',
+            'status' => 'graduated',
+        ]);
+        $expectedIds[] = (int) $graduatedStudent->id;
+
+        $outsideStudent = Student::factory()->for($schoolB['school'])->create([
+            'registration_number' => 'OUTSIDE-B-001',
+            'first_name' => 'Outside',
+            'last_name' => 'Student',
+            'status' => 'active',
+        ]);
+
+        $page1 = $this->actingAs($director, 'sanctum')
+            ->getJson('/api/students?per_page=25&page=1')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 30)
+            ->assertJsonPath('meta.current_page', 1)
+            ->assertJsonPath('meta.last_page', 2)
+            ->assertJsonCount(25, 'data');
+
+        $page2 = $this->actingAs($director, 'sanctum')
+            ->getJson('/api/students?per_page=25&page=2')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 30)
+            ->assertJsonPath('meta.current_page', 2)
+            ->assertJsonPath('meta.last_page', 2)
+            ->assertJsonCount(5, 'data');
+
+        $returnedIds = collect($page1->json('data'))
+            ->merge($page2->json('data'))
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+
+        $this->assertCount(30, array_unique($returnedIds));
+        sort($expectedIds);
+        sort($returnedIds);
+        $this->assertSame($expectedIds, $returnedIds);
+        $this->assertNotContains((int) $schoolB['student']->id, $returnedIds);
+        $this->assertNotContains((int) $outsideStudent->id, $returnedIds);
+
+        // Filters work cleanly without exposing out-of-scope students
+        $this->getJson('/api/students?status=graduated')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $graduatedStudent->id);
+
+        $this->getJson('/api/students?academic_year_id='.$futureYear->id)
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $futureStudent->id);
+
+        $this->getJson('/api/students?search='.urlencode('  Tesfaye  '))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $schoolA['student']->id);
+
+        $this->getJson('/api/students?school_id='.$schoolB['school']->id)->assertNotFound();
+    }
+
+    public function test_director_with_multiple_authorized_schools_sees_all_authorized_schools_and_excludes_inactive_membership(): void
+    {
+        $schoolA = $this->createAttendanceScenario();
+        $schoolB = $this->createAttendanceScenario();
+        $schoolC = $this->createAttendanceScenario();
+        $director = User::factory()->create();
+        $this->assignRole($director, 'director', 'Director');
+        $director->schools()->attach($schoolA['school'], ['position' => 'Director', 'status' => 'active']);
+        $director->schools()->attach($schoolB['school'], ['position' => 'Director', 'status' => 'active']);
+        $director->schools()->attach($schoolC['school'], ['position' => 'Director', 'status' => 'inactive']);
+
+        $allAuthorized = $this->actingAs($director, 'sanctum')
+            ->getJson('/api/students?per_page=25')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 2);
+
+        $ids = collect($allAuthorized->json('data'))->pluck('id')->map(fn ($id): int => (int) $id)->all();
+        $this->assertContains((int) $schoolA['student']->id, $ids);
+        $this->assertContains((int) $schoolB['student']->id, $ids);
+        $this->assertNotContains((int) $schoolC['student']->id, $ids);
+
+        $this->getJson('/api/students?school_id='.$schoolA['school']->id)
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $schoolA['student']->id);
+
+        $this->getJson('/api/students?school_id='.$schoolC['school']->id)->assertNotFound();
     }
 }

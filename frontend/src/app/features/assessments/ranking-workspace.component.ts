@@ -32,7 +32,7 @@ import { RankingApiService, RankingResponse, RankingScope } from './ranking-api.
           @if (data.scope === 'school') { <p class="notice">Whole-school comparison spans grade levels. Cross-grade comparison policy needs institutional confirmation.</p> }
           @if (!data.ranked_students.length) { <p class="empty">No students have complete eligible published marks in this scope.</p> }
           <div class="table-wrap"><table><thead><tr><th>Student</th><th>Registration</th><th>Grade / Class / Section</th><th>Provisional percentage</th><th>Marks</th><th>Subjects</th></tr></thead><tbody>
-            @for (student of data.ranked_students; track student.student_enrollment_id) { <tr><td>{{ student.student_name }}</td><td>{{ student.registration_number }}</td><td>{{ student.grade_level_name }} / {{ student.school_class_name }} / {{ student.section_name }}</td><td>{{ student.percentage }}%</td><td>{{ student.marks_obtained }} / {{ student.maximum_marks }}</td><td>{{ student.subject_count }}</td></tr> }
+            @for (student of data.ranked_students; track student.student_enrollment_id) { <tr><td>{{ student.student_name }}</td><td>{{ student.registration_number }}</td><td>{{ student.grade_level_name }} / {{ student.school_class_name }} / {{ student.section_name }}</td><td>{{ formatPercent(student.percentage) }}</td><td>{{ student.marks_obtained }} / {{ student.maximum_marks }}</td><td>{{ student.subject_count }}</td></tr> }
           </tbody></table></div>
         </section>
         @if (data.unranked_students.length) { <section class="panel"><h2>Excluded from score preview</h2><p>Students with no published marks or incomplete results for the selected assessment set are excluded. Missing marks are never counted as zero.</p><ul>@for (student of data.unranked_students; track student.student_enrollment_id) { <li>{{ student.student_name }} · {{ student.registration_number }} — {{ student.reason }}</li> }</ul></section> }
@@ -96,6 +96,7 @@ export class RankingWorkspaceComponent {
   }
   className(setup: AcademicOptions, classId: number): string { const schoolClass = setup.classes.find((item) => item.id === classId); return schoolClass ? `${schoolClass.grade_level.name} · ${schoolClass.name}` : 'Class'; }
   selectedYear(setup: AcademicOptions): AcademicOptions['academic_years'][number] | undefined { return setup.academic_years.find((year) => year.id === this.yearId); }
+  formatPercent(value: number | null | undefined): string { return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(2)}%` : '—'; }
 
   private fail(error: unknown): void {
     this.busy.set(false);

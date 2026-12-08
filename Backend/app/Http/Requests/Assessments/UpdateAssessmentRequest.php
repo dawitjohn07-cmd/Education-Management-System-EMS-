@@ -2,7 +2,6 @@
 
 namespace App\Http\Requests\Assessments;
 
-use App\Http\Controllers\Api\Assessments\AssessmentController;
 use App\Models\Assessment;
 use App\Models\User;
 use Illuminate\Auth\Access\Response;
@@ -34,8 +33,6 @@ class UpdateAssessmentRequest extends FormRequest
             'type' => ['sometimes', 'required', 'string', 'max:80'],
             'description' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'instructions' => ['sometimes', 'nullable', 'string', 'max:10000'],
-            'attachment' => ['sometimes', 'nullable', 'file', 'mimes:'.AssessmentController::ATTACHMENT_ALLOWED_MIMES, 'max:'.AssessmentController::ATTACHMENT_MAX_KB],
-            'remove_attachment' => ['sometimes', 'boolean'],
             'maximum_marks' => ['sometimes', 'required', 'numeric', 'gt:0', 'max:1000000'],
             'assessment_date' => ['sometimes', 'nullable', 'date'],
             'submission_deadline' => [
@@ -76,14 +73,5 @@ class UpdateAssessmentRequest extends FormRequest
                 $validator->errors()->add('maximum_marks', 'The maximum cannot be lower than marks already entered.');
             }
         }];
-    }
-
-    /** @return array<string, string> */
-    public function messages(): array
-    {
-        return [
-            'attachment.mimes' => 'The attachment must be a PDF, DOC, DOCX, TXT, JPG, or PNG file.',
-            'attachment.max' => 'The attachment must not be larger than 10 MB.',
-        ];
     }
 }
