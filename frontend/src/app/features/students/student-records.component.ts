@@ -8,11 +8,23 @@ import { ConfirmDialogComponent, ConfirmDialogState } from '../../shared/confirm
 import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { StudentApiService } from './student-api.service';
 import {
+  StudentDocumentCategoryOption,
   StudentDocumentView,
   StudentIdCardView,
   StudentRecordOption,
   StudentRecordsApiService,
 } from './student-records-api.service';
+
+const STUDENT_DOCUMENT_CATEGORY_OPTIONS: StudentDocumentCategoryOption[] = [
+  { code: 'birth_certificate', label: 'Birth Certificate' },
+  { code: 'medical_record', label: 'Medical Record' },
+  { code: 'previous_transcript', label: 'Previous Transcript' },
+];
+
+const STAFF_ONLY_CATEGORY_OPTIONS: StudentDocumentCategoryOption[] = [
+  { code: 'identity_document', label: 'Identity Document' },
+  { code: 'other', label: 'Other' },
+];
 
 @Component({
   selector: 'app-student-records',
@@ -141,31 +153,78 @@ import {
 
       @if (selectedStudent(); as student) {
         <section class="panel" id="student-documents-panel">
-          <div class="panel-heading"><div><p class="eyebrow">{{ student.registration_number }}</p><h2>Student documents</h2></div><span>{{ documents().length }} record(s)</span></div>
-          @if (docError()) { <div class="notice error" role="alert">{{ docError() }}</div> }
-          @if (docNotice()) { <div class="notice success" role="status">{{ docNotice() }}</div> }
+          <div class="panel-heading docs-panel-heading">
+            <div><p class="eyebrow">{{ student.registration_number }}</p><h2>Student documents</h2></div>
+            <span class="doc-count-pill">{{ documents().length }} {{ documents().length === 1 ? 'record' : 'records' }}</span>
+          </div>
+          @if (docError() || docNotice()) {
+            <div class="doc-feedback-area">
+              @if (docError()) { <div class="notice error" role="alert">{{ docError() }}</div> }
+              @if (docNotice()) { <div class="notice success" role="status">{{ docNotice() }}</div> }
+            </div>
+          }
           @if (canUpload()) {
-            <form class="form-grid" (ngSubmit)="uploadDocument(documentFile)">
-              <label>Document type<select name="documentType" [(ngModel)]="documentType" required>
-                <option value="birth_certificate">Birth certificate</option><option value="previous_transcript">Previous transcript</option>
-                <option value="medical_record">Medical record</option><option value="identity_document">Identity document</option><option value="other">Other</option>
-              </select></label>
-              <label>File (PDF, JPG, or PNG; up to 10 MB)<input #documentFile name="documentFile" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" (change)="selectFile($event)" required></label>
-              @if (selectedFile()) { <p class="help wide">Selected: {{ selectedFile()?.name }}</p> }
-              <div class="wide"><button type="submit" [disabled]="busy() || !selectedFile()">Upload document</button></div>
+            <form class="doc-upload-card" (ngSubmit)="uploadDocument(documentFile)" aria-label="Upload student document">
+              <div class="doc-upload-fields">
+                <label class="doc-field">
+                  <span>Record category</span>
+                  <select name="documentType" [(ngModel)]="documentType" [disabled]="docUploading() || busy() || !eligibleCategories().length" required>
+                    <option value="">Choose record category</option>
+                    @for (category of eligibleCategories(); track category.code) {
+                      <option [value]="category.code">{{ category.label }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="doc-field">
+                  <span>File (PDF, JPG, or PNG; up to 10 MB)</span>
+                  <input #documentFile name="documentFile" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" [disabled]="docUploading() || busy() || !eligibleCategories().length" (change)="selectFile($event)" required>
+                  @if (selectedFile()) { <span class="doc-selected-file">Selected: {{ selectedFile()?.name }}</span> }
+                </label>
+              </div>
+              <div class="doc-upload-footer">
+                <div class="doc-upload-hints">
+                  @if (docUploading()) {
+                    <p class="doc-progress-text" role="status">Uploading document… {{ docProgress() !== null ? docProgress() + '%' : '' }}</p>
+                  } @else if (!recordsLoading() && !eligibleCategories().length) {
+                    <p class="doc-helper-note" role="status">All eligible document categories already have a pending or verified submission. If a document is rejected, its category becomes available again for a corrected upload.</p>
+                  } @else {
+                    <p class="doc-helper-note">Select a record category and attach a PDF, JPG, or PNG file up to 10 MB.</p>
+                  }
+                </div>
+                <button type="submit" [disabled]="docUploading() || busy() || !eligibleCategories().length || !documentType || !selectedFile()">{{ docUploading() ? 'Uploading…' : 'Upload document' }}</button>
+              </div>
             </form>
           }
-          @if (!documents().length && !busy()) { <p class="empty">No documents are available for this student.</p> }
+          @if (recordsLoading()) { <p class="doc-loading-state" role="status">Loading student documents…</p> }
+          @else if (!documents().length && !docError()) { <p class="empty doc-empty-state">No documents have been uploaded yet.</p> }
           @if (documents().length) {
-            <div class="table-wrap"><table><thead><tr><th>Type</th><th>File</th><th>Status</th><th>Review note</th><th>Added</th><th>Actions</th></tr></thead><tbody>
-              @for (document of documents(); track document.id) {
-              <tr><td>{{ document.document_type.replaceAll('_', ' ') }}</td><td>{{ document.original_name }}</td><td><span class="status" [attr.data-tone]="document.status === 'verified' ? 'ok' : document.status === 'rejected' ? 'bad' : 'warn'">{{ document.status }}</span></td><td>{{ document.review_note || '—' }}</td><td>{{ document.created_at | date:'mediumDate' }}</td>
-                  <td><div class="table-actions"><button type="button" class="secondary" (click)="download(document)" [disabled]="busy()">Download</button>
-                    @if (canReview() && document.status === 'pending') { <button type="button" (click)="review(document, 'verified')" [disabled]="busy()">Verify</button><button type="button" class="danger" (click)="review(document, 'rejected')" [disabled]="busy()">Reject</button> }
-                  </div></td>
-                </tr>
-              }
-            </tbody></table></div>
+            <div class="table-wrap doc-table-wrap">
+              <table class="doc-table">
+                <thead>
+                  <tr><th>Category</th><th>File</th><th>Status</th><th>Review note</th><th>Uploaded</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                  @for (document of documents(); track document.id) {
+                    <tr>
+                      <td data-label="Category" class="doc-col-category">{{ categoryLabel(document) }}</td>
+                      <td data-label="File" class="doc-col-file">{{ document.original_name }}</td>
+                      <td data-label="Status" class="doc-col-status"><span class="status" [attr.data-tone]="document.status === 'verified' ? 'ok' : document.status === 'rejected' ? 'bad' : 'warn'">{{ documentStatusLabel(document.status) }}</span></td>
+                      <td data-label="Review note" class="doc-col-note">{{ document.review_note || '—' }}</td>
+                      <td data-label="Uploaded" class="doc-col-date">{{ document.created_at | date:'mediumDate' }}</td>
+                      <td data-label="Actions" class="doc-col-actions">
+                        <div class="table-actions">
+                          <button type="button" class="secondary" (click)="download(document)" [disabled]="busy() || docUploading()">Download</button>
+                          @if (canReview() && document.status === 'pending') {
+                            <button type="button" (click)="review(document, 'verified')" [disabled]="busy() || docUploading()">Verify</button>
+                            <button type="button" class="danger" (click)="review(document, 'rejected')" [disabled]="busy() || docUploading()">Reject</button>
+                          }
+                        </div>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
           }
         </section>
 
@@ -276,12 +335,35 @@ export class StudentRecordsComponent {
   readonly isStudent = computed(() => this.hasRole('student'));
   readonly isParent = computed(() => this.hasRole('parent'));
   readonly isSchoolStaff = computed(() => this.isRecordOfficer() || this.isDirector());
-  readonly canUpload = computed(() => this.isRecordOfficer());
+  readonly serverCanUpload = signal<boolean | null>(null);
+  readonly serverEligibleCategories = signal<StudentDocumentCategoryOption[] | null>(null);
+  readonly canUpload = computed(() => {
+    const serverAllowed = this.serverCanUpload();
+    if (serverAllowed !== null) return serverAllowed;
+    if (this.isRecordOfficer()) return true;
+    return this.isStudent() && this.selectedStudentId !== null && this.students()[0]?.id === this.selectedStudentId;
+  });
   readonly canIssue = computed(() => this.isRecordOfficer());
   readonly canReview = computed(() => this.isDirector());
   readonly students = signal<StudentRecordOption[]>([]);
   readonly studentTotal = signal(0);
   readonly documents = signal<StudentDocumentView[]>([]);
+  readonly eligibleCategories = computed<StudentDocumentCategoryOption[]>(() => {
+    const serverCategories = this.serverEligibleCategories();
+    if (serverCategories !== null) return serverCategories;
+    const base = this.isRecordOfficer()
+      ? [...STUDENT_DOCUMENT_CATEGORY_OPTIONS, ...STAFF_ONLY_CATEGORY_OPTIONS]
+      : [...STUDENT_DOCUMENT_CATEGORY_OPTIONS];
+    const blocked = new Set(
+      this.documents()
+        .filter((doc) => doc.status === 'pending' || doc.status === 'verified')
+        .map((doc) => doc.document_type),
+    );
+    return base.filter((category) => (category.code === 'other' && this.isRecordOfficer()) || !blocked.has(category.code));
+  });
+  readonly recordsLoading = signal(false);
+  readonly docUploading = signal(false);
+  readonly docProgress = signal<number | null>(null);
   readonly idCard = signal<StudentIdCardView | null>(null);
   readonly bulkCards = signal<StudentIdCardView[]>([]);
   readonly bulkCardPage = signal(1);
@@ -309,7 +391,7 @@ export class StudentRecordsComponent {
   selectedSchoolId: number | null = null;
   selectedStudentId: number | null = null;
   studentSearch = '';
-  documentType: StudentDocumentView['document_type'] = 'birth_certificate';
+  documentType = '';
   issuedOn = this.localDateString(new Date());
   expiresOn = '';
 
@@ -388,6 +470,7 @@ export class StudentRecordsComponent {
     this.clearRecords();
     if (!studentId) return;
     this.busy.set(true);
+    this.recordsLoading.set(true);
     this.error.set(null);
     forkJoin({
       documents: this.recordsApi.documents(studentId),
@@ -395,14 +478,21 @@ export class StudentRecordsComponent {
     }).subscribe({
       next: (response) => {
         this.documents.set(response.documents.data);
+        this.serverCanUpload.set(response.documents.can_upload ?? null);
+        this.serverEligibleCategories.set(response.documents.eligible_categories ?? null);
+        this.syncSelectedDocumentType();
         const card = response.idCard.data;
         this.idCard.set(card);
         if (card?.student.has_photo) {
           this.loadStudentPhoto(card.student.id);
         }
+        this.recordsLoading.set(false);
         this.busy.set(false);
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        this.recordsLoading.set(false);
+        this.fail(error);
+      },
     });
   }
 
@@ -417,44 +507,127 @@ export class StudentRecordsComponent {
 
   selectFile(event: Event): void {
     const input = event.target;
-    this.selectedFile.set(input instanceof HTMLInputElement ? input.files?.[0] ?? null : null);
+    const file = input instanceof HTMLInputElement ? input.files?.[0] ?? null : null;
+    this.selectedFile.set(file);
+    this.docError.set(null);
     this.error.set(null);
+    if (file) {
+      const fileError = this.validateDocumentFile(file);
+      if (fileError) {
+        this.docError.set(fileError);
+      }
+    }
   }
 
   uploadDocument(fileInput?: HTMLInputElement): void {
+    if (this.docUploading()) return;
     const studentId = this.selectedStudentId;
+    const category = this.documentType;
     const file = this.selectedFile();
-    if (!studentId || !file) {
-      this.docError.set('Choose a student and a document file first.');
+    if (!studentId) {
+      this.docError.set('Choose a student first.');
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      this.docError.set('The file must be 10 MB or smaller.');
+    if (!category || !this.eligibleCategories().some((item) => item.code === category)) {
+      this.docError.set('Choose an eligible record category.');
       return;
     }
-    const extension = file.name.split('.').pop()?.toLocaleLowerCase();
-    if (!extension || !['pdf', 'jpg', 'jpeg', 'png'].includes(extension)) {
-      this.docError.set('Choose a PDF, JPG, or PNG file.');
+    if (!file) {
+      this.docError.set('Choose a PDF, JPG, or PNG file to upload.');
+      return;
+    }
+    const fileError = this.validateDocumentFile(file);
+    if (fileError) {
+      this.docError.set(fileError);
       return;
     }
 
-    this.busy.set(true);
+    this.docUploading.set(true);
+    this.docProgress.set(0);
     this.docError.set(null);
     this.docNotice.set(null);
-    this.recordsApi.uploadDocument(studentId, this.documentType, file).subscribe({
-      next: () => {
-        this.busy.set(false);
-        this.selectedFile.set(null);
-        if (fileInput) fileInput.value = '';
-        this.docNotice.set('Document uploaded and sent for review.');
-        this.notice.set('Document uploaded and sent for review.');
-        this.loadRecords();
-      },
+
+    if (typeof this.recordsApi.uploadDocumentWithProgress === 'function') {
+      this.recordsApi.uploadDocumentWithProgress(studentId, category, file).subscribe({
+        next: (httpEvent) => {
+          if (httpEvent.type === HttpEventType.UploadProgress) {
+            if (httpEvent.total && httpEvent.total > 0) {
+              this.docProgress.set(Math.min(100, Math.round((100 * httpEvent.loaded) / httpEvent.total)));
+            }
+            return;
+          }
+          if (httpEvent.type === HttpEventType.Response) {
+            this.finishDocumentUpload(fileInput);
+          }
+        },
+        error: (error: unknown) => {
+          this.docUploading.set(false);
+          this.docProgress.set(null);
+          this.docError.set(this.errorMessage(error));
+        },
+      });
+      return;
+    }
+
+    this.recordsApi.uploadDocument(studentId, category, file).subscribe({
+      next: () => this.finishDocumentUpload(fileInput),
       error: (error: unknown) => {
-        this.busy.set(false);
+        this.docUploading.set(false);
+        this.docProgress.set(null);
         this.docError.set(this.errorMessage(error));
       },
     });
+  }
+
+  private finishDocumentUpload(fileInput?: HTMLInputElement): void {
+    this.docUploading.set(false);
+    this.docProgress.set(null);
+    this.selectedFile.set(null);
+    if (fileInput) fileInput.value = '';
+    this.docNotice.set('Document uploaded and sent for review.');
+    this.notice.set('Document uploaded and sent for review.');
+    this.loadRecords();
+  }
+
+  private validateDocumentFile(file: File): string | null {
+    if (file.size <= 0) {
+      return 'The selected file is empty.';
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      return 'The file must be 10 MB or smaller.';
+    }
+    const extension = file.name.split('.').pop()?.toLocaleLowerCase() ?? '';
+    const allowedExtensions = new Set(['pdf', 'jpg', 'jpeg', 'png']);
+    const allowedMimeTypes = new Set(['application/pdf', 'image/jpeg', 'image/png']);
+    if (!allowedExtensions.has(extension) || (file.type && !allowedMimeTypes.has(file.type))) {
+      return 'Choose a PDF, JPG, or PNG file.';
+    }
+    return null;
+  }
+
+  private syncSelectedDocumentType(): void {
+    const eligible = this.eligibleCategories();
+    if (!eligible.some((item) => item.code === this.documentType)) {
+      this.documentType = eligible[0]?.code ?? '';
+    }
+  }
+
+  categoryLabel(document: StudentDocumentView): string {
+    if (document.category_label) return document.category_label;
+    const match = [...STUDENT_DOCUMENT_CATEGORY_OPTIONS, ...STAFF_ONLY_CATEGORY_OPTIONS]
+      .find((item) => item.code === document.document_type);
+    if (match) return match.label;
+    return document.document_type
+      .split('_')
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+
+  documentStatusLabel(status: StudentDocumentView['status']): string {
+    if (status === 'verified') return 'Verified';
+    if (status === 'rejected') return 'Rejected';
+    return 'Pending';
   }
 
   download(document: StudentDocumentView): void {
@@ -482,7 +655,7 @@ export class StudentRecordsComponent {
       this.activeDialog.set({
         eyebrow: 'Reject student document',
         title: `Reject ${document.original_name}?`,
-        message: 'Enter a clear reason so the Record Officer can upload a corrected copy.',
+        message: 'Enter a clear reason so a corrected copy can be uploaded.',
         confirmLabel: 'Reject document',
         tone: 'danger',
         showNote: true,
@@ -706,6 +879,12 @@ export class StudentRecordsComponent {
 
   private clearRecords(): void {
     this.documents.set([]);
+    this.serverCanUpload.set(null);
+    this.serverEligibleCategories.set(null);
+    this.documentType = '';
+    this.recordsLoading.set(false);
+    this.docUploading.set(false);
+    this.docProgress.set(null);
     this.idCard.set(null);
     this.selectedFile.set(null);
     this.photoUploading.set(false);

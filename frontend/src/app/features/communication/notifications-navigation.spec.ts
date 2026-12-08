@@ -12,6 +12,7 @@ import { roleGuard } from '../../core/auth/role.guard';
 import { environment } from '../../../environments/environment';
 import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { StudentApiService } from '../students/student-api.service';
+import { AnnouncementsWorkspaceComponent } from './announcements-workspace.component';
 import { CommunicationApiService } from './communication-api.service';
 import { CommunicationWorkspaceComponent } from './communication-workspace.component';
 import { NotificationsWorkspaceComponent } from './notifications-workspace.component';
@@ -64,11 +65,15 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
 
       const links = Array.from(fixture.nativeElement.querySelectorAll('.drawer-link') as NodeListOf<HTMLAnchorElement>);
       const messagesLink = links.find((a) => a.getAttribute('href') === '/communication');
+      const announcementsLink = links.find((a) => a.getAttribute('href') === '/announcements');
       const notificationsLink = links.find((a) => a.getAttribute('href') === '/notifications');
 
       expect(messagesLink).toBeTruthy();
       expect(messagesLink?.textContent).toContain('Messages');
       expect(messagesLink?.querySelector('.nav-unread-badge')?.textContent?.trim()).toBe('3');
+
+      expect(announcementsLink).toBeTruthy();
+      expect(announcementsLink?.textContent).toContain('Announcements');
 
       expect(notificationsLink).toBeTruthy();
       expect(notificationsLink?.textContent).toContain('Notifications');
@@ -82,16 +87,18 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
       expect(messagesLink?.querySelector('.nav-unread-badge')).toBeNull();
       expect(notificationsLink?.querySelector('.nav-unread-badge')).toBeNull();
 
-      const notificationsRoute = routes.find((r) => r.path === 'notifications');
-      const allowedGuardResult = await firstValueFrom(
-        TestBed.runInInjectionContext(() =>
-          roleGuard(
-            { data: notificationsRoute?.data ?? {} } as unknown as ActivatedRouteSnapshot,
-            { url: '/notifications' } as RouterStateSnapshot,
-          ),
-        ) as Observable<boolean | UrlTree>,
-      );
-      expect(allowedGuardResult).toBe(true);
+      for (const allowedPath of ['communication', 'announcements', 'notifications']) {
+        const route = routes.find((r) => r.path === allowedPath);
+        const allowedGuardResult = await firstValueFrom(
+          TestBed.runInInjectionContext(() =>
+            roleGuard(
+              { data: route?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+              { url: `/${allowedPath}` } as RouterStateSnapshot,
+            ),
+          ) as Observable<boolean | UrlTree>,
+        );
+        expect(allowedGuardResult).toBe(true);
+      }
 
       httpMock.verify();
     }
@@ -117,9 +124,10 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     const adminHrefs = Array.from(adminFixture.nativeElement.querySelectorAll('.drawer-link') as NodeListOf<HTMLAnchorElement>)
       .map((a) => a.getAttribute('href'));
     expect(adminHrefs).not.toContain('/communication');
+    expect(adminHrefs).not.toContain('/announcements');
     expect(adminHrefs).not.toContain('/notifications');
 
-    for (const restrictedPath of ['communication', 'notifications']) {
+    for (const restrictedPath of ['communication', 'announcements', 'notifications']) {
       const route = routes.find((r) => r.path === restrictedPath);
       const result = await firstValueFrom(
         TestBed.runInInjectionContext(() =>
@@ -135,7 +143,7 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     httpMock.verify();
   });
 
-  it('keeps the Messages page focused on announcements and messages without notifications', async () => {
+  it('keeps the Messages page focused on private conversations without announcements or notifications', async () => {
     await TestBed.configureTestingModule({
       imports: [CommunicationWorkspaceComponent],
       providers: [
@@ -152,7 +160,7 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     const fixture = TestBed.createComponent(CommunicationWorkspaceComponent);
     fixture.detectChanges();
 
-    httpMock.expectOne(`${environment.apiUrl}/communication/announcements`).flush({ data: [], total: 0 });
+    httpMock.expectNone(`${environment.apiUrl}/communication/announcements`);
     httpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({
       data: [
         {
@@ -177,12 +185,20 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
 
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Messages');
-    expect(text).toContain('Announcements');
+    expect(text).not.toContain('Publish school announcement');
+    expect(text).not.toContain('Published announcements');
     expect(text).not.toContain('No notifications.');
     expect(api.unreadMessagesCount()).toBe(1);
+    expect(fixture.nativeElement.querySelector('#chat-thread-modal')).toBeNull();
 
-    // Marking message read decrements unreadMessagesCount from backend response
-    const markBtn = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
+    // Open conversation in foreground modal, then mark message read
+    const row = fixture.nativeElement.querySelector('.conversation-row') as HTMLButtonElement | null;
+    expect(row?.textContent).toContain('Teacher Physics');
+    row?.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#chat-thread-modal')).not.toBeNull();
+
+    const markBtn = Array.from(fixture.nativeElement.querySelectorAll('#chat-thread-modal button') as NodeListOf<HTMLButtonElement>)
       .find((btn) => btn.textContent?.trim() === 'Mark as read');
     markBtn?.click();
     httpMock.expectOne(`${environment.apiUrl}/communication/messages/41/read`).flush({
@@ -191,6 +207,10 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     });
     fixture.detectChanges();
     expect(api.unreadMessagesCount()).toBe(0);
+
+    (fixture.nativeElement.querySelector('#chat-modal-close-btn') as HTMLButtonElement | null)?.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#chat-thread-modal')).toBeNull();
 
     httpMock.verify();
   });
@@ -311,7 +331,7 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     const studentFixture = TestBed.createComponent(CommunicationWorkspaceComponent);
     studentFixture.detectChanges();
 
-    httpMock.expectOne(`${environment.apiUrl}/communication/announcements`).flush({ data: [], total: 0 });
+    httpMock.expectNone(`${environment.apiUrl}/communication/announcements`);
     httpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({ data: [], total: 0, unread_count: 0 });
     httpMock.expectOne(`${environment.apiUrl}/communication/recipients?student_id=12`).flush({
       data: [
@@ -337,7 +357,7 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
       body: 'Hello Director, requesting transcript stamp.',
     });
     studentSendReq.flush({ data: { id: 901 } });
-    httpMock.expectOne(`${environment.apiUrl}/communication/announcements`).flush({ data: [], total: 0 });
+    httpMock.expectNone(`${environment.apiUrl}/communication/announcements`);
     httpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({ data: [], total: 0, unread_count: 0 });
     httpMock.verify();
 
@@ -386,7 +406,7 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     const parentFixture = TestBed.createComponent(CommunicationWorkspaceComponent);
     parentFixture.detectChanges();
 
-    httpMock.expectOne(`${environment.apiUrl}/communication/announcements`).flush({ data: [], total: 0 });
+    httpMock.expectNone(`${environment.apiUrl}/communication/announcements`);
     httpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({ data: [], total: 0, unread_count: 0 });
     parentFixture.detectChanges();
 
@@ -426,7 +446,7 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     const directorFixture = TestBed.createComponent(CommunicationWorkspaceComponent);
     directorFixture.detectChanges();
 
-    httpMock.expectOne(`${environment.apiUrl}/communication/announcements`).flush({ data: [], total: 0 });
+    httpMock.expectNone(`${environment.apiUrl}/communication/announcements`);
     httpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({
       data: [
         {
@@ -447,13 +467,18 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     });
     directorFixture.detectChanges();
 
-    const replyBtn = Array.from(directorFixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
-      .find((btn) => btn.textContent?.trim() === 'Reply');
-    expect(replyBtn).toBeTruthy();
-    replyBtn?.click();
+    // Compact list stays collapsed until clicked; clicking opens foreground chat modal
+    expect(directorFixture.nativeElement.querySelector('#chat-thread-modal')).toBeNull();
+    const conversationCard = directorFixture.nativeElement.querySelector('.conversation-row') as HTMLButtonElement | null;
+    expect(conversationCard?.textContent).toContain('Parent Kassa');
+    conversationCard?.click();
     directorFixture.detectChanges();
 
-    const replyTextarea = directorFixture.nativeElement.querySelector('textarea[name="replyBody"]') as HTMLTextAreaElement | null;
+    const modal = directorFixture.nativeElement.querySelector('#chat-thread-modal') as HTMLElement | null;
+    expect(modal?.getAttribute('role')).toBe('dialog');
+    expect(modal?.getAttribute('aria-modal')).toBe('true');
+
+    const replyTextarea = directorFixture.nativeElement.querySelector('textarea[name="threadReplyBody"]') as HTMLTextAreaElement | null;
     expect(replyTextarea).toBeTruthy();
     if (replyTextarea) {
       replyTextarea.value = 'Tomorrow at 10:00 AM works.';
@@ -461,8 +486,8 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     }
     directorFixture.detectChanges();
 
-    const sendReplyBtn = Array.from(directorFixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
-      .find((btn) => btn.textContent?.trim() === 'Send reply');
+    const sendReplyBtn = Array.from(directorFixture.nativeElement.querySelectorAll('.chat-modal-reply button[type="submit"]') as NodeListOf<HTMLButtonElement>)
+      .find((btn) => btn.textContent?.trim() === 'Send');
     expect(sendReplyBtn).toBeTruthy();
     expect(sendReplyBtn?.disabled).toBe(false);
     sendReplyBtn?.click();
@@ -475,8 +500,318 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
       body: 'Tomorrow at 10:00 AM works.',
     });
     directorReplyReq.flush({ data: { id: 56 } });
-    httpMock.expectOne(`${environment.apiUrl}/communication/announcements`).flush({ data: [], total: 0 });
+    httpMock.expectNone(`${environment.apiUrl}/communication/announcements`);
     httpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({ data: [], total: 0, unread_count: 0 });
     httpMock.verify();
+  });
+
+  it('shows compact started-only conversations and opens chronological chat in a foreground modal with Escape/Close return', async () => {
+    await TestBed.configureTestingModule({
+      imports: [CommunicationWorkspaceComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: AuthService, useValue: authForRole('student') },
+        {
+          provide: AssessmentApiService,
+          useValue: {
+            myResults: vi.fn(() => of({
+              data: {
+                student: { id: 12, school_id: 5, registration_number: 'STU-012', first_name: 'Hanna', last_name: 'Tesfaye' },
+              },
+            })),
+          },
+        },
+        { provide: StudentApiService, useValue: {} },
+      ],
+    }).compileComponents();
+
+    const httpMock = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(CommunicationWorkspaceComponent);
+    fixture.detectChanges();
+
+    httpMock.expectNone(`${environment.apiUrl}/communication/announcements`);
+    // Two available recipients exist, including one with NO messages yet
+    httpMock.expectOne(`${environment.apiUrl}/communication/recipients?student_id=12`).flush({
+      data: [
+        { id: 301, name: 'Director Alpha', role: 'director', school_id: 5, school_name: 'Menelik' },
+        { id: 302, name: 'Teacher Dawit', role: 'teacher', school_id: 5, school_name: 'Menelik' },
+        { id: 303, name: 'Teacher Unused', role: 'teacher', school_id: 5, school_name: 'Menelik' },
+      ],
+      student: { id: 12, school_id: 5, school_name: 'Menelik' },
+    });
+    // Empty messages initially shows empty state + Start a message action, not empty recipient threads
+    httpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({ data: [], total: 0, unread_count: 0 });
+    fixture.detectChanges();
+    const composeSection = fixture.nativeElement.querySelector('#compose-message-section') as HTMLElement | null;
+    const messagesSection = fixture.nativeElement.querySelector('.messages-panel') as HTMLElement | null;
+    expect(composeSection && messagesSection).toBeTruthy();
+    expect(Boolean(composeSection!.compareDocumentPosition(messagesSection!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(fixture.nativeElement.querySelectorAll('.conversation-row')).toHaveLength(0);
+    expect(fixture.nativeElement.querySelector('.messages-empty-state')?.textContent).toContain('No conversations yet.');
+    expect(fixture.nativeElement.querySelector('.messages-empty-state button')?.textContent?.trim()).toBe('Start a message');
+
+    // Load started conversations; only recipients with sent/received messages appear
+    fixture.componentInstance.messages.set([
+      {
+        id: 202,
+        school_id: 5,
+        student_id: 12,
+        body: 'Please visit the office tomorrow.',
+        read_at: null,
+        created_at: '2026-12-08T10:30:00Z',
+        school: { id: 5, name: 'Menelik' },
+        sender: { id: 301, name: 'Director Alpha' },
+        recipient: { id: 77, name: 'student User' },
+        student: { registration_number: 'STU-012', first_name: 'Hanna', last_name: 'Tesfaye' },
+      },
+      {
+        id: 201,
+        school_id: 5,
+        student_id: 12,
+        body: 'First question about transcript.',
+        read_at: '2026-12-08T09:05:00Z',
+        created_at: '2026-12-08T09:00:00Z',
+        school: { id: 5, name: 'Menelik' },
+        sender: { id: 77, name: 'student User' },
+        recipient: { id: 301, name: 'Director Alpha' },
+        student: { registration_number: 'STU-012', first_name: 'Hanna', last_name: 'Tesfaye' },
+      },
+      {
+        id: 190,
+        school_id: 5,
+        student_id: 12,
+        body: 'Lab report received.',
+        read_at: '2026-12-07T09:00:00Z',
+        created_at: '2026-12-07T08:00:00Z',
+        school: { id: 5, name: 'Menelik' },
+        sender: { id: 302, name: 'Teacher Dawit' },
+        recipient: { id: 77, name: 'student User' },
+        student: { registration_number: 'STU-012', first_name: 'Hanna', last_name: 'Tesfaye' },
+      },
+    ]);
+    fixture.detectChanges();
+
+    // No open chat window by default; compact list shows only the 2 started chats sorted by latest activity
+    expect(fixture.nativeElement.querySelector('#chat-thread-modal')).toBeNull();
+    const conversationRows = Array.from(fixture.nativeElement.querySelectorAll('.conversation-row') as NodeListOf<HTMLButtonElement>);
+    expect(conversationRows).toHaveLength(2);
+    expect(conversationRows[0].textContent).toContain('Director Alpha');
+    expect(conversationRows[0].textContent).toContain('1 unread');
+    expect(conversationRows[1].textContent).toContain('Teacher Dawit');
+    expect(conversationRows.some((row) => row.textContent?.includes('Teacher Unused'))).toBe(false);
+
+    // Click first conversation card -> opens foreground chat modal in chronological order
+    conversationRows[0].click();
+    fixture.detectChanges();
+
+    const modal = fixture.nativeElement.querySelector('#chat-thread-modal') as HTMLElement | null;
+    expect(modal).not.toBeNull();
+    expect(modal?.getAttribute('role')).toBe('dialog');
+    expect(modal?.getAttribute('aria-modal')).toBe('true');
+    expect(modal?.querySelector('#chat-modal-title')?.textContent).toContain('Director Alpha');
+
+    const threadMessages = Array.from(modal!.querySelectorAll('.thread-message') as NodeListOf<HTMLElement>);
+    expect(threadMessages).toHaveLength(2);
+    expect(threadMessages[0].getAttribute('data-direction')).toBe('sent');
+    expect(threadMessages[0].textContent).toContain('First question about transcript.');
+    expect(threadMessages[1].getAttribute('data-direction')).toBe('received');
+    expect(threadMessages[1].textContent).toContain('Please visit the office tomorrow.');
+    expect(threadMessages[1].textContent).toContain('Unread');
+
+    // Reply inside the open modal
+    const replyBox = modal!.querySelector('textarea[name="threadReplyBody"]') as HTMLTextAreaElement;
+    replyBox.value = 'Thank you, I will come at 9 AM.';
+    replyBox.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const sendBtn = modal!.querySelector('.chat-modal-reply button[type="submit"]') as HTMLButtonElement;
+    sendBtn.click();
+
+    const replyPost = httpMock.expectOne(`${environment.apiUrl}/communication/messages`);
+    expect(replyPost.request.body).toEqual({
+      student_id: 12,
+      recipient_id: 301,
+      body: 'Thank you, I will come at 9 AM.',
+    });
+    replyPost.flush({ data: { id: 203 } });
+    httpMock.expectNone(`${environment.apiUrl}/communication/announcements`);
+    httpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({
+      data: [
+        {
+          id: 203,
+          school_id: 5,
+          student_id: 12,
+          body: 'Thank you, I will come at 9 AM.',
+          read_at: null,
+          created_at: '2026-12-08T10:35:00Z',
+          school: { id: 5, name: 'Menelik' },
+          sender: { id: 77, name: 'student User' },
+          recipient: { id: 301, name: 'Director Alpha' },
+          student: { registration_number: 'STU-012', first_name: 'Hanna', last_name: 'Tesfaye' },
+        },
+        {
+          id: 202,
+          school_id: 5,
+          student_id: 12,
+          body: 'Please visit the office tomorrow.',
+          read_at: null,
+          created_at: '2026-12-08T10:30:00Z',
+          school: { id: 5, name: 'Menelik' },
+          sender: { id: 301, name: 'Director Alpha' },
+          recipient: { id: 77, name: 'student User' },
+          student: { registration_number: 'STU-012', first_name: 'Hanna', last_name: 'Tesfaye' },
+        },
+      ],
+      total: 2,
+      unread_count: 1,
+    });
+    fixture.detectChanges();
+
+    // Closing with Escape returns to the conversation list without losing conversations
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#chat-thread-modal')).toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('.conversation-row')).toHaveLength(1);
+    expect(fixture.nativeElement.querySelector('.conversation-row')?.textContent).toContain('Thank you, I will come at 9 AM.');
+
+    httpMock.verify();
+  });
+
+  it('provides a dedicated Announcements page with loading/empty/error states and role-based publishing', async () => {
+    // 1. Reader roles (teacher, student, parent, education_officer) see announcements with accessible badges and NO publish form
+    for (const readerRole of ['teacher', 'student', 'parent', 'education_officer']) {
+      TestBed.resetTestingModule();
+      await TestBed.configureTestingModule({
+        imports: [AnnouncementsWorkspaceComponent],
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          { provide: AuthService, useValue: authForRole(readerRole) },
+        ],
+      }).compileComponents();
+
+      const httpMock = TestBed.inject(HttpTestingController);
+      const fixture = TestBed.createComponent(AnnouncementsWorkspaceComponent);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toContain('Loading announcements…');
+
+      if (readerRole === 'teacher') {
+        httpMock.expectOne(`${environment.apiUrl}/communication/announcements`)
+          .flush({ message: 'Unable to fetch announcements.' }, { status: 500, statusText: 'Server Error' });
+        fixture.detectChanges();
+        expect(fixture.nativeElement.textContent).toContain('Unable to fetch announcements.');
+
+        const retryBtn = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
+          .find((btn) => btn.textContent?.trim() === 'Try again');
+        retryBtn?.click();
+        fixture.detectChanges();
+      }
+
+      httpMock.expectOne(`${environment.apiUrl}/communication/announcements`).flush({
+        data: [
+          {
+            id: 71,
+            school_id: 5,
+            title: 'Midterm Schedule Update',
+            body: 'Exams begin Monday at 8:30 AM.',
+            audience_roles: ['teacher', 'student', 'parent'],
+            published_at: '2026-12-08T09:00:00Z',
+            school: { id: 5, name: 'Menelik' },
+            author: { id: 3, name: 'Director Abebe' },
+          },
+          {
+            id: 70,
+            school_id: 5,
+            title: 'Library Hours',
+            body: 'Extended study hours this week.',
+            audience_roles: ['student'],
+            published_at: '2026-12-07T08:00:00Z',
+            school: { id: 5, name: 'Menelik' },
+            author: { id: 4, name: 'Record Officer' },
+          },
+        ],
+        total: 2,
+      });
+      fixture.detectChanges();
+
+      const text = fixture.nativeElement.textContent as string;
+      expect(text).toContain('Midterm Schedule Update');
+      expect(text).toContain('Latest notice');
+      expect(text).toContain('Official notice');
+      expect(text).toContain('School: Menelik');
+      expect(text).toContain('Published by Director Abebe');
+      expect(text).not.toContain('Publish school announcement');
+      expect(fixture.nativeElement.querySelectorAll('.announcement-card')).toHaveLength(2);
+      httpMock.verify();
+    }
+
+    // 2. Empty state and Director / Record Officer publish flow
+    for (const publisherRole of ['director', 'record_officer']) {
+      TestBed.resetTestingModule();
+      await TestBed.configureTestingModule({
+        imports: [AnnouncementsWorkspaceComponent],
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          { provide: AuthService, useValue: authForRole(publisherRole) },
+        ],
+      }).compileComponents();
+
+      const httpMock = TestBed.inject(HttpTestingController);
+      const fixture = TestBed.createComponent(AnnouncementsWorkspaceComponent);
+      fixture.detectChanges();
+
+      httpMock.expectOne(`${environment.apiUrl}/communication/announcements`).flush({ data: [], total: 0 });
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toContain('No announcements yet');
+      expect(fixture.nativeElement.textContent).toContain('Publish school announcement');
+
+      fixture.componentInstance.announcement.title = 'Parent Teacher Conference';
+      fixture.componentInstance.announcement.body = 'Scheduled for Friday afternoon.';
+      fixture.componentInstance.publish();
+
+      const publishReq = httpMock.expectOne(`${environment.apiUrl}/communication/announcements`);
+      expect(publishReq.request.method).toBe('POST');
+      expect(publishReq.request.body).toEqual({
+        school_id: 5,
+        title: 'Parent Teacher Conference',
+        body: 'Scheduled for Friday afternoon.',
+        audience_roles: ['student', 'parent'],
+      });
+      publishReq.flush({
+        data: {
+          id: 80,
+          school_id: 5,
+          title: 'Parent Teacher Conference',
+          body: 'Scheduled for Friday afternoon.',
+          audience_roles: ['student', 'parent'],
+          published_at: '2026-12-09T09:00:00Z',
+          school: { id: 5, name: 'Menelik' },
+          author: { id: 77, name: `${publisherRole} User` },
+        },
+      });
+
+      httpMock.expectOne(`${environment.apiUrl}/communication/announcements`).flush({
+        data: [
+          {
+            id: 80,
+            school_id: 5,
+            title: 'Parent Teacher Conference',
+            body: 'Scheduled for Friday afternoon.',
+            audience_roles: ['student', 'parent'],
+            published_at: '2026-12-09T09:00:00Z',
+            school: { id: 5, name: 'Menelik' },
+            author: { id: 77, name: `${publisherRole} User` },
+          },
+        ],
+        total: 1,
+      });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('Announcement published.');
+      expect(fixture.nativeElement.textContent).toContain('Parent Teacher Conference');
+      httpMock.verify();
+    }
   });
 });

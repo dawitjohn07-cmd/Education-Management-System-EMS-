@@ -439,4 +439,160 @@ describe('StudentRecordsComponent (ID card design & scoped views)', () => {
     expect(imgEl?.getAttribute('src')).toBe('blob:parent-view-photo');
     expect(fixture.nativeElement.querySelector('.id-card-photo-trigger')).toBeNull();
   });
+
+  it('lets owning students upload eligible record categories with progress, blocks duplicates until rejected, and validates files separately', async () => {
+    const uploadSubject = new Subject<unknown>();
+    const initialDocsResponse = {
+      data: [
+        {
+          id: 90,
+          student_id: 257,
+          document_type: 'medical_record',
+          category_label: 'Medical Record',
+          original_name: 'clinic-old.pdf',
+          mime_type: 'application/pdf',
+          size_bytes: 512,
+          status: 'rejected' as const,
+          review_note: 'Missing clinic stamp.',
+          uploaded_by: { id: 530, name: 'Dawit Yohans Gebre' },
+          reviewed_by: { id: 102, name: 'Director' },
+          reviewed_at: '2026-12-08T12:00:00Z',
+          created_at: '2026-12-07T10:00:00Z',
+        },
+      ],
+      can_upload: true,
+      eligible_categories: [
+        { code: 'birth_certificate', label: 'Birth Certificate' },
+        { code: 'medical_record', label: 'Medical Record' },
+        { code: 'previous_transcript', label: 'Previous Transcript' },
+      ],
+    };
+    const afterUploadDocsResponse = {
+      data: [
+        {
+          id: 91,
+          student_id: 257,
+          document_type: 'birth_certificate',
+          category_label: 'Birth Certificate',
+          original_name: 'birth-cert.pdf',
+          mime_type: 'application/pdf',
+          size_bytes: 1024,
+          status: 'pending' as const,
+          review_note: null,
+          uploaded_by: { id: 530, name: 'Dawit Yohans Gebre' },
+          reviewed_by: null,
+          reviewed_at: null,
+          created_at: '2026-12-09T10:00:00Z',
+        },
+        ...initialDocsResponse.data,
+      ],
+      can_upload: true,
+      eligible_categories: [
+        { code: 'medical_record', label: 'Medical Record' },
+        { code: 'previous_transcript', label: 'Previous Transcript' },
+      ],
+    };
+
+    const recordsApi = {
+      documents: vi.fn()
+        .mockReturnValueOnce(of(initialDocsResponse))
+        .mockReturnValueOnce(of(afterUploadDocsResponse)),
+      currentIdCard: vi.fn(() => of({ data: null })),
+      uploadDocumentWithProgress: vi.fn(() => uploadSubject.asObservable()),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [StudentRecordsComponent],
+      providers: [
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: signal({
+              id: 530,
+              name: 'Dawit Yohans Gebre',
+              email: 'dawit@example.test',
+              email_verified: true,
+              must_change_password: false,
+              roles: ['student'],
+              schools: [{ id: 5, name: 'Menelik' }],
+            }),
+          },
+        },
+        { provide: StudentRecordsApiService, useValue: recordsApi },
+        { provide: StudentApiService, useValue: { list: vi.fn(() => of({ data: [], meta: { total: 0 } })) } },
+        {
+          provide: AssessmentApiService,
+          useValue: {
+            myResults: vi.fn(() => of({
+              data: {
+                student: { id: 257, registration_number: 'UGR/4343/19', first_name: 'Dawit', middle_name: 'Yohans', last_name: 'Gebre' },
+              },
+            })),
+          },
+        },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(StudentRecordsComponent);
+    fixture.detectChanges();
+
+    const docsPanel = fixture.nativeElement.querySelector('#student-documents-panel') as HTMLElement;
+    const categorySelect = docsPanel.querySelector('select[name="documentType"]') as HTMLSelectElement;
+    const optionLabels = Array.from(categorySelect.options).map((option) => option.textContent?.trim());
+    expect(optionLabels).toEqual(['Choose record category', 'Birth Certificate', 'Medical Record', 'Previous Transcript']);
+    expect(optionLabels).not.toContain('PDF');
+    expect(optionLabels).not.toContain('JPG');
+    expect(docsPanel.textContent).toContain('Missing clinic stamp.');
+
+    // Invalid file format & oversized file fail validation without calling backend
+    const fileInput = docsPanel.querySelector('input[name="documentFile"]') as HTMLInputElement;
+    const badDoc = new File(['word'], 'record.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    Object.defineProperty(fileInput, 'files', { value: [badDoc], configurable: true });
+    fileInput.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(docsPanel.textContent).toContain('Choose a PDF, JPG, or PNG file.');
+    fixture.componentInstance.uploadDocument(fileInput);
+    expect(recordsApi.uploadDocumentWithProgress).not.toHaveBeenCalled();
+
+    const hugePdf = new File([new Uint8Array(10 * 1024 * 1024 + 10)], 'huge.pdf', { type: 'application/pdf' });
+    Object.defineProperty(fileInput, 'files', { value: [hugePdf], configurable: true });
+    fileInput.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(docsPanel.textContent).toContain('The file must be 10 MB or smaller.');
+
+    // Valid upload shows progress and disables duplicate submission while uploading
+    const validPdf = new File(['%PDF-1.4'], 'birth-cert.pdf', { type: 'application/pdf' });
+    Object.defineProperty(fileInput, 'files', { value: [validPdf], configurable: true });
+    fileInput.dispatchEvent(new Event('change'));
+    fixture.componentInstance.documentType = 'birth_certificate';
+    fixture.detectChanges();
+
+    fixture.componentInstance.uploadDocument(fileInput);
+    expect(recordsApi.uploadDocumentWithProgress).toHaveBeenCalledTimes(1);
+    expect(recordsApi.uploadDocumentWithProgress).toHaveBeenCalledWith(257, 'birth_certificate', validPdf);
+
+    uploadSubject.next({ type: HttpEventType.UploadProgress, loaded: 60, total: 100 });
+    fixture.detectChanges();
+    expect(docsPanel.textContent).toContain('Uploading document… 60%');
+
+    // Second click while uploading is ignored
+    fixture.componentInstance.uploadDocument(fileInput);
+    expect(recordsApi.uploadDocumentWithProgress).toHaveBeenCalledTimes(1);
+
+    uploadSubject.next(new HttpResponse({ body: { data: afterUploadDocsResponse.data[0] } }));
+    uploadSubject.complete();
+    fixture.detectChanges();
+
+    expect(docsPanel.textContent).toContain('Document uploaded and sent for review.');
+    const updatedLabels = Array.from(categorySelect.options).map((option) => option.textContent?.trim());
+    expect(updatedLabels).toEqual(['Choose record category', 'Medical Record', 'Previous Transcript']);
+    expect(updatedLabels).not.toContain('Birth Certificate');
+    expect(docsPanel.textContent).toContain('birth-cert.pdf');
+    expect(docsPanel.textContent).toContain('Missing clinic stamp.');
+    expect(docsPanel.querySelector('.doc-upload-card')).not.toBeNull();
+    expect(docsPanel.querySelector('.doc-count-pill')?.textContent?.trim()).toBe('2 records');
+    const firstRowLabels = Array.from(docsPanel.querySelectorAll('.doc-table tbody tr:first-child td'))
+      .map((cell) => (cell as HTMLElement).getAttribute('data-label'));
+    expect(firstRowLabels).toEqual(['Category', 'File', 'Status', 'Review note', 'Uploaded', 'Actions']);
+  });
 });

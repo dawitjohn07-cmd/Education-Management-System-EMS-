@@ -113,7 +113,7 @@ interface DashboardLink {
                     }
                   </nav>
                 </section>
-                <section class="updates-card" aria-labelledby="announcements-title"><div class="updates-heading"><div><p class="eyebrow">From your community</p><h2 id="announcements-title">Recent announcements</h2></div><a routerLink="/communication">Open messages <span>→</span></a></div>
+                <section class="updates-card" aria-labelledby="announcements-title"><div class="updates-heading"><div><p class="eyebrow">From your community</p><h2 id="announcements-title">Recent announcements</h2></div><a routerLink="/announcements">Open announcements <span>→</span></a></div>
                 @if (announcementLoading()) { <p class="loading-state" role="status">Loading announcements…</p> }
                 @if (announcementError()) { <p class="dashboard-error" role="alert">{{ announcementError() }}</p> }
                 @if (announcements().length) { <div class="announcement-list">@for (announcement of announcements(); track announcement.id) { <article class="announcement-item"><span class="announcement-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path [attr.d]="icons.message" /></svg></span><div><strong>{{ announcement.title }}</strong><small>{{ announcement.school.name }} · {{ announcement.published_at | date:'mediumDate' }}</small></div><span class="announcement-chevron" aria-hidden="true">›</span></article> }</div> } @else if (!announcementLoading() && !announcementError()) { <div class="empty-announcements"><span aria-hidden="true">✦</span><p>There are no announcements for your roles and permitted schools yet.</p></div> }
@@ -220,7 +220,7 @@ export class WorkspacePageComponent {
     if (roles.includes('education_officer')) return [
       { label: 'Regional reporting', detail: 'View authorized regional summaries', path: '/regional-reporting', icon: DASHBOARD_ICONS.layers },
       { label: 'Timetable', detail: 'View approved schedules in your scope', path: '/timetable', icon: DASHBOARD_ICONS.clock },
-      { label: 'Messages', detail: 'Read authorized announcements and messages', path: '/communication', icon: DASHBOARD_ICONS.message },
+      { label: 'Messages', detail: 'Read private conversations', path: '/communication', icon: DASHBOARD_ICONS.message },
     ];
     return [
       { label: 'Assessments & results', detail: 'View published results', path: '/assessments', icon: DASHBOARD_ICONS.award },

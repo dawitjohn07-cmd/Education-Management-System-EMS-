@@ -79,6 +79,23 @@ class CommunicationWorkflowTest extends TestCase
         $this->actingAs($studentUser, 'sanctum')->getJson('/api/communication/announcements')
             ->assertOk()->assertJsonPath('data.0.title', 'School calendar update');
 
+        // Non-targeted role in the same school cannot view the student/parent-only announcement; targeted director/parent can
+        $this->actingAs($scenario['teacher_user'], 'sanctum')->getJson('/api/communication/announcements')
+            ->assertOk()->assertJsonCount(0, 'data');
+
+        $director = User::factory()->create();
+        $this->assignRole($director, 'director', 'Director');
+        $director->schools()->attach($scenario['school'], ['position' => 'Director', 'status' => 'active']);
+        $this->actingAs($director, 'sanctum')->postJson('/api/communication/announcements', [
+            'school_id' => $scenario['school']->id,
+            'title' => 'Staff briefing',
+            'body' => 'Faculty meeting at 3 PM.',
+            'audience_roles' => ['teacher'],
+        ])->assertCreated();
+
+        $this->actingAs($scenario['teacher_user'], 'sanctum')->getJson('/api/communication/announcements')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.title', 'Staff briefing');
+
         $unrelatedStudent = User::factory()->create();
         $this->assignRole($unrelatedStudent, 'student', 'Student');
         Student::factory()->create(['user_id' => $unrelatedStudent->id]);

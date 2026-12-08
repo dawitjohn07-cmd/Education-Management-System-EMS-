@@ -12,10 +12,23 @@ export interface StudentRecordOption {
   last_name: string;
 }
 
+export type StudentDocumentCategoryCode =
+  | 'birth_certificate'
+  | 'medical_record'
+  | 'previous_transcript'
+  | 'identity_document'
+  | 'other';
+
+export interface StudentDocumentCategoryOption {
+  code: StudentDocumentCategoryCode | string;
+  label: string;
+}
+
 export interface StudentDocumentView {
   id: number;
   student_id: number;
-  document_type: 'birth_certificate' | 'previous_transcript' | 'medical_record' | 'identity_document' | 'other';
+  document_type: StudentDocumentCategoryCode | string;
+  category_label?: string;
   original_name: string;
   mime_type: string;
   size_bytes: number;
@@ -56,6 +69,8 @@ export interface StudentRecordPage<T> {
   data: T[];
   links: Record<string, string | null>;
   meta: { current_page: number; last_page: number; total: number };
+  can_upload?: boolean;
+  eligible_categories?: StudentDocumentCategoryOption[];
 }
 
 @Injectable({ providedIn: 'root' })
@@ -74,6 +89,21 @@ export class StudentRecordsApiService {
     form.append('file', file, file.name);
 
     return this.http.post<StudentRecordEnvelope<StudentDocumentView>>(`${this.api}/students/${studentId}/documents`, form);
+  }
+
+  uploadDocumentWithProgress(
+    studentId: number,
+    documentType: StudentDocumentView['document_type'],
+    file: File,
+  ): Observable<HttpEvent<StudentRecordEnvelope<StudentDocumentView>>> {
+    const form = new FormData();
+    form.append('document_type', documentType);
+    form.append('file', file, file.name);
+
+    return this.http.post<StudentRecordEnvelope<StudentDocumentView>>(`${this.api}/students/${studentId}/documents`, form, {
+      reportProgress: true,
+      observe: 'events',
+    });
   }
 
   downloadDocument(documentId: number): Observable<Blob> {

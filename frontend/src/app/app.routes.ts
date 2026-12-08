@@ -138,6 +138,12 @@ export const routes: Routes = [
     loadComponent: () => import('./features/communication/communication-workspace.component').then((module) => module.CommunicationWorkspaceComponent),
   },
   {
+    path: 'announcements',
+    canActivate: [authenticatedGuard, roleGuard],
+    data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] },
+    loadComponent: () => import('./features/communication/announcements-workspace.component').then((module) => module.AnnouncementsWorkspaceComponent),
+  },
+  {
     path: 'notifications',
     canActivate: [authenticatedGuard, roleGuard],
     data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] },

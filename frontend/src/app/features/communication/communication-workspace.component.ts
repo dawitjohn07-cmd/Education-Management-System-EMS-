@@ -1,12 +1,26 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, HostListener, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import { AssessmentApiService } from '../assessments/assessment-api.service';
 import { AssessmentAssignment } from '../assessments/assessment.models';
 import { StudentApiService, StudentView } from '../students/student-api.service';
-import { CommunicationApiService, CommunicationRecipient, EmsAnnouncement, EmsMessage } from './communication-api.service';
+import { CommunicationApiService, CommunicationRecipient, EmsMessage } from './communication-api.service';
+
+export interface MessageThread {
+  key: string;
+  schoolId: number;
+  schoolName: string | null;
+  studentId: number;
+  studentName: string;
+  studentRegNo: string;
+  otherPartyId: number;
+  otherPartyName: string;
+  messages: EmsMessage[];
+  lastMessage: EmsMessage;
+  unreadCount: number;
+}
 
 @Component({
   selector: 'app-communication-workspace',
@@ -14,24 +28,12 @@ import { CommunicationApiService, CommunicationRecipient, EmsAnnouncement, EmsMe
   imports: [FormsModule, DatePipe],
   template: `
     <main class="page">
-      <header><div><p class="eyebrow">School community</p><h1>Messages</h1><p class="page-description">Send direct messages and read school announcements for your authorized classes and schools.</p></div><button type="button" class="secondary" (click)="refresh()">Refresh</button></header>
+      <header><div><p class="eyebrow">School community</p><h1>Messages</h1><p class="page-description">Send and manage private conversations for your authorized classes and schools.</p></div><button type="button" class="secondary" (click)="refresh()">Refresh</button></header>
       @if (busy()) { <p role="status">Loading messages…</p> }
-
-      @if (canPublish()) {
-        <section class="panel"><h2>Publish school announcement</h2>
-          @if (announcementError()) { <p class="notice error" role="alert">{{ announcementError() }}</p> }
-          @if (announcementNotice()) { <p class="notice success" role="status">{{ announcementNotice() }}</p> }
-          <form class="form-grid" (ngSubmit)="publish()">
-          @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ schools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label>School<select name="school" [(ngModel)]="announcement.school_id" required><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
-          <label>Title<input name="title" maxlength="180" [(ngModel)]="announcement.title" required></label>
-          <label class="wide">Message<textarea name="announcement_body" rows="3" maxlength="10000" [(ngModel)]="announcement.body" required></textarea></label>
-          <fieldset class="wide"><legend>Audience</legend>@for (role of audienceOptions; track role) { <label class="check"><input type="checkbox" [checked]="announcement.audience_roles.includes(role)" (change)="toggleAudience(role, $event)">{{ role.replace('_', ' ') }}</label> }</fieldset>
-          <button type="submit" [disabled]="busy()">Publish announcement</button>
-        </form></section>
-      }
+      @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
 
       @if (canMessage()) {
-        <section class="panel"><h2>Send a message</h2>
+        <section id="compose-message-section" class="panel"><h2>Send a message</h2>
           @if (messageError()) { <p class="notice error" role="alert">{{ messageError() }}</p> }
           @if (messageNotice()) { <p class="notice success" role="status">{{ messageNotice() }}</p> }
           <div class="form-grid">
@@ -54,35 +56,146 @@ import { CommunicationApiService, CommunicationRecipient, EmsAnnouncement, EmsMe
         </div></section>
       }
 
-      <section class="panel"><h2>Announcements <small>{{ announcements().length }}</small></h2>
-        @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
-        @if (!announcements().length && !busy()) { <p class="empty">No announcements are available for your role and school.</p> }
-        @for (item of announcements(); track item.id) { <article class="panel"><p class="eyebrow">{{ item.school.name }} · {{ item.audience_roles.join(', ') }}</p><h3>{{ item.title }}</h3><p>{{ item.body }}</p><p class="help">{{ item.author.name }} · {{ item.published_at | date:'medium' }}</p></article> }
+      <section class="panel messages-panel">
+        <div class="messages-header">
+          <h2>Messages <small>{{ conversations().length }} {{ conversations().length === 1 ? 'conversation' : 'conversations' }}</small></h2>
+        </div>
+        @if (!conversations().length && !busy()) {
+          <div class="messages-empty-state">
+            <p>No conversations yet.@if (canMessage()) { Use the compose form above to start a message with an authorized teacher, director, student, or parent. }</p>
+            @if (canMessage()) {
+              <button type="button" class="secondary" (click)="focusComposeSection()">Start a message</button>
+            }
+          </div>
+        }
+        @if (conversations().length) {
+          <div class="conversation-list" role="list" aria-label="Conversations">
+            @for (thread of conversations(); track thread.key) {
+              <button
+                type="button"
+                role="listitem"
+                class="ghost conversation-row"
+                [attr.data-conversation-key]="thread.key"
+                [class.active]="isConversationOpen(thread)"
+                [class.unread]="thread.unreadCount > 0"
+                [attr.aria-expanded]="isConversationOpen(thread)"
+                (click)="openConversation(thread, $event)"
+              >
+                <span class="chat-avatar" aria-hidden="true">{{ initials(thread.otherPartyName) }}</span>
+                <span class="conversation-main">
+                  <span class="conversation-head">
+                    <span class="conversation-name">{{ thread.otherPartyName }}</span>
+                    <span class="conversation-context">{{ thread.studentName }}@if (thread.schoolName) { · {{ thread.schoolName }} }</span>
+                  </span>
+                  <p class="conversation-preview">{{ previewSenderPrefix(thread.lastMessage) }}{{ thread.lastMessage.body }}</p>
+                </span>
+                <span class="conversation-aside">
+                  <time class="conversation-time" [attr.datetime]="thread.lastMessage.created_at">{{ thread.lastMessage.created_at | date:'short' }}</time>
+                  @if (thread.unreadCount > 0) {
+                    <span class="thread-unread-pill">{{ thread.unreadCount }} unread</span>
+                  } @else {
+                    <span class="thread-read-pill">Read</span>
+                  }
+                </span>
+              </button>
+            }
+          </div>
+        }
       </section>
 
-      <section class="panel"><h2>Messages <small>{{ messages().length }}</small></h2>
-        @if (!messages().length && !busy()) { <p class="empty">No messages yet.</p> }
-        @for (item of messages(); track item.id) { <article class="panel"><p class="eyebrow">@if (item.school?.name) { {{ item.school?.name }} · }{{ item.student.first_name }} {{ item.student.last_name }} · {{ item.created_at | date:'medium' }}</p><p><strong>{{ item.sender.name }}</strong> → {{ item.recipient.name }}</p><p>{{ item.body }}</p>
-          <div class="actions">
-            @if (item.recipient.id === userId() && !item.read_at) { <button type="button" class="secondary" (click)="markRead(item)">Mark as read</button> } @else if (item.read_at) { <span class="help">Read</span> }
-            @if (canReplyTo(item)) { <button type="button" class="secondary" (click)="startReply(item)">Reply</button> }
-          </div>
-          @if (replyingMessageId() === item.id) {
-            <div class="form-grid" style="margin-top: 0.75rem;">
-              <p class="school-scope-label wide">Replying to <strong>{{ replyRecipientName(item) }}</strong> about {{ item.student.first_name }} {{ item.student.last_name }}@if (item.school?.name) { ({{ item.school?.name }}) }</p>
-              @if (replyError()) { <p class="notice error wide" role="alert">{{ replyError() }}</p> }
-              <label class="wide">Reply message<textarea name="replyBody" rows="3" maxlength="5000" [(ngModel)]="replyBody" required></textarea></label>
-              <div class="actions wide">
-                <button type="button" [disabled]="busy() || !replyBody.trim()" (click)="sendReply(item)">Send reply</button>
-                <button type="button" class="secondary" (click)="cancelReply()">Cancel</button>
+      @if (activeConversation(); as thread) {
+        <div class="chat-modal-backdrop" (click)="onChatModalBackdropClick($event)">
+          <section
+            id="chat-thread-modal"
+            class="chat-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chat-modal-title"
+            aria-describedby="chat-modal-context"
+            (keydown)="onChatModalKeydown($event)"
+          >
+            <header class="chat-modal-header">
+              <div class="chat-modal-identity">
+                <span class="chat-avatar" aria-hidden="true">{{ initials(thread.otherPartyName) }}</span>
+                <div>
+                  <h2 id="chat-modal-title">{{ thread.otherPartyName }}</h2>
+                  <p id="chat-modal-context" class="chat-modal-subtitle">
+                    {{ currentUserLabel() }} ↔ {{ thread.otherPartyName }} · {{ thread.studentName }} ({{ thread.studentRegNo }})@if (thread.schoolName) { · {{ thread.schoolName }} }
+                  </p>
+                </div>
               </div>
+              <div class="chat-modal-header-actions">
+                @if (thread.unreadCount > 0) {
+                  <span class="thread-unread-pill">{{ thread.unreadCount }} unread</span>
+                } @else {
+                  <span class="thread-read-pill">All read</span>
+                }
+                <button
+                  id="chat-modal-close-btn"
+                  type="button"
+                  class="secondary"
+                  aria-label="Close chat window"
+                  (click)="closeChatModal()"
+                >Close</button>
+              </div>
+            </header>
+
+            <div id="chat-modal-messages" class="chat-modal-messages" aria-live="polite">
+              @for (item of thread.messages; track item.id) {
+                <article
+                  class="thread-message"
+                  [class.sent]="isSentByMe(item)"
+                  [class.received]="!isSentByMe(item)"
+                  [class.unread]="isMessageUnread(item)"
+                  [attr.data-direction]="isSentByMe(item) ? 'sent' : 'received'"
+                >
+                  <div class="thread-message-meta">
+                    <span class="thread-direction-pill" [class.sent]="isSentByMe(item)" [class.received]="!isSentByMe(item)">
+                      {{ isSentByMe(item) ? 'You · Sent' : 'Received' }}
+                    </span>
+                    <span class="thread-message-parties"><strong>{{ item.sender.name }}</strong> → {{ item.recipient.name }}</span>
+                    <time class="thread-message-time" [attr.datetime]="item.created_at">{{ item.created_at | date:'medium' }}</time>
+                  </div>
+                  <p class="thread-message-body">{{ item.body }}</p>
+                  <div class="thread-message-footer">
+                    @if (isMessageUnread(item)) {
+                      <span class="thread-unread-pill">Unread</span>
+                      <button type="button" class="secondary" (click)="markRead(item)">Mark as read</button>
+                    } @else if (item.read_at) {
+                      <span class="thread-read-pill">Read</span>
+                    } @else if (isSentByMe(item)) {
+                      <span class="thread-read-pill">Sent</span>
+                    }
+                  </div>
+                </article>
+              }
             </div>
-          }
-        </article> }
-      </section>
+
+            @if (canReplyToThread(thread)) {
+              <form class="chat-modal-reply" (ngSubmit)="sendThreadReply(thread)">
+                @if (replyError()) { <p class="notice error" role="alert">{{ replyError() }}</p> }
+                @if (replyNotice()) { <p class="notice success" role="status">{{ replyNotice() }}</p> }
+                <div class="chat-reply-row">
+                  <textarea
+                    name="threadReplyBody"
+                    rows="2"
+                    maxlength="5000"
+                    [value]="replyBody()"
+                    (input)="replyBody.set($any($event.target).value)"
+                    [attr.aria-label]="'Reply to ' + thread.otherPartyName"
+                    [placeholder]="'Reply to ' + thread.otherPartyName + '…'"
+                    required
+                  ></textarea>
+                  <button type="submit" [disabled]="busy() || !replyBody().trim()">Send</button>
+                </div>
+              </form>
+            }
+          </section>
+        </div>
+      }
     </main>
   `,
-  styleUrl: '../students/student-operations.component.scss',
+  styleUrls: ['../students/student-operations.component.scss', './communication-workspace.component.scss'],
 })
 export class CommunicationWorkspaceComponent {
   private readonly auth = inject(AuthService);
@@ -97,10 +210,7 @@ export class CommunicationWorkspaceComponent {
   readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
   readonly isStudent = computed(() => this.hasRole('student'));
   readonly isParent = computed(() => this.hasRole('parent'));
-  readonly canPublish = computed(() => this.hasRole('director') || this.hasRole('record_officer'));
   readonly canMessage = computed(() => this.isTeacher() || this.isDirector() || this.isStudent() || this.isParent());
-  readonly audienceOptions = ['teacher', 'student', 'parent'];
-  readonly announcements = signal<EmsAnnouncement[]>([]);
   readonly messages = signal<EmsMessage[]>([]);
   readonly assignments = signal<AssessmentAssignment[]>([]);
   readonly roster = signal<StudentView[]>([]);
@@ -109,15 +219,23 @@ export class CommunicationWorkspaceComponent {
   readonly recipients = signal<CommunicationRecipient[]>([]);
   readonly selectedStudentId = signal<number | null>(null);
   readonly selectedStudentSchoolName = signal<string | null>(null);
-  readonly replyingMessageId = signal<number | null>(null);
+  readonly selectedConversationKey = signal<string | null>(null);
   readonly replyError = signal<string | null>(null);
+  readonly replyNotice = signal<string | null>(null);
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
-  readonly announcementError = signal<string | null>(null);
-  readonly announcementNotice = signal<string | null>(null);
   readonly messageError = signal<string | null>(null);
   readonly messageNotice = signal<string | null>(null);
+  readonly currentUserLabel = computed(() => this.user()?.name ?? 'You');
+  readonly conversations = computed<MessageThread[]>(() => this.buildConversations(this.messages()));
+  readonly activeConversation = computed<MessageThread | null>(() => {
+    const selectedKey = this.selectedConversationKey();
+    if (!selectedKey) return null;
+    return this.conversations().find((thread) => thread.key === selectedKey) ?? null;
+  });
+  private lastChatTrigger: HTMLElement | null = null;
+  private lastChatConversationKey: string | null = null;
   readonly selectedStudentContext = computed(() => {
     const id = this.selectedStudentId();
     if (!id) return null;
@@ -133,8 +251,7 @@ export class CommunicationWorkspaceComponent {
   studentId: number | null = null;
   recipientId: number | null = null;
   messageBody = '';
-  replyBody = '';
-  announcement = { school_id: null as number | null, title: '', body: '', audience_roles: ['student', 'parent'] };
+  readonly replyBody = signal('');
 
   constructor() {
     this.refresh();
@@ -166,14 +283,9 @@ export class CommunicationWorkspaceComponent {
         error: (error: unknown) => this.fail(error),
       });
     }
-    this.announcement.school_id = this.schools()[0]?.id ?? null;
   }
 
   refresh(): void {
-    this.api.announcements().subscribe({
-      next: (response) => this.announcements.set(response.data),
-      error: (error: unknown) => this.fail(error),
-    });
     this.api.messages(this.userId()).subscribe({
       next: (response) => this.messages.set(response.data),
       error: (error: unknown) => this.fail(error),
@@ -222,54 +334,20 @@ export class CommunicationWorkspaceComponent {
     });
   }
 
-  publish(): void {
-    const schoolId = this.announcement.school_id;
-    if (schoolId === null || this.announcement.audience_roles.length === 0) return;
-    const payload = {
-      school_id: schoolId,
-      title: this.announcement.title,
-      body: this.announcement.body,
-      audience_roles: this.announcement.audience_roles,
-    };
-    this.busy.set(true);
-    this.announcementError.set(null);
-    this.announcementNotice.set(null);
-    this.api.publishAnnouncement(payload).subscribe({
-      next: () => {
-        this.busy.set(false);
-        this.announcementNotice.set('Announcement published.');
-        this.notice.set('Announcement published.');
-        this.announcement.title = '';
-        this.announcement.body = '';
-        this.refresh();
-      },
-      error: (error: unknown) => {
-        const msg = this.extractError(error);
-        this.busy.set(false);
-        this.announcementError.set(msg);
-        this.error.set(msg);
-      },
-    });
-  }
-
-  toggleAudience(role: string, event: Event): void {
-    const checked = (event.target as HTMLInputElement).checked;
-    this.announcement.audience_roles = checked
-      ? [...new Set([...this.announcement.audience_roles, role])]
-      : this.announcement.audience_roles.filter((item) => item !== role);
-  }
-
   sendMessage(): void {
     if (!this.studentId || !this.recipientId || !this.messageBody.trim()) return;
     this.busy.set(true);
     this.messageError.set(null);
     this.messageNotice.set(null);
     this.api.sendMessage(this.studentId, this.recipientId, this.messageBody.trim()).subscribe({
-      next: () => {
+      next: (response) => {
         this.busy.set(false);
         this.messageNotice.set('Message sent.');
         this.notice.set('Message sent.');
         this.messageBody = '';
+        if (response?.data?.sender?.id && response?.data?.recipient?.id && response?.data?.student_id) {
+          this.selectedConversationKey.set(this.threadKeyForMessage(response.data));
+        }
         this.refresh();
       },
       error: (error: unknown) => {
@@ -288,41 +366,125 @@ export class CommunicationWorkspaceComponent {
     });
   }
 
-  canReplyTo(item: EmsMessage): boolean {
-    return this.canMessage() && this.replyTargetId(item) !== null;
-  }
-
-  replyRecipientName(item: EmsMessage): string {
-    return item.sender.id === this.userId() ? item.recipient.name : item.sender.name;
-  }
-
-  startReply(item: EmsMessage): void {
-    this.replyingMessageId.set(item.id);
-    this.replyBody = '';
+  openConversation(thread: MessageThread, event?: Event): void {
+    this.lastChatTrigger = (event?.currentTarget as HTMLElement | null) ?? null;
+    this.lastChatConversationKey = thread.key;
+    this.selectedConversationKey.set(thread.key);
+    this.replyBody.set('');
     this.replyError.set(null);
+    this.replyNotice.set(null);
+    setTimeout(() => {
+      const container = document.getElementById('chat-modal-messages');
+      if (container) container.scrollTop = container.scrollHeight;
+      const modal = document.getElementById('chat-thread-modal');
+      const replyField = modal?.querySelector<HTMLTextAreaElement>('textarea[name="threadReplyBody"]');
+      (replyField ?? document.getElementById('chat-modal-close-btn'))?.focus();
+    }, 0);
   }
 
-  cancelReply(): void {
-    this.replyingMessageId.set(null);
-    this.replyBody = '';
+  closeChatModal(): void {
+    const trigger = this.lastChatTrigger;
+    const fallbackKey = this.lastChatConversationKey;
+    this.lastChatTrigger = null;
+    this.lastChatConversationKey = null;
+    this.selectedConversationKey.set(null);
     this.replyError.set(null);
+    this.replyNotice.set(null);
+    setTimeout(() => {
+      if (trigger?.isConnected) {
+        trigger.focus();
+      } else if (fallbackKey) {
+        document.querySelector<HTMLElement>(`.conversation-row[data-conversation-key="${fallbackKey}"]`)?.focus();
+      }
+    }, 0);
   }
 
-  sendReply(item: EmsMessage): void {
-    const recipientId = this.replyTargetId(item);
-    const body = this.replyBody.trim();
-    if (!recipientId || !body) return;
+  onChatModalBackdropClick(event: MouseEvent): void {
+    if (event.target === event.currentTarget) {
+      this.closeChatModal();
+    }
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  onDocumentKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && this.activeConversation() !== null) {
+      event.preventDefault();
+      this.closeChatModal();
+    }
+  }
+
+  onChatModalKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Tab') return;
+    const modal = event.currentTarget as HTMLElement | null;
+    if (!modal) return;
+    const focusables = Array.from(
+      modal.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => el.offsetParent !== null || el.getClientRects().length > 0);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  focusComposeSection(): void {
+    const section = document.getElementById('compose-message-section');
+    if (typeof section?.scrollIntoView === 'function') {
+      section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    const target = section?.querySelector<HTMLElement>('select, textarea, input');
+    target?.focus();
+  }
+
+  initials(name: string): string {
+    return name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase() || '?';
+  }
+
+  previewSenderPrefix(item: EmsMessage): string {
+    return this.isSentByMe(item) ? 'You: ' : '';
+  }
+
+  isConversationOpen(thread: MessageThread): boolean {
+    return this.activeConversation()?.key === thread.key;
+  }
+
+  isSentByMe(item: EmsMessage): boolean {
+    return this.userId() !== null && item.sender.id === this.userId();
+  }
+
+  isMessageUnread(item: EmsMessage): boolean {
+    return this.userId() !== null && item.recipient.id === this.userId() && !item.read_at;
+  }
+
+  canReplyToThread(thread: MessageThread): boolean {
+    return this.canMessage() && this.userId() !== null && thread.otherPartyId !== this.userId();
+  }
+
+  sendThreadReply(thread: MessageThread): void {
+    const body = this.replyBody().trim();
+    if (!this.canReplyToThread(thread) || !body) return;
     this.busy.set(true);
     this.replyError.set(null);
-    this.messageNotice.set(null);
-    this.api.sendMessage(item.student_id, recipientId, body).subscribe({
+    this.replyNotice.set(null);
+    this.selectedConversationKey.set(thread.key);
+    this.api.sendMessage(thread.studentId, thread.otherPartyId, body).subscribe({
       next: () => {
         this.busy.set(false);
-        this.replyingMessageId.set(null);
-        this.replyBody = '';
-        this.messageNotice.set('Reply sent.');
+        this.replyBody.set('');
+        this.replyNotice.set('Reply sent.');
         this.notice.set('Reply sent.');
         this.refresh();
+        setTimeout(() => {
+          const container = document.getElementById('chat-modal-messages');
+          if (container) container.scrollTop = container.scrollHeight;
+        }, 0);
       },
       error: (error: unknown) => {
         this.busy.set(false);
@@ -341,11 +503,58 @@ export class CommunicationWorkspaceComponent {
     return role.split('_').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
   }
 
-  private replyTargetId(item: EmsMessage): number | null {
+  private buildConversations(items: EmsMessage[]): MessageThread[] {
+    const grouped = new Map<string, EmsMessage[]>();
+    for (const item of items) {
+      const key = this.threadKeyForMessage(item);
+      const bucket = grouped.get(key) ?? [];
+      bucket.push(item);
+      grouped.set(key, bucket);
+    }
+
     const currentId = this.userId();
-    if (!currentId) return null;
-    const targetId = item.sender.id === currentId ? item.recipient.id : item.sender.id;
-    return targetId !== currentId ? targetId : null;
+    const threads: MessageThread[] = [];
+
+    for (const [key, group] of grouped.entries()) {
+      const sorted = [...group].sort((left, right) => {
+        const leftTime = Date.parse(left.created_at) || 0;
+        const rightTime = Date.parse(right.created_at) || 0;
+        return leftTime !== rightTime ? leftTime - rightTime : left.id - right.id;
+      });
+      const lastMessage = sorted[sorted.length - 1];
+      const counterpart = currentId !== null && lastMessage.sender.id === currentId
+        ? lastMessage.recipient
+        : lastMessage.sender;
+      const schoolId = lastMessage.school_id ?? lastMessage.school?.id ?? lastMessage.student.school_id ?? 0;
+      const unreadCount = sorted.filter((message) => currentId !== null && message.recipient.id === currentId && !message.read_at).length;
+
+      threads.push({
+        key,
+        schoolId,
+        schoolName: lastMessage.school?.name ?? null,
+        studentId: lastMessage.student_id,
+        studentName: `${lastMessage.student.first_name} ${lastMessage.student.last_name}`.trim(),
+        studentRegNo: lastMessage.student.registration_number,
+        otherPartyId: counterpart.id,
+        otherPartyName: counterpart.name,
+        messages: sorted,
+        lastMessage,
+        unreadCount,
+      });
+    }
+
+    return threads.sort((left, right) => {
+      const leftTime = Date.parse(left.lastMessage.created_at) || 0;
+      const rightTime = Date.parse(right.lastMessage.created_at) || 0;
+      return rightTime !== leftTime ? rightTime - leftTime : right.lastMessage.id - left.lastMessage.id;
+    });
+  }
+
+  private threadKeyForMessage(item: EmsMessage): string {
+    const schoolId = item.school_id ?? item.school?.id ?? item.student?.school_id ?? 0;
+    const minParty = Math.min(item.sender.id, item.recipient.id);
+    const maxParty = Math.max(item.sender.id, item.recipient.id);
+    return `${schoolId}:${item.student_id}:${minParty}:${maxParty}`;
   }
 
   private hasRole(role: string): boolean { return this.user()?.roles.includes(role) ?? false; }

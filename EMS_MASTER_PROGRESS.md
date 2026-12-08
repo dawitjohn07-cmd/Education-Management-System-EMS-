@@ -1031,3 +1031,76 @@ Strengthened the Angular workflow test to click all three quick-action buttons, 
   - Angular production build (`npx ng build`): **PASS** (`D:\EMS\frontend\dist\ems`, initial total `332.90 kB` raw / `87.89 kB` transfer), and restarted `ems-frontend-1`.
 
 
+## Email-Style Conversation Threads on Messages Page — 2026-12-08
+
+- **Changes made**:
+  - **Grouped Email-Thread Layout & Styles**:
+    - [`communication-workspace.component.scss`](file:///d:/EMS/frontend/src/app/features/communication/communication-workspace.component.scss): created responsive green/cream two-pane desktop thread layout (`.threads-layout`, `.conversation-list`, `.thread-view`, `.thread-messages`) stacking cleanly on mobile (`< 900px`), visually distinguishing sent (`border-right: 4px solid var(--brand)`, soft green tint) and received (`border-left: 4px solid var(--brand-2)`, crisp surface) messages alongside explicit text badges.
+    - [`communication-workspace.component.ts`](file:///d:/EMS/frontend/src/app/features/communication/communication-workspace.component.ts): grouped messages by real `(school_id, student_id, sorted participant IDs)` conversations sorted by latest activity, ordered messages chronologically (`oldest -> newest`) inside the open thread, replaced per-message Reply buttons with a single open-thread reply form (`threadReplyBody` signal + **Send** button) keeping full history visible while replying, highlighted the active conversation with `aria-current="true"`, displayed sender/recipient names clearly on conversations and every message, and preserved `Unread`/`Read` badges + `Mark as read`.
+  - **Focused Tests**:
+    - [`notifications-navigation.spec.ts`](file:///d:/EMS/frontend/src/app/features/communication/notifications-navigation.spec.ts): updated Director reply verification to use the single open-thread reply form and added `'groups messages into chronological email-style threads with sent/received distinction, single reply box, and open-conversation state'` covering grouping, chronological order, sent/received markers, single reply `Send`, unread/read indicators, and conversation switching.
+- **Actual verification results**:
+  - Backend communication suite (`tests/Feature/Communication` on `ems_test_database`): **7 passed (124 assertions)**.
+  - Frontend Vitest (`npx ng test --watch=false`): **16 test files passed (16), 68 tests passed (68)**.
+  - Angular production build (`npx ng build`): **PASS** (`D:\EMS\frontend\dist\ems`, initial total `332.90 kB` raw / `87.91 kB` transfer), and restarted `ems-frontend-1`.
+
+
+## Compact Chat List & Foreground Chat Modal on Messages Page — 2026-12-08
+
+- **Changes made**:
+  - **Compact Chat List & Responsive Foreground Chat Modal**:
+    - [`communication-workspace.component.scss`](file:///d:/EMS/frontend/src/app/features/communication/communication-workspace.component.scss): replaced the side-by-side inline split with compact single-column chat rows (`.conversation-row`, 42px `.chat-avatar`, single-line preview, time, and unread pill) plus a centered foreground modal (`.chat-modal-backdrop`, `.chat-modal` sizing to `92dvh` full-width sheet on `@media (max-width: 720px)`) with a sticky header, scrollable chronological `.chat-modal-messages` pane, and pinned compact `.chat-modal-reply` input/button bar.
+    - [`communication-workspace.component.ts`](file:///d:/EMS/frontend/src/app/features/communication/communication-workspace.component.ts): kept `selectedConversationKey` closed (`null`) by default so only started conversations appear in the compact list sorted by latest activity, added a clear `"No conversations yet"` empty state with a **Start a message** focus button when no conversations exist, opened clicked conversations inside `#chat-thread-modal` (`role="dialog"`, `aria-modal="true"`) with chronological sent/received bubbles, persistent recipient name header, compact reply textarea + **Send** button, and accessible **Close** / backdrop click / **Escape** / `Tab` trapping that returns focus to the triggering card without losing the user's list state.
+  - **Focused Tests**:
+    - [`notifications-navigation.spec.ts`](file:///d:/EMS/frontend/src/app/features/communication/notifications-navigation.spec.ts): updated Messages page tests for compact started-only chat cards (verifying unmessaged recipients are excluded and empty state offers **Start a message**), opening `#chat-thread-modal` on click, marking messages read inside the modal, sending replies via `.chat-modal-reply`, and closing via Close / **Escape** back to the list.
+- **Actual verification results**:
+  - Backend communication suite (`tests/Feature/Communication` on `ems_test_database`): **7 passed (124 assertions)**.
+  - Frontend Vitest (`npx ng test --watch=false`): **16 test files passed (16), 68 tests passed (68)**.
+  - Angular production build (`npx ng build`): **PASS** (`D:\EMS\frontend\dist\ems`, initial total `332.90 kB` raw / `87.80 kB` transfer), and restarted `ems-frontend-1`.
+
+
+## Separated Announcements Navigation & Dedicated Page — 2026-12-09
+
+- **Changes made**:
+  - **Dedicated Announcements Page & Styles**:
+    - [`announcements-workspace.component.ts`](file:///d:/EMS/frontend/src/app/features/communication/announcements-workspace.component.ts), [`announcements-workspace.component.scss`](file:///d:/EMS/frontend/src/app/features/communication/announcements-workspace.component.scss), and [`styles.scss`](file:///d:/EMS/frontend/src/styles.scss): built dedicated `/announcements` page reusing existing `CommunicationApiService.announcements()` and `publishAnnouncement()`, displaying responsive high-contrast EMS green/cream announcement cards (`.announcement-card`, `.featured` highlight on the latest notice) with explicit non-color-alone text pills (`Latest notice` / `Official notice`, `School: ...`, `Audience: ...`), author and timestamp footer, loading/empty/retryable-error states, and Director/Record Officer school-scoped publishing controls.
+  - **Navigation, Routes & Separated Messages**:
+    - [`app.ts`](file:///d:/EMS/frontend/src/app/app.ts), [`app.routes.ts`](file:///d:/EMS/frontend/src/app/app.routes.ts), and [`workspace-page.component.ts`](file:///d:/EMS/frontend/src/app/features/workspace/workspace-page.component.ts): added **Announcements** (`/announcements`) to the `Community` sidebar group and `roleGuard` for all six authorized roles (`teacher`, `record_officer`, `director`, `student`, `parent`, `education_officer`) while excluding `system_admin`, updated Messages nav hint to `Direct conversations`, and pointed the dashboard **Recent announcements** widget link to `/announcements` (`Open announcements →`).
+    - [`communication-workspace.component.ts`](file:///d:/EMS/frontend/src/app/features/communication/communication-workspace.component.ts): removed all announcement state, publishing form, listing, and `/communication/announcements` API calls so `/communication` focuses strictly on **Send a message** and private conversations.
+  - **Focused Tests**:
+    - [`CommunicationWorkflowTest.php`](file:///d:/EMS/Backend/tests/Feature/Communication/CommunicationWorkflowTest.php): expanded announcement visibility assertions verifying non-targeted same-school roles are excluded while targeted roles and authors receive scoped announcements.
+    - [`notifications-navigation.spec.ts`](file:///d:/EMS/frontend/src/app/features/communication/notifications-navigation.spec.ts): verified `/announcements` sidebar navigation and `roleGuard` across all 6 authorized roles vs `system_admin`, confirmed `CommunicationWorkspaceComponent` makes no `/communication/announcements` requests, and added dedicated tests for `AnnouncementsWorkspaceComponent` loading, error/retry, empty state, non-color-alone badges, and role-based publishing.
+- **Actual verification results**:
+  - Laravel Pint (`--test` on `tests/Feature/Communication/CommunicationWorkflowTest.php`): **PASS (1 file)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Communication`, `tests/Feature/CrossUserWorkflowsAuditTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`, `tests/Feature/FullEmsDemoDatasetSeederTest.php`): **13 passed (351 assertions)**.
+  - Frontend Vitest (`npx ng test --watch=false`): **16 test files passed (16), 69 tests passed (69)**.
+  - Angular production build (`npx ng build`): **PASS** (`D:\EMS\frontend\dist\ems`, initial total `333.42 kB` raw / `87.99 kB` transfer), and restarted `ems-frontend-1`.
+
+
+## Student Document Upload in Documents & ID Cards — 2026-12-09
+
+- **School category storage gap & proposed solution**:
+  - Inspected `schools`, `student_documents`, `School`, `StudentDocument`, `StudentPolicy`, and `StudentRecordsController`. EMS did not store per-school required/configured document categories (categories were previously hardcoded in `StudentRecordsController::uploadDocument()`).
+  - Proposed smallest school-scoped solution (without adding unrequested setup UI or invented school requirements): an additive `school_document_categories` table scoped by `school_id` (`code`, `label`, `is_required`, `is_active`, unique `(school_id, code)`) merged with the confirmed base student categories.
+- **Changes made**:
+  - **Backend Authorization, Category Eligibility & Concurrency**:
+    - [`StudentPolicy.php`](file:///d:/EMS/Backend/app/Policies/StudentPolicy.php): updated `manageDocuments()` to allow an owning active `student` in an active `school` to upload their own documents (`404` for cross-student, `403` when inactive or for non-upload roles like `parent`/`director`/`teacher`), preserving existing Record Officer `students.documents.manage` and Director `students.documents.review` boundaries.
+    - [`StudentDocumentResource.php`](file:///d:/EMS/Backend/app/Http/Resources/Students/StudentDocumentResource.php): added human-readable `category_label` alongside `document_type`.
+    - [`StudentRecordsController.php`](file:///d:/EMS/Backend/app/Http/Controllers/Api/Students/StudentRecordsController.php): updated `documents()` to return `can_upload` and dynamic school-scoped `eligible_categories` (`birth_certificate` → `Birth Certificate`, `medical_record` → `Medical Record`, `previous_transcript` → `Previous Transcript` for students, excluding categories that already have a `pending` or `verified` submission in `$student->school_id` while re-enabling `rejected` categories); updated `uploadDocument()` to enforce allowed category codes, PDF/JPG/PNG + 10 MB file validation, private `local` storage, server-forced `pending` status/null review fields, and `lockForUpdate()` inside `DB::transaction()` to prevent duplicate concurrent uploads (deleting temp storage on failure).
+  - **Frontend Upload Form, Progress & History**:
+    - [`student-records-api.service.ts`](file:///d:/EMS/frontend/src/app/features/students/student-records-api.service.ts) & [`student-records.component.ts`](file:///d:/EMS/frontend/src/app/features/students/student-records.component.ts): updated `#student-documents-panel` so owning students (and Record Officers) see the **Record category** combo box populated from eligible categories, separate PDF/JPG/PNG + 10 MB client validation, `Upload document` submit with upload percentage progress and double-submit protection, loading/empty/all-covered/error/success states, and preserved rejected document history + reviewer notes alongside `Download` and Director-only `Verify`/`Reject` actions.
+  - **Focused Tests**:
+    - [`StudentRecordsTest.php`](file:///d:/EMS/Backend/tests/Feature/Students/StudentRecordsTest.php): added `test_student_can_upload_eligible_record_categories_and_cannot_duplicate_pending_or_verified_documents` and `test_rejected_document_category_becomes_eligible_again_while_preserving_history_and_enforcing_boundaries`.
+    - [`student-records.component.spec.ts`](file:///d:/EMS/frontend/src/app/features/students/student-records.component.spec.ts): added `'lets owning students upload eligible record categories with progress, blocks duplicates until rejected, and validates files separately'`.
+- **Actual verification results**:
+  - Laravel Pint (`--test` on all 4 modified PHP files): **PASS (4 files)**.
+  - Backend PHPUnit on `ems_test_database` (`tests/Feature/Students`, `tests/Feature/TimetableAndStudentScopeVisibilityTest.php`, `tests/Feature/Auth/RoleAuthorizationMatrixTest.php`, `tests/Feature/CrossUserWorkflowsAuditTest.php`): **48 passed (776 assertions)**.
+  - Frontend Vitest (`npx ng test --watch=false`): **16 test files passed (16), 70 tests passed (70)**.
+  - Angular production build (`npx ng build`): **PASS** (`D:\EMS\frontend\dist\ems`, initial total `333.42 kB` raw / `87.91 kB` transfer), and restarted `ems-frontend-1`.
+  - **Spacing & visual polish (2026-12-09)**: grouped `#student-documents-panel` upload controls inside `.doc-upload-card` with clear vertical gaps above the document table (`margin-bottom: 1.5rem`), styled `.doc-count-pill` and `.doc-feedback-area`, kept `Category`, `Status`, `Uploaded`, and `Actions` aligned without awkward two-line wrapping, and added responsive `data-label` stacked card rows on narrow screens (`<= 760px`) in [`student-records.component.ts`](file:///d:/EMS/frontend/src/app/features/students/student-records.component.ts) & [`student-records.component.scss`](file:///d:/EMS/frontend/src/app/features/students/student-records.component.scss); re-verified [`StudentRecordsTest.php`](file:///d:/EMS/Backend/tests/Feature/Students/StudentRecordsTest.php) (**12 passed, 150 assertions**), Vitest (**16 test files, 70 tests passed**), `npx ng build` (**333.42 kB** raw / **88.02 kB** transfer), and restarted `ems-frontend-1`.
+
+
+
+
+
+

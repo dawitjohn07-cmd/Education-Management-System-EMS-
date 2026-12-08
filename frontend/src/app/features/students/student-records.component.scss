@@ -376,3 +376,215 @@
     grid-template-columns: 1fr;
   }
 }
+
+.docs-panel-heading {
+  align-items: center;
+  margin-bottom: 1.15rem;
+}
+
+.docs-panel-heading h2 {
+  margin-bottom: 0;
+}
+
+.doc-count-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.28rem 0.72rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.doc-feedback-area {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0 0 1.2rem;
+}
+
+.doc-feedback-area .notice {
+  margin: 0;
+}
+
+.doc-upload-card {
+  display: grid;
+  gap: 1rem;
+  margin: 0 0 1.5rem;
+  padding: 1.15rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-2);
+}
+
+.doc-upload-fields {
+  display: grid;
+  grid-template-columns: minmax(210px, 1fr) minmax(250px, 1.35fr);
+  gap: 1rem 1.25rem;
+  align-items: start;
+}
+
+.doc-field {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.doc-selected-file {
+  color: var(--brand-ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.doc-upload-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1.25rem;
+  padding-top: 0.95rem;
+  border-top: 1px solid var(--line);
+}
+
+.doc-upload-hints {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.doc-helper-note,
+.doc-progress-text {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.doc-progress-text {
+  color: var(--brand-ink);
+  font-weight: 650;
+}
+
+.doc-loading-state,
+.doc-empty-state {
+  margin: 0.25rem 0 0;
+}
+
+.doc-table-wrap {
+  margin-top: 0.25rem;
+}
+
+.doc-table th,
+.doc-table td {
+  vertical-align: middle;
+}
+
+.doc-col-category {
+  white-space: nowrap;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.doc-col-file {
+  min-width: 11rem;
+  overflow-wrap: anywhere;
+}
+
+.doc-col-status {
+  white-space: nowrap;
+}
+
+.doc-col-note {
+  min-width: 9rem;
+  color: var(--muted);
+  overflow-wrap: break-word;
+}
+
+.doc-col-date {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-table th:last-child,
+.doc-col-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.doc-col-actions .table-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 760px) {
+  .doc-upload-card {
+    padding: 1rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .doc-upload-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .doc-upload-footer {
+    align-items: stretch;
+  }
+
+  .doc-upload-footer button[type='submit'] {
+    width: 100%;
+  }
+
+  .doc-table,
+  .doc-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .doc-table thead {
+    display: none;
+  }
+
+  .doc-table tr {
+    display: block;
+    margin-bottom: 0.75rem;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    background: var(--surface);
+  }
+
+  .doc-table tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .doc-table td {
+    display: grid;
+    grid-template-columns: minmax(92px, 34%) minmax(0, 1fr);
+    align-items: center;
+    gap: 0.35rem 0.65rem;
+    padding: 0.42rem 0;
+    border-bottom: 1px solid var(--line);
+    white-space: normal;
+    text-align: left;
+  }
+
+  .doc-table td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .doc-table td:last-child {
+    border-bottom: 0;
+    padding-top: 0.6rem;
+    padding-bottom: 0.1rem;
+  }
+
+  .doc-col-actions .table-actions {
+    justify-content: flex-start;
+  }
+}

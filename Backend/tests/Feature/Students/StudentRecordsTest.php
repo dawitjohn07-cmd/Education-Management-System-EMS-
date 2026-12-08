@@ -390,6 +390,202 @@ class StudentRecordsTest extends TestCase
         $this->assertNull($scenario['student']->fresh()->photo_storage_path);
     }
 
+    public function test_student_can_upload_eligible_record_categories_and_cannot_duplicate_pending_or_verified_documents(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+
+        $studentUser = User::factory()->create();
+        $this->assignRole($studentUser, 'student', 'Student');
+        $scenario['student']->forceFill(['user_id' => $studentUser->id])->save();
+
+        $parentUser = User::factory()->create();
+        $this->assignRole($parentUser, 'parent', 'Parent');
+        $parent = StudentParent::query()->create(['user_id' => $parentUser->id, 'first_name' => 'Linked', 'last_name' => 'Parent']);
+        $parent->students()->attach($scenario['student']->id, ['relationship' => 'mother', 'is_primary_contact' => true]);
+
+        $officer = User::factory()->create();
+        $this->assignRole($officer, 'record_officer', 'Record Officer');
+        $officer->schools()->attach($scenario['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $director = User::factory()->create();
+        $this->assignRole($director, 'director', 'Director');
+        $director->schools()->attach($scenario['school'], ['position' => 'Director', 'status' => 'active']);
+
+        // 1. Eligible categories start with the 3 known student record categories (never file formats)
+        $initialDocs = $this->actingAs($studentUser, 'sanctum')
+            ->getJson('/api/students/'.$scenario['student']->id.'/documents')
+            ->assertOk()
+            ->assertJsonPath('can_upload', true)
+            ->assertJsonCount(3, 'eligible_categories');
+        $this->assertSame(
+            ['birth_certificate', 'medical_record', 'previous_transcript'],
+            collect($initialDocs->json('eligible_categories'))->pluck('code')->all(),
+        );
+
+        // 2. Reject invalid categories (e.g. file format names or staff-only categories) & invalid/oversized files
+        $this->post('/api/students/'.$scenario['student']->id.'/documents', [
+            'document_type' => 'pdf',
+            'file' => UploadedFile::fake()->create('birth.pdf', 120, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('document_type');
+
+        $this->post('/api/students/'.$scenario['student']->id.'/documents', [
+            'document_type' => 'identity_document',
+            'file' => UploadedFile::fake()->create('id.pdf', 120, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('document_type');
+
+        $this->post('/api/students/'.$scenario['student']->id.'/documents', [
+            'document_type' => 'birth_certificate',
+            'file' => UploadedFile::fake()->create('form.docx', 120, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+        ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('file');
+
+        $this->post('/api/students/'.$scenario['student']->id.'/documents', [
+            'document_type' => 'birth_certificate',
+            'file' => UploadedFile::fake()->create('too-large.pdf', 10241, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('file');
+
+        // 3. Valid upload ignores forged status/review_note/school_id, stores privately, and removes category from choices
+        $uploaded = $this->post('/api/students/'.$scenario['student']->id.'/documents', [
+            'document_type' => 'birth_certificate',
+            'status' => 'verified',
+            'review_note' => 'Self approved',
+            'school_id' => $otherSchool['school']->id,
+            'file' => UploadedFile::fake()->create('birth-certificate.pdf', 256, 'application/pdf'),
+        ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'pending')
+            ->assertJsonPath('data.review_note', null)
+            ->assertJsonPath('data.category_label', 'Birth Certificate')
+            ->assertJsonMissingPath('data.storage_path');
+
+        $document = StudentDocument::query()->whereKey($uploaded->json('data.id'))->firstOrFail();
+        $this->assertSame($scenario['school']->id, (int) $document->school_id);
+        Storage::disk('local')->assertExists($document->storage_path);
+
+        // Duplicate while pending is rejected and excluded from eligible_categories
+        $this->post('/api/students/'.$scenario['student']->id.'/documents', [
+            'document_type' => 'birth_certificate',
+            'file' => UploadedFile::fake()->create('birth-certificate-2.pdf', 256, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('document_type');
+
+        $afterPending = $this->getJson('/api/students/'.$scenario['student']->id.'/documents')->assertOk();
+        $this->assertSame(
+            ['medical_record', 'previous_transcript'],
+            collect($afterPending->json('eligible_categories'))->pluck('code')->all(),
+        );
+
+        // Director verifies -> category stays ineligible & duplicate remains blocked
+        $this->actingAs($director, 'sanctum')
+            ->postJson('/api/student-documents/'.$document->id.'/review', ['decision' => 'verified'])
+            ->assertOk();
+
+        $this->actingAs($studentUser, 'sanctum')
+            ->post('/api/students/'.$scenario['student']->id.'/documents', [
+                'document_type' => 'birth_certificate',
+                'file' => UploadedFile::fake()->create('birth-certificate-3.pdf', 256, 'application/pdf'),
+            ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('document_type');
+
+        // Authorized viewers can download privately
+        foreach ([$studentUser, $parentUser, $officer, $director] as $viewer) {
+            $this->actingAs($viewer, 'sanctum')
+                ->get('/api/student-documents/'.$document->id.'/download')
+                ->assertOk()
+                ->assertHeader('X-Content-Type-Options', 'nosniff');
+        }
+    }
+
+    public function test_rejected_document_category_becomes_eligible_again_while_preserving_history_and_enforcing_boundaries(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+
+        $studentUser = User::factory()->create();
+        $this->assignRole($studentUser, 'student', 'Student');
+        $scenario['student']->forceFill(['user_id' => $studentUser->id])->save();
+
+        $otherStudentUser = User::factory()->create();
+        $this->assignRole($otherStudentUser, 'student', 'Student');
+        $otherStudent = Student::factory()->for($otherSchool['school'])->create(['user_id' => $otherStudentUser->id]);
+
+        $parentUser = User::factory()->create();
+        $this->assignRole($parentUser, 'parent', 'Parent');
+        $parent = StudentParent::query()->create(['user_id' => $parentUser->id, 'first_name' => 'Linked', 'last_name' => 'Parent']);
+        $parent->students()->attach($scenario['student']->id, ['relationship' => 'father', 'is_primary_contact' => true]);
+
+        $director = User::factory()->create();
+        $this->assignRole($director, 'director', 'Director');
+        $director->schools()->attach($scenario['school'], ['position' => 'Director', 'status' => 'active']);
+
+        $foreignOfficer = User::factory()->create();
+        $this->assignRole($foreignOfficer, 'record_officer', 'Record Officer');
+        $foreignOfficer->schools()->attach($otherSchool['school'], ['position' => 'Record Officer', 'status' => 'active']);
+
+        $firstUpload = $this->actingAs($studentUser, 'sanctum')
+            ->post('/api/students/'.$scenario['student']->id.'/documents', [
+                'document_type' => 'medical_record',
+                'file' => UploadedFile::fake()->create('medical-old.pdf', 120, 'application/pdf'),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated();
+        $firstDocId = (int) $firstUpload->json('data.id');
+
+        // Student cannot review own document
+        $this->postJson("/api/student-documents/{$firstDocId}/review", ['decision' => 'verified'])->assertForbidden();
+
+        // Director rejects with reason
+        $this->actingAs($director, 'sanctum')
+            ->postJson("/api/student-documents/{$firstDocId}/review", [
+                'decision' => 'rejected',
+                'review_note' => 'Clinic stamp is missing.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'rejected');
+
+        // Rejected category becomes eligible again and corrected upload succeeds while preserving rejected record + note
+        $listAfterReject = $this->actingAs($studentUser, 'sanctum')
+            ->getJson('/api/students/'.$scenario['student']->id.'/documents')
+            ->assertOk();
+        $this->assertContains('medical_record', collect($listAfterReject->json('eligible_categories'))->pluck('code')->all());
+
+        $this->post('/api/students/'.$scenario['student']->id.'/documents', [
+            'document_type' => 'medical_record',
+            'file' => UploadedFile::fake()->create('medical-signed.pdf', 140, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertCreated()->assertJsonPath('data.status', 'pending');
+
+        $history = $this->getJson('/api/students/'.$scenario['student']->id.'/documents')
+            ->assertOk()
+            ->assertJsonCount(2, 'data');
+        $this->assertContains('Clinic stamp is missing.', collect($history->json('data'))->pluck('review_note')->all());
+
+        // Cross-student, unauthorized roles, inactive student, and cross-school denial
+        $this->actingAs($otherStudentUser, 'sanctum')
+            ->post('/api/students/'.$scenario['student']->id.'/documents', [
+                'document_type' => 'previous_transcript',
+                'file' => UploadedFile::fake()->create('transcript.pdf', 120, 'application/pdf'),
+            ], ['Accept' => 'application/json'])->assertNotFound();
+        $this->get('/api/student-documents/'.$firstDocId.'/download')->assertNotFound();
+
+        $this->actingAs($parentUser, 'sanctum')
+            ->post('/api/students/'.$scenario['student']->id.'/documents', [
+                'document_type' => 'previous_transcript',
+                'file' => UploadedFile::fake()->create('transcript.pdf', 120, 'application/pdf'),
+            ], ['Accept' => 'application/json'])->assertForbidden();
+
+        $this->actingAs($foreignOfficer, 'sanctum')
+            ->post('/api/students/'.$scenario['student']->id.'/documents', [
+                'document_type' => 'previous_transcript',
+                'file' => UploadedFile::fake()->create('transcript.pdf', 120, 'application/pdf'),
+            ], ['Accept' => 'application/json'])->assertNotFound();
+        $this->get('/api/student-documents/'.$firstDocId.'/download')->assertNotFound();
+
+        $scenario['student']->forceFill(['status' => 'inactive'])->save();
+        $this->actingAs($studentUser, 'sanctum')
+            ->post('/api/students/'.$scenario['student']->id.'/documents', [
+                'document_type' => 'previous_transcript',
+                'file' => UploadedFile::fake()->create('transcript.pdf', 120, 'application/pdf'),
+            ], ['Accept' => 'application/json'])->assertForbidden();
+        $this->assertNotNull($otherStudent);
+    }
+
     private function fakeJpegFile(string $name): UploadedFile
     {
         $bytes = base64_decode(

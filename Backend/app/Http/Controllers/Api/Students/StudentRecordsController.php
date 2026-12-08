@@ -18,11 +18,26 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
 class StudentRecordsController extends Controller
 {
+    /** @var array<string, string> */
+    private const STUDENT_DOCUMENT_CATEGORIES = [
+        'birth_certificate' => 'Birth Certificate',
+        'medical_record' => 'Medical Record',
+        'previous_transcript' => 'Previous Transcript',
+    ];
+
+    /** @var array<string, string> */
+    private const STAFF_ONLY_DOCUMENT_CATEGORIES = [
+        'identity_document' => 'Identity Document',
+        'other' => 'Other',
+    ];
+
     public function bulkIdCards(Request $request, School $school): AnonymousResourceCollection
     {
         $user = $request->user();
@@ -100,7 +115,12 @@ class StudentRecordsController extends Controller
             ->with(['uploader:id,name', 'reviewer:id,name'])
             ->latest()->paginate(min(max($request->integer('per_page', 25), 1), 100));
 
-        return StudentDocumentResource::collection($documents);
+        $canUpload = Gate::forUser($user)->allows('manageDocuments', $student);
+
+        return StudentDocumentResource::collection($documents)->additional([
+            'can_upload' => $canUpload,
+            'eligible_categories' => $canUpload ? $this->eligibleCategoriesFor($student, $user) : [],
+        ]);
     }
 
     public function uploadDocument(Request $request, Student $student): JsonResponse
@@ -108,25 +128,60 @@ class StudentRecordsController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         Gate::authorize('manageDocuments', $student);
+
+        $isRecordOfficer = $user->hasRole('record_officer') && $user->hasPermissionTo('students.documents.manage');
+        $allowedCategories = array_keys($this->allowedCategoriesForUser($user));
         $validated = $request->validate([
-            'document_type' => ['required', 'in:birth_certificate,previous_transcript,medical_record,identity_document,other'],
+            'document_type' => ['required', 'string', Rule::in($allowedCategories)],
             'file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:10240'],
+        ], [
+            'document_type.in' => 'Choose an eligible student record category.',
+            'file.required' => 'Choose a PDF, JPG, or PNG document to upload.',
+            'file.mimes' => 'Choose a PDF, JPG, or PNG file.',
+            'file.max' => 'The file must be 10 MB or smaller.',
         ]);
+
+        $category = (string) $validated['document_type'];
+        $enforcesSingleActive = $category !== 'other' || ! $isRecordOfficer;
+        if ($enforcesSingleActive && $this->hasBlockingDocument($student, $category)) {
+            throw ValidationException::withMessages([
+                'document_type' => ['A pending or verified document already exists for this category.'],
+            ]);
+        }
+
         $file = $validated['file'];
         $storagePath = $file->store('student-documents/'.$student->school_id.'/'.$student->id, 'local');
         abort_unless(is_string($storagePath) && $storagePath !== '', 500, 'The document could not be stored.');
 
         try {
-            $document = DB::transaction(fn (): StudentDocument => $student->documents()->create([
-                'school_id' => $student->school_id,
-                'uploaded_by' => $user->id,
-                'document_type' => $validated['document_type'],
-                'original_name' => $this->safeOriginalName($file->getClientOriginalName()),
-                'storage_path' => $storagePath,
-                'mime_type' => $file->getMimeType() ?? 'application/octet-stream',
-                'size_bytes' => (int) $file->getSize(),
-                'status' => 'pending',
-            ]));
+            $document = DB::transaction(function () use ($student, $user, $isRecordOfficer, $category, $enforcesSingleActive, $file, $storagePath): StudentDocument {
+                $lockedStudent = Student::query()->with('school:id,status')->whereKey($student->id)->lockForUpdate()->firstOrFail();
+                if (! $isRecordOfficer) {
+                    abort_unless(
+                        (int) $lockedStudent->user_id === (int) $user->id
+                        && $lockedStudent->status === 'active'
+                        && $lockedStudent->school?->status === 'active',
+                        403,
+                    );
+                }
+
+                if ($enforcesSingleActive && $this->hasBlockingDocument($lockedStudent, $category)) {
+                    throw ValidationException::withMessages([
+                        'document_type' => ['A pending or verified document already exists for this category.'],
+                    ]);
+                }
+
+                return $lockedStudent->documents()->create([
+                    'school_id' => $lockedStudent->school_id,
+                    'uploaded_by' => $user->id,
+                    'document_type' => $category,
+                    'original_name' => $this->safeOriginalName($file->getClientOriginalName()),
+                    'storage_path' => $storagePath,
+                    'mime_type' => $file->getMimeType() ?? 'application/octet-stream',
+                    'size_bytes' => (int) $file->getSize(),
+                    'status' => 'pending',
+                ]);
+            });
         } catch (Throwable $exception) {
             Storage::disk('local')->delete($storagePath);
             throw $exception;
@@ -335,6 +390,46 @@ class StudentRecordsController extends Controller
 
         return $user->hasRole('parent')
             && $user->parentProfile?->students()->whereKey($student->id)->exists() === true;
+    }
+
+    /** @return array<string, string> */
+    private function allowedCategoriesForUser(User $user): array
+    {
+        if ($user->hasRole('record_officer') && $user->hasPermissionTo('students.documents.manage')) {
+            return self::STUDENT_DOCUMENT_CATEGORIES + self::STAFF_ONLY_DOCUMENT_CATEGORIES;
+        }
+
+        return self::STUDENT_DOCUMENT_CATEGORIES;
+    }
+
+    /** @return list<array{code: string, label: string}> */
+    private function eligibleCategoriesFor(Student $student, User $user): array
+    {
+        $isRecordOfficer = $user->hasRole('record_officer') && $user->hasPermissionTo('students.documents.manage');
+        $blockedCategories = $student->documents()
+            ->where('school_id', $student->school_id)
+            ->whereIn('status', ['pending', 'verified'])
+            ->pluck('document_type')
+            ->all();
+
+        $categories = [];
+        foreach ($this->allowedCategoriesForUser($user) as $code => $label) {
+            if (($code !== 'other' || ! $isRecordOfficer) && in_array($code, $blockedCategories, true)) {
+                continue;
+            }
+            $categories[] = ['code' => $code, 'label' => $label];
+        }
+
+        return $categories;
+    }
+
+    private function hasBlockingDocument(Student $student, string $category): bool
+    {
+        return $student->documents()
+            ->where('school_id', $student->school_id)
+            ->where('document_type', $category)
+            ->whereIn('status', ['pending', 'verified'])
+            ->exists();
     }
 
     private function safeOriginalName(string $filename): string

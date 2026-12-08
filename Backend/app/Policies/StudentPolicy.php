@@ -142,7 +142,24 @@ class StudentPolicy
 
     public function manageDocuments(User $user, Student $student): Response
     {
-        return $this->schoolRoleCanAccess($user, $student, 'record_officer', 'students.documents.manage');
+        if ($user->hasRole('record_officer') && $user->hasPermissionTo('students.documents.manage')) {
+            return $this->schoolRoleCanAccess($user, $student, 'record_officer', 'students.documents.manage');
+        }
+
+        if ($user->hasRole('student')) {
+            if ((int) $student->user_id !== (int) $user->id) {
+                return Response::denyAsNotFound();
+            }
+
+            $student->loadMissing('school:id,status');
+            if ($student->status !== 'active' || $student->school_id === null || $student->school?->status !== 'active') {
+                return Response::deny('Only active students in an active school may upload documents.');
+            }
+
+            return Response::allow();
+        }
+
+        return Response::deny();
     }
 
     public function reviewDocuments(User $user, Student $student, ?int $schoolId = null): Response
