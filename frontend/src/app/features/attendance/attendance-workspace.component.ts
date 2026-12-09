@@ -91,8 +91,10 @@ interface SessionsResponse {
       <app-confirm-dialog
         [dialog]="activeDialog()"
         [busy]="busy() || saving()"
+        [error]="dialogError()"
         (confirmed)="confirmDialogAction($event)"
-        (cancelled)="closeDialog()">
+        (cancelled)="closeDialog()"
+        (noteChanged)="dialogError.set(null)">
       </app-confirm-dialog>
       @if (busy()) { <p role="status">Loading attendance…</p> }
 
@@ -538,6 +540,7 @@ export class AttendanceWorkspaceComponent {
   readonly hasUnsavedChanges = signal(false);
   private readonly formStateRevision = signal(0);
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
+  readonly dialogError = signal<string | null>(null);
   private pendingDialogAction: ((note: string | null) => void) | null = null;
 
   schoolId: number | null = this.user()?.schools?.[0]?.id ?? null;
@@ -952,6 +955,7 @@ export class AttendanceWorkspaceComponent {
     const counts = this.liveCounts();
     const isEdit = this.editingSessionId() !== null;
     const summary = `Present: ${counts.present}, Absent: ${counts.absent}, Late: ${counts.late}, Excused: ${counts.excused} (${counts.total} students).`;
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: isEdit ? 'Confirm draft update' : 'Confirm attendance draft',
       title: `${isEdit ? 'Save changes for' : 'Save attendance draft for'} ${this.selectedSectionLabel()}?`,
@@ -960,7 +964,6 @@ export class AttendanceWorkspaceComponent {
       tone: 'primary',
     });
     this.pendingDialogAction = () => {
-      this.closeDialog();
       if (isEdit) {
         this.updateSession();
       } else {
@@ -1078,6 +1081,7 @@ export class AttendanceWorkspaceComponent {
     }
 
     this.saving.set(true);
+    this.dialogError.set(null);
     this.recordError.set(null);
     this.recordNotice.set(null);
     this.http.post<{ data: AttendanceSessionView }>(this.api, {
@@ -1089,6 +1093,7 @@ export class AttendanceWorkspaceComponent {
     }).subscribe({
       next: (response) => {
         this.saving.set(false);
+        this.closeDialog();
         this.hasUnsavedChanges.set(false);
         if (response?.data?.id) {
           this.mergeKnownSessions([response.data]);
@@ -1098,8 +1103,10 @@ export class AttendanceWorkspaceComponent {
         this.refresh();
       },
       error: (error: unknown) => {
+        const message = this.extractErrorMessage(error, 'Attendance draft could not be saved.');
         this.saving.set(false);
-        this.recordError.set(this.extractErrorMessage(error, 'Attendance draft could not be saved.'));
+        this.dialogError.set(message);
+        this.recordError.set(message);
       },
     });
   }
@@ -1110,11 +1117,13 @@ export class AttendanceWorkspaceComponent {
     if (sessionId === null || !records.length) return;
 
     this.saving.set(true);
+    this.dialogError.set(null);
     this.recordError.set(null);
     this.recordNotice.set(null);
     this.http.put<{ data: AttendanceSessionView }>(`${this.api}/${sessionId}`, { records }).subscribe({
       next: (response) => {
         this.saving.set(false);
+        this.closeDialog();
         this.hasUnsavedChanges.set(false);
         if (response?.data?.id) {
           this.mergeKnownSessions([response.data]);
@@ -1125,14 +1134,17 @@ export class AttendanceWorkspaceComponent {
         this.refresh();
       },
       error: (error: unknown) => {
+        const message = this.extractErrorMessage(error, 'Attendance draft could not be updated.');
         this.saving.set(false);
-        this.recordError.set(this.extractErrorMessage(error, 'Attendance draft could not be updated.'));
+        this.dialogError.set(message);
+        this.recordError.set(message);
       },
     });
   }
 
   review(session: AttendanceSessionView, decision: 'approved' | 'rejected'): void {
     const isReject = decision === 'rejected';
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: isReject ? 'Reject attendance' : 'Approve attendance',
       title: `${isReject ? 'Reject' : 'Approve'} ${this.sessionSectionLabel(session)} · ${session.attendance_date}?`,
@@ -1148,6 +1160,7 @@ export class AttendanceWorkspaceComponent {
     });
     this.pendingDialogAction = (reviewNote) => {
       this.busy.set(true);
+      this.dialogError.set(null);
       this.error.set(null);
       this.notice.set(null);
       this.http.post(`${this.api}/${session.id}/review`, { decision, review_note: reviewNote }).subscribe({
@@ -1158,8 +1171,10 @@ export class AttendanceWorkspaceComponent {
           this.refresh();
         },
         error: (error: unknown) => {
-          this.closeDialog();
-          this.fail(error);
+          const message = this.extractErrorMessage(error, 'Attendance review could not be saved.');
+          this.busy.set(false);
+          this.dialogError.set(message);
+          this.error.set(message);
         },
       });
     };
@@ -1170,6 +1185,7 @@ export class AttendanceWorkspaceComponent {
     const countText = counts.total > 0
       ? ` (Present ${counts.present}, Absent ${counts.absent}, Late ${counts.late}, Excused ${counts.excused})`
       : '';
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: 'Confirm submission',
       title: 'Submit attendance session for review?',
@@ -1179,6 +1195,7 @@ export class AttendanceWorkspaceComponent {
     });
     this.pendingDialogAction = () => {
       this.busy.set(true);
+      this.dialogError.set(null);
       this.error.set(null);
       this.notice.set(null);
       this.http.post<{ data: AttendanceSessionView }>(`${this.api}/${session.id}/submit`, {}).subscribe({
@@ -1197,8 +1214,10 @@ export class AttendanceWorkspaceComponent {
           this.refresh();
         },
         error: (error: unknown) => {
-          this.closeDialog();
-          this.fail(error);
+          const message = this.extractErrorMessage(error, 'Attendance submission could not be completed.');
+          this.busy.set(false);
+          this.dialogError.set(message);
+          this.error.set(message);
         },
       });
     };
@@ -1290,6 +1309,7 @@ export class AttendanceWorkspaceComponent {
 
   closeDialog(): void {
     this.activeDialog.set(null);
+    this.dialogError.set(null);
     this.pendingDialogAction = null;
   }
 
@@ -1311,6 +1331,7 @@ export class AttendanceWorkspaceComponent {
       proceed();
       return;
     }
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: 'Unsaved changes',
       title: 'Discard unsaved attendance marks?',

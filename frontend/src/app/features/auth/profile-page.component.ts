@@ -17,14 +17,6 @@ import { AuthService } from '../../core/auth/auth.service';
         <div class="account-stack">
           <section class="account-card">
             <h2>Profile information</h2>
-            @if (auth.currentUser()?.email_verified) {
-              <p class="notice success">Email address verified</p>
-            } @else {
-              <p class="notice">Email address not verified yet.</p>
-              @if (verificationNotice()) { <p class="notice success" role="status">{{ verificationNotice() }}</p> }
-              @if (verificationError()) { <p class="notice error" role="alert">{{ verificationError() }}</p> }
-              <button type="button" (click)="resendVerification()" [disabled]="resendingVerification()">{{ resendingVerification() ? 'Sending…' : 'Resend verification email' }}</button>
-            }
             <form [formGroup]="profileForm" (ngSubmit)="saveProfile()">
               <label for="profile-name">Name</label><input id="profile-name" formControlName="name" autocomplete="name" maxlength="255" required>
               <label for="profile-email">Email</label><input id="profile-email" type="email" formControlName="email" autocomplete="email" maxlength="255" required>
@@ -76,9 +68,6 @@ export class ProfilePageComponent implements OnInit {
   readonly profileError = signal<string | null>(null);
   readonly passwordNotice = signal<string | null>(null);
   readonly passwordError = signal<string | null>(null);
-  readonly resendingVerification = signal(false);
-  readonly verificationNotice = signal<string | null>(null);
-  readonly verificationError = signal<string | null>(null);
 
   readonly profileForm = this.formBuilder.group({
     name: ['', [Validators.required, Validators.maxLength(255)]],
@@ -136,25 +125,6 @@ export class ProfilePageComponent implements OnInit {
       error: (error: unknown) => {
         this.passwordError.set(this.message(error));
         this.savingPassword.set(false);
-      },
-    });
-  }
-
-  resendVerification(): void {
-    if (this.resendingVerification()) {
-      return;
-    }
-    this.resendingVerification.set(true);
-    this.verificationNotice.set(null);
-    this.verificationError.set(null);
-    this.auth.resendEmailVerification().subscribe({
-      next: (response) => {
-        this.verificationNotice.set(response.message);
-        this.resendingVerification.set(false);
-      },
-      error: (error: unknown) => {
-        this.verificationError.set(this.message(error));
-        this.resendingVerification.set(false);
       },
     });
   }

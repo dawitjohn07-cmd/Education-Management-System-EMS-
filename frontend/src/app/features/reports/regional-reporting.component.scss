@@ -1,0 +1,298 @@
+.report-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.1rem;
+}
+
+.report-tab {
+  padding: 0.5rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.report-tab:hover {
+  border-color: var(--brand);
+  background: var(--surface-2);
+}
+
+.report-tab[aria-selected='true'] {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #ffffff;
+}
+
+.filter-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.65rem;
+}
+
+.report-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 1.2rem;
+}
+
+.report-kpi-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-2);
+}
+
+.report-kpi-card[data-tone='brand'] { border-left: 4px solid var(--brand-2); }
+.report-kpi-card[data-tone='gold'] { border-left: 4px solid var(--gold); }
+.report-kpi-card[data-tone='blue'] { border-left: 4px solid #3b82f6; }
+.report-kpi-card[data-tone='green'] { border-left: 4px solid #16a07c; }
+
+.report-kpi-value {
+  font-family: var(--font-head);
+  font-size: 1.55rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-kpi-label {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.report-kpi-detail {
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.charts-split-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1.1rem;
+  margin: 0.85rem 0 1.25rem;
+}
+
+.chart-card {
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+}
+
+.chart-card h4 {
+  margin: 0;
+  font-family: var(--font-head);
+  font-size: 1rem;
+  color: var(--ink);
+}
+
+.chart-subtitle {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.1rem;
+  font-size: 0.78rem;
+  color: var(--ink);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.legend-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  display: inline-block;
+  background: var(--brand);
+}
+
+.legend-swatch[data-tone='gold'] { background: var(--gold); border-radius: 999px; }
+.legend-swatch[data-tone='blue'] { background: #3b82f6; }
+.legend-swatch[data-tone='red'] { background: #dc5c54; }
+.legend-swatch[data-tone='muted'] { background: var(--faint); }
+
+.analytics-bars {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.35rem 0 0.75rem;
+}
+
+.analytics-bar-row {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.analytics-bar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.86rem;
+}
+
+.analytics-bar-meta strong {
+  color: var(--ink);
+}
+
+.analytics-bar-meta span {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.analytics-track {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.analytics-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--brand-2), var(--brand));
+}
+
+.analytics-fill[data-tone='gold'] {
+  background: repeating-linear-gradient(45deg, var(--gold), var(--gold) 6px, #e3b952 6px, #e3b952 12px);
+}
+.analytics-fill[data-tone='blue'] { background: #3b82f6; }
+.analytics-fill[data-tone='red'] {
+  background: repeating-linear-gradient(-45deg, #dc5c54, #dc5c54 6px, #f08781 6px, #f08781 12px);
+}
+.analytics-fill[data-tone='muted'] { background: var(--faint); }
+
+.trend-svg-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.trend-svg {
+  width: 100%;
+  min-width: 320px;
+  height: 190px;
+  display: block;
+}
+
+.trend-axis-label {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.trend-point-label {
+  fill: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.coverage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.75rem;
+  margin: 0.75rem 0 1rem;
+}
+
+.coverage-stat {
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  display: grid;
+  gap: 0.2rem;
+}
+
+.coverage-stat strong {
+  font-family: var(--font-head);
+  font-size: 1.2rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.coverage-stat span {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.school-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 1.15rem;
+}
+
+.report-school-card {
+  padding: 0.95rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-2);
+}
+
+.report-school-card h4 {
+  margin: 0 0 0.55rem;
+  font-family: var(--font-head);
+  font-size: 1rem;
+  color: var(--ink);
+}
+
+.report-school-card p {
+  margin: 0.25rem 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.exclusion-list {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.45rem 0 0.9rem;
+  padding-left: 1.2rem;
+  font-size: 0.86rem;
+}
+
+.export-meta-card {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.65rem 1rem;
+  margin: 0.75rem 0 1rem;
+  font-size: 0.84rem;
+}
+
+.export-meta-card strong {
+  display: block;
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}

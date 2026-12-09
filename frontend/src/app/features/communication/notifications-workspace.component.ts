@@ -2,6 +2,7 @@ import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { AuthService } from '../../core/auth/auth.service';
 import { CommunicationApiService, EmsNotification, NotificationSource } from './communication-api.service';
 
 @Component({
@@ -27,17 +28,19 @@ import { CommunicationApiService, EmsNotification, NotificationSource } from './
       </header>
 
       <section class="panel filters" id="notifications-filter-panel">
-        <label>
-          Source
-          <select name="notificationSource" [(ngModel)]="sourceFilter" (ngModelChange)="refresh()">
-            <option value="">All sources</option>
-            <option value="assignment">Assignment</option>
-            <option value="assessment">Assessment</option>
-            <option value="attendance">Attendance</option>
-            <option value="announcement">Announcement</option>
-            <option value="message">Message</option>
-          </select>
-        </label>
+        @if (!isEducationOfficer()) {
+          <label>
+            Source
+            <select name="notificationSource" [(ngModel)]="sourceFilter" (ngModelChange)="refresh()">
+              <option value="">All sources</option>
+              <option value="assignment">Assignment</option>
+              <option value="assessment">Assessment</option>
+              <option value="attendance">Attendance</option>
+              <option value="announcement">Announcement</option>
+              <option value="message">Message</option>
+            </select>
+          </label>
+        }
         <label>
           Status
           <select name="notificationStatus" [(ngModel)]="statusFilter" (ngModelChange)="refresh()">
@@ -45,7 +48,7 @@ import { CommunicationApiService, EmsNotification, NotificationSource } from './
             <option value="unread">Unread only</option>
           </select>
         </label>
-        @if (sourceFilter !== '' || statusFilter !== 'all') {
+        @if ((!isEducationOfficer() && sourceFilter !== '') || statusFilter !== 'all') {
           <div class="filter-action">
             <button type="button" class="secondary" (click)="resetFilters()" [disabled]="busy()">Clear filters</button>
           </div>
@@ -59,7 +62,7 @@ import { CommunicationApiService, EmsNotification, NotificationSource } from './
 
         @if (!notifications().length && !busy() && !error()) {
           <p class="empty">
-            {{ (sourceFilter !== '' || statusFilter !== 'all')
+            {{ ((!isEducationOfficer() && sourceFilter !== '') || statusFilter !== 'all')
               ? 'No notifications matched the selected filters.'
               : 'You have no notifications yet.' }}
           </p>
@@ -109,6 +112,8 @@ import { CommunicationApiService, EmsNotification, NotificationSource } from './
 })
 export class NotificationsWorkspaceComponent {
   private readonly api = inject(CommunicationApiService);
+  private readonly auth = inject(AuthService, { optional: true });
+  readonly isEducationOfficer = computed(() => this.auth?.currentUser()?.roles.includes('education_officer') ?? false);
 
   readonly notifications = signal<EmsNotification[]>([]);
   readonly busy = signal(false);
@@ -129,7 +134,7 @@ export class NotificationsWorkspaceComponent {
     this.busy.set(true);
     this.error.set(null);
     this.api.notifications({
-      source: this.sourceFilter || undefined,
+      source: this.isEducationOfficer() ? undefined : (this.sourceFilter || undefined),
       unread_only: this.statusFilter === 'unread' ? true : undefined,
     }).subscribe({
       next: (items) => {

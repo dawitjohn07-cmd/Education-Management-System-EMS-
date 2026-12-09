@@ -104,7 +104,7 @@ class TimetableController extends Controller
             ->when(isset($filters['section_id']), fn (Builder $query) => $query->where('section_id', $filters['section_id']))
             ->when(isset($filters['weekday']), fn (Builder $query) => $query->where('weekday', $filters['weekday']))
             ->with(['academicYear', 'term', 'section.schoolClass.gradeLevel', 'classSubject.subject', 'teacherAssignment.teacher'])
-            ->orderBy('weekday')->orderBy('period_number')->paginate($filters['per_page'] ?? 50);
+            ->orderBy('weekday')->orderBy('period_number')->orderBy('starts_at')->orderBy('id')->paginate($filters['per_page'] ?? 50);
 
         return TimetableResource::collection($schedules);
     }
@@ -324,28 +324,43 @@ class TimetableController extends Controller
     private function assertReferencesMatch(array $data): void
     {
         $section = Section::query()->with('schoolClass.gradeLevel')->findOrFail($data['section_id']);
-        $classSubject = ClassSubject::query()->with('subject')->whereKey($data['class_subject_id'])->where('section_id', $section->id)->first();
-        $assignment = TeacherAssignment::query()->with('teacher')->whereKey($data['teacher_assignment_id'])->first();
         $termMatchesYear = empty($data['term_id']) || DB::table('terms')->where('id', $data['term_id'])->where('academic_year_id', $data['academic_year_id'])->exists();
-        $valid = $classSubject !== null && $assignment !== null
-            && (int) $assignment->class_subject_id === (int) $classSubject->id
-            && (int) $section->schoolClass->academic_year_id === (int) $data['academic_year_id']
-            && (int) $section->schoolClass->gradeLevel->school_id === (int) $data['school_id']
-            && (int) $classSubject->subject->school_id === (int) $data['school_id']
-            && (int) $assignment->teacher->school_id === (int) $data['school_id']
-            && $assignment->teacher->status === 'active'
-            && $termMatchesYear;
+        if (
+            (int) $section->schoolClass->academic_year_id !== (int) $data['academic_year_id']
+            || (int) $section->schoolClass->gradeLevel->school_id !== (int) $data['school_id']
+        ) {
+            throw ValidationException::withMessages(['section_id' => 'The selected class and section does not belong to this school and academic year.']);
+        }
+        if (! $termMatchesYear) {
+            throw ValidationException::withMessages(['term_id' => 'The selected term does not belong to the chosen academic year.']);
+        }
 
-        if (! $valid) {
-            throw ValidationException::withMessages(['section_id' => 'The year, school, section, subject assignment, teacher, and term must belong together.']);
+        $classSubject = ClassSubject::query()->with('subject')->whereKey($data['class_subject_id'])->where('section_id', $section->id)->first();
+        if ($classSubject === null || (int) $classSubject->subject->school_id !== (int) $data['school_id']) {
+            throw ValidationException::withMessages(['class_subject_id' => 'The selected subject is not assigned to the selected class and section.']);
+        }
+
+        $assignment = TeacherAssignment::query()->with('teacher')->whereKey($data['teacher_assignment_id'])->first();
+        if (
+            $assignment === null
+            || (int) $assignment->class_subject_id !== (int) $classSubject->id
+            || (int) $assignment->teacher->school_id !== (int) $data['school_id']
+            || $assignment->teacher->status !== 'active'
+        ) {
+            throw ValidationException::withMessages(['teacher_assignment_id' => 'The selected teacher is not authorized to teach this subject in the selected class and section.']);
         }
     }
 
     /** @param array<string, mixed> $data */
     private function assertNoConflicts(array $data, ?int $exceptId = null): void
     {
+        $startTime = $this->normalizeDbTime((string) $data['starts_at']);
+        $endTime = $this->normalizeDbTime((string) $data['ends_at']);
+
+        // Reserving statuses are draft, pending, and approved; rejected entries never reserve a slot.
+        // Conflicts require actual overlapping time intervals (never blocking unrelated times on the same period number).
         $sectionConflict = Timetable::query()
-            ->with(['classSubject.subject'])
+            ->with(['classSubject.subject', 'section.schoolClass.gradeLevel', 'teacherAssignment.teacher'])
             ->where('school_id', $data['school_id'])
             ->where('academic_year_id', $data['academic_year_id'])
             ->where('section_id', $data['section_id'])
@@ -353,25 +368,23 @@ class TimetableController extends Controller
             ->when(! empty($data['term_id']), fn (Builder $builder) => $builder->where(
                 fn (Builder $termQuery) => $termQuery->whereNull('term_id')->orWhere('term_id', $data['term_id']),
             ))
-            ->where('status', '!=', 'rejected')
-            ->where(function (Builder $slotQuery) use ($data): void {
-                $slotQuery->where('period_number', $data['period_number'])
-                    ->orWhere(function (Builder $timeQuery) use ($data): void {
-                        $timeQuery->where('starts_at', '<', $data['ends_at'])
-                            ->where('ends_at', '>', $data['starts_at']);
-                    });
-            })
+            ->whereIn('status', ['draft', 'pending', 'approved'])
+            ->where('starts_at', '<', $endTime)
+            ->where('ends_at', '>', $startTime)
             ->when($exceptId !== null, fn (Builder $builder) => $builder->where('id', '!=', $exceptId))
             ->first();
 
         if ($sectionConflict instanceof Timetable) {
+            $sectionLabel = $this->conflictClassSectionLabel($sectionConflict) ?: 'the selected section';
             $subjectName = $sectionConflict->classSubject?->subject?->name ?? 'another subject';
+            $conflictTeacher = trim(($sectionConflict->teacherAssignment?->teacher?->first_name ?? '').' '.($sectionConflict->teacherAssignment?->teacher?->last_name ?? ''));
+            $teacherContext = $conflictTeacher !== '' ? " with {$conflictTeacher}" : '';
             $start = substr((string) $sectionConflict->starts_at, 0, 5);
             $end = substr((string) $sectionConflict->ends_at, 0, 5);
             $dayName = $this->weekdayName((int) $data['weekday']);
 
             throw ValidationException::withMessages([
-                'starts_at' => ["Cannot save: this section already has {$subjectName} scheduled on {$dayName} ({$start}–{$end})."],
+                'starts_at' => ["Cannot save: {$sectionLabel} already has {$subjectName}{$teacherContext} scheduled on {$dayName} ({$start}–{$end})."],
             ]);
         }
 
@@ -384,9 +397,9 @@ class TimetableController extends Controller
             ->when(! empty($data['term_id']), fn (Builder $builder) => $builder->where(
                 fn (Builder $termQuery) => $termQuery->whereNull('term_id')->orWhere('term_id', $data['term_id']),
             ))
-            ->where('status', '!=', 'rejected')
-            ->where('starts_at', '<', $data['ends_at'])
-            ->where('ends_at', '>', $data['starts_at'])
+            ->whereIn('status', ['draft', 'pending', 'approved'])
+            ->where('starts_at', '<', $endTime)
+            ->where('ends_at', '>', $startTime)
             ->when($exceptId !== null, fn (Builder $builder) => $builder->where('id', '!=', $exceptId))
             ->whereHas('teacherAssignment', fn (Builder $builder) => $builder->where('teacher_id', $assignment->teacher_id))
             ->first();
@@ -408,18 +421,22 @@ class TimetableController extends Controller
         }
     }
 
+    private function normalizeDbTime(string $time): string
+    {
+        return strlen($time) === 5 ? "{$time}:00" : $time;
+    }
+
     private function conflictClassSectionLabel(Timetable $entry): string
     {
         $grade = $entry->section?->schoolClass?->gradeLevel?->name;
         $schoolClass = $entry->section?->schoolClass?->name;
         $section = $entry->section?->name;
-        $base = implode(' · ', array_filter([$grade, $schoolClass]));
 
-        if ($base === '') {
-            return $section ?? '';
-        }
-
-        return $section ? "{$base} / {$section}" : $base;
+        return implode(' · ', array_filter([
+            $grade,
+            $schoolClass,
+            $section !== null && $section !== '' ? "Section {$section}" : null,
+        ]));
     }
 
     /** @return array<string, mixed> */

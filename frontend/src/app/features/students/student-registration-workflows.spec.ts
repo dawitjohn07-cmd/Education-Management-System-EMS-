@@ -17,6 +17,9 @@ import { AccountManagementComponent } from '../admin/account-management.componen
 import { AccountManagementService } from '../admin/account-management.service';
 import type { ManagedAccount } from '../admin/account-management.service';
 import { AssessmentApiService } from '../assessments/assessment-api.service';
+import { RegionalReportingService } from '../reports/regional-reporting.service';
+import { TimetableApiService } from '../timetables/timetable-api.service';
+import { WorkspacePageComponent } from '../workspace/workspace-page.component';
 import { AcademicOptions, ParentRegistrationStudentOption, StudentApiService, StudentView } from './student-api.service';
 import { StudentOperationsComponent } from './student-operations.component';
 import { StudentParentRegistrationComponent } from './student-parent-registration.component';
@@ -180,8 +183,9 @@ describe('Record Officer school-scoped workspaces', () => {
     const attendanceRoute = routes.find((route) => route.path === 'attendance');
     expect(attendanceRoute).toBeDefined();
     expect(attendanceRoute?.data?.['roles']).not.toContain('record_officer');
+    expect(attendanceRoute?.data?.['roles']).not.toContain('education_officer');
     expect(attendanceRoute?.data?.['roles']).toEqual(
-      expect.arrayContaining(['teacher', 'director', 'education_officer', 'student', 'parent']),
+      expect.arrayContaining(['teacher', 'director', 'student', 'parent']),
     );
 
     const guardResult = await new Promise<boolean | UrlTree>((resolve) => {
@@ -207,7 +211,7 @@ describe('Record Officer school-scoped workspaces', () => {
     expect(attendanceFixture.componentInstance.error()).toContain('not available for the Record Officer role');
 
     // Authorized roles remain permitted by the route guard
-    for (const allowedRole of ['teacher', 'director', 'education_officer', 'student', 'parent']) {
+    for (const allowedRole of ['teacher', 'director', 'student', 'parent']) {
       authMock.loadCurrentUser.mockReturnValueOnce(of({
         ...recordOfficerAuth().currentUser(),
         roles: [allowedRole],
@@ -288,6 +292,156 @@ describe('Record Officer school-scoped workspaces', () => {
         obs.subscribe((result) => resolve(result));
       });
       expect(allowedResult).toBe(true);
+    }
+  });
+
+  it('removes Assessments & results, Attendance, and Timetable from Education Officer navigation and route access while keeping authorized roles', async () => {
+    const educationOfficerUser = {
+      id: 71,
+      name: 'Education Officer',
+      email: 'eo@example.test',
+      email_verified: true,
+      must_change_password: false,
+      roles: ['education_officer'],
+      schools: [] as Array<{ id: number; name: string }>,
+      regions: [{ id: 1, name: 'Addis Ababa' }] as Array<{ id: number; name: string }>,
+    };
+    const authMock = {
+      currentUser: signal(educationOfficerUser),
+      loadCurrentUser: vi.fn(() => of(educationOfficerUser)),
+      isAuthenticated: vi.fn(() => true),
+      hasRole: vi.fn((role: string) => educationOfficerUser.roles.includes(role)),
+    };
+    const timetableApi = { index: vi.fn(() => of({ data: [], meta: { total: 0, current_page: 1, last_page: 1 } })) };
+
+    await TestBed.configureTestingModule({
+      imports: [App, WorkspacePageComponent],
+      providers: [
+        { provide: AuthService, useValue: authMock },
+        { provide: StudentApiService, useValue: {} },
+        { provide: AssessmentApiService, useValue: {} },
+        { provide: AssignmentApiService, useValue: {} },
+        {
+          provide: CommunicationApiService,
+          useValue: {
+            unreadMessagesCount: signal(0),
+            unreadNotificationsCount: signal(0),
+            refreshUnreadCounts: vi.fn(() => of({ unread_messages: 0, unread_notifications: 0 })),
+            resetUnreadCounts: vi.fn(),
+            announcements: vi.fn(() => of({ data: [], meta: { total: 0 } })),
+          },
+        },
+        {
+          provide: RegionalReportingService,
+          useValue: {
+            periods: vi.fn(() => of({ data: { periods: [], access_level: 'regional', regions: [{ id: 1, name: 'Addis Ababa' }], schools: [] } })),
+          },
+        },
+        { provide: TimetableApiService, useValue: timetableApi },
+        { provide: HttpClient, useValue: { get: vi.fn(), post: vi.fn() } },
+        provideRouter(routes),
+      ],
+    }).compileComponents();
+
+    const appFixture = TestBed.createComponent(App);
+    appFixture.detectChanges();
+    const eoMenuItems = appFixture.componentInstance.menuGroups().flatMap((group) => group.items);
+    const eoMenuPaths = eoMenuItems.map((item) => item.path);
+    const eoMenuTitles = eoMenuItems.map((item) => item.title);
+
+    expect(eoMenuPaths).not.toContain('/assessments');
+    expect(eoMenuPaths).not.toContain('/attendance');
+    expect(eoMenuPaths).not.toContain('/timetable');
+    expect(eoMenuPaths).not.toContain('/announcements');
+    expect(eoMenuTitles).not.toContain('Assessments & results');
+    expect(eoMenuTitles).not.toContain('Attendance');
+    expect(eoMenuTitles).not.toContain('Timetable');
+    expect(eoMenuTitles).not.toContain('Announcements');
+    expect(eoMenuPaths).toContain('/regional-reporting');
+    expect(eoMenuPaths).toContain('/communication');
+
+    const renderedNavLinks = Array.from(
+      (appFixture.nativeElement as HTMLElement).querySelectorAll('a.drawer-link'),
+    ).map((anchor) => anchor.textContent?.trim() ?? '');
+    expect(renderedNavLinks.length).toBeGreaterThan(0);
+    expect(renderedNavLinks.join(' ')).toContain('Regional reporting');
+    expect(renderedNavLinks.join(' ')).not.toContain('Announcements');
+    expect(renderedNavLinks.join(' ')).not.toContain('Assessments & results');
+    expect(renderedNavLinks.join(' ')).not.toContain('Attendance');
+    expect(renderedNavLinks.join(' ')).not.toContain('Timetable');
+
+    // Non-Education-Officer role (teacher) still sees the three links in rendered navigation
+    authMock.currentUser.set({
+      ...educationOfficerUser,
+      roles: ['teacher'],
+      schools: [{ id: 2, name: 'Menelik' }],
+      regions: [],
+    });
+    appFixture.detectChanges();
+    const teacherRenderedNav = Array.from(
+      (appFixture.nativeElement as HTMLElement).querySelectorAll('a.drawer-link'),
+    ).map((anchor) => anchor.textContent?.trim() ?? '');
+    expect(teacherRenderedNav.join(' ')).toContain('Assessments & results');
+    expect(teacherRenderedNav.join(' ')).toContain('Attendance');
+    expect(teacherRenderedNav.join(' ')).toContain('Timetable');
+
+    authMock.currentUser.set(educationOfficerUser);
+    appFixture.detectChanges();
+
+    const workspaceFixture = TestBed.createComponent(WorkspacePageComponent);
+    workspaceFixture.detectChanges();
+    const shortcutPaths = workspaceFixture.componentInstance.dashboardLinks(['education_officer']).map((link) => link.path);
+    expect(shortcutPaths).not.toContain('/assessments');
+    expect(shortcutPaths).not.toContain('/attendance');
+    expect(shortcutPaths).not.toContain('/timetable');
+    expect(shortcutPaths).not.toContain('/announcements');
+    expect(shortcutPaths).toContain('/regional-reporting');
+    expect(shortcutPaths).toContain('/communication');
+    expect(timetableApi.index).not.toHaveBeenCalled();
+
+    const router = TestBed.inject(Router);
+    for (const blockedPath of ['assessments', 'attendance', 'timetable', 'announcements']) {
+      const route = routes.find((entry) => entry.path === blockedPath);
+      expect(route).toBeDefined();
+      expect(route?.data?.['roles']).not.toContain('education_officer');
+
+      const guardResult = await new Promise<boolean | UrlTree>((resolve) => {
+        const obs = TestBed.runInInjectionContext(() =>
+          roleGuard(
+            { data: route?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+            { url: `/${blockedPath}` } as RouterStateSnapshot,
+          ),
+        ) as Observable<boolean | UrlTree>;
+        obs.subscribe((result) => resolve(result));
+      });
+      expect(guardResult).toBeInstanceOf(UrlTree);
+      expect(router.serializeUrl(guardResult as UrlTree)).toBe('/workspace');
+    }
+
+    const expectedRolesByPath: Record<string, string[]> = {
+      assessments: ['teacher', 'director', 'record_officer', 'student', 'parent'],
+      attendance: ['teacher', 'director', 'student', 'parent'],
+      timetable: ['teacher', 'record_officer', 'director', 'student', 'parent'],
+    };
+
+    for (const [path, allowedRoles] of Object.entries(expectedRolesByPath)) {
+      const route = routes.find((entry) => entry.path === path);
+      for (const allowedRole of allowedRoles) {
+        authMock.loadCurrentUser.mockReturnValueOnce(of({
+          ...educationOfficerUser,
+          roles: [allowedRole],
+        }));
+        const allowedResult = await new Promise<boolean | UrlTree>((resolve) => {
+          const obs = TestBed.runInInjectionContext(() =>
+            roleGuard(
+              { data: route?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+              { url: `/${path}` } as RouterStateSnapshot,
+            ),
+          ) as Observable<boolean | UrlTree>;
+          obs.subscribe((result) => resolve(result));
+        });
+        expect(allowedResult).toBe(true);
+      }
     }
   });
 
@@ -933,8 +1087,17 @@ describe('separate student and parent registration workflows', () => {
     expect(api.deleteAccount).not.toHaveBeenCalled();
 
     fixture.componentInstance.deleteChoice = 'delete';
+    api.deleteAccount.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 422, error: { message: 'Cannot delete the last system admin.' } })) as never);
     fixture.componentInstance.confirmDelete();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('[role="alertdialog"]')?.textContent).toContain('Cannot delete the last system admin.');
+
+    fixture.componentInstance.confirmDelete();
+    fixture.detectChanges();
     expect(api.deleteAccount).toHaveBeenCalledWith(account.id);
+    expect(fixture.nativeElement.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Account deleted.');
   });
 
   it('orders the Record Officer Students page cards as registration -> search/filters -> authorized roster and renders registration feedback inline', async () => {

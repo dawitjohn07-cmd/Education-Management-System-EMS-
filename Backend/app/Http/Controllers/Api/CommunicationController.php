@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Announcement;
+use App\Models\EducationOfficer;
 use App\Models\Message;
 use App\Models\School;
 use App\Models\Student;
@@ -21,12 +22,13 @@ use Illuminate\Validation\Rule;
 
 class CommunicationController extends Controller
 {
-    private const ROLES = ['teacher', 'student', 'parent', 'record_officer', 'director', 'education_officer'];
+    private const ROLES = ['teacher', 'student', 'parent', 'record_officer', 'director'];
 
     public function announcements(Request $request): JsonResponse
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        abort_unless($user->roles()->whereIn('name', self::ROLES)->exists(), 403);
         $schoolIds = $this->accessibleSchoolIds($user);
         $roleNames = $user->roles()->whereIn('name', self::ROLES)->pluck('name');
         $announcements = Announcement::query()
@@ -121,6 +123,48 @@ class CommunicationController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         abort_unless(
+            $user->hasRole('teacher')
+            || $user->hasRole('director')
+            || $user->hasRole('student')
+            || $user->hasRole('parent')
+            || $user->hasRole('education_officer'),
+            403,
+        );
+
+        $studentId = $request->filled('student_id') ? $request->integer('student_id') : null;
+        if ($studentId === null) {
+            if ($user->hasRole('education_officer')) {
+                $accessibleSchoolIds = $this->accessibleSchoolIds($user);
+                $schoolFilter = $request->filled('school_id') ? $request->integer('school_id') : null;
+                if ($schoolFilter !== null) {
+                    abort_unless(in_array($schoolFilter, $accessibleSchoolIds, true), 404);
+                    $accessibleSchoolIds = [$schoolFilter];
+                }
+
+                return response()->json([
+                    'data' => $this->directorRecipientsForOfficer($user, $accessibleSchoolIds),
+                ]);
+            }
+
+            if ($user->hasRole('director')) {
+                $directorSchoolIds = $user->schools()
+                    ->wherePivot('status', 'active')
+                    ->pluck('schools.id')
+                    ->map(fn ($id): int => (int) $id)
+                    ->all();
+                $schoolFilter = $request->filled('school_id') ? $request->integer('school_id') : null;
+                if ($schoolFilter !== null) {
+                    abort_unless(in_array($schoolFilter, $directorSchoolIds, true), 404);
+                    $directorSchoolIds = [$schoolFilter];
+                }
+
+                return response()->json([
+                    'data' => $this->officerRecipientsForDirector($user, $directorSchoolIds),
+                ]);
+            }
+        }
+
+        abort_unless(
             $user->hasRole('teacher') || $user->hasRole('director') || $user->hasRole('student') || $user->hasRole('parent'),
             403,
         );
@@ -188,6 +232,54 @@ class CommunicationController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 401);
+        abort_unless(
+            $user->hasRole('teacher')
+            || $user->hasRole('director')
+            || $user->hasRole('student')
+            || $user->hasRole('parent')
+            || $user->hasRole('education_officer'),
+            403,
+        );
+
+        $hasStudentId = $request->filled('student_id');
+        if (! $hasStudentId) {
+            abort_unless($user->hasRole('education_officer') || $user->hasRole('director'), 422, 'The student field is required.');
+            $validated = $request->validate([
+                'school_id' => ['required', 'integer'],
+                'recipient_id' => ['required', 'integer', 'exists:users,id'],
+                'body' => ['required', 'string', 'max:5000'],
+            ]);
+            $schoolId = (int) $validated['school_id'];
+            $recipient = User::query()->findOrFail($validated['recipient_id']);
+            $school = $this->assertOversightParticipantsMayCommunicate($user, $recipient, $schoolId);
+
+            $message = Message::query()->create([
+                'school_id' => $school->id,
+                'student_id' => null,
+                'section_id' => null,
+                'sender_id' => $user->id,
+                'recipient_id' => $recipient->id,
+                'body' => $validated['body'],
+            ]);
+            $recipient->notify(new EmsMessageNotification(
+                'new_message',
+                'New school oversight message',
+                "You received a message regarding {$school->name}.",
+                (int) $message->id,
+                $user->name,
+                'message',
+            ));
+
+            return response()->json([
+                'data' => $message->load([
+                    'school:id,name',
+                    'student:id,registration_number,first_name,last_name,school_id',
+                    'sender:id,name',
+                    'recipient:id,name',
+                ]),
+            ], 201);
+        }
+
         abort_unless(
             $user->hasRole('teacher') || $user->hasRole('director') || $user->hasRole('student') || $user->hasRole('parent'),
             403,
@@ -272,6 +364,120 @@ class CommunicationController extends Controller
         }
 
         return array_values(array_unique(array_map('intval', $schoolIds)));
+    }
+
+    private function assertOversightParticipantsMayCommunicate(User $sender, User $recipient, int $schoolId): School
+    {
+        abort_unless((bool) $recipient->is_active && (int) $sender->id !== (int) $recipient->id, 404);
+
+        if ($sender->hasRole('education_officer')) {
+            $accessibleSchoolIds = $this->accessibleSchoolIds($sender);
+            abort_unless(in_array($schoolId, $accessibleSchoolIds, true), 404);
+            $school = School::query()->findOrFail($schoolId);
+            abort_unless($this->userHasActiveSchoolRole($recipient, 'director', (int) $school->id), 404);
+
+            return $school;
+        }
+
+        abort_unless($this->userHasActiveSchoolRole($sender, 'director', $schoolId), 404);
+        $school = School::query()->findOrFail($schoolId);
+        $officer = $recipient->educationOfficerProfile;
+        abort_unless(
+            $recipient->hasRole('education_officer')
+            && $recipient->hasPermissionTo('reports.view_region')
+            && $officer instanceof EducationOfficer
+            && $officer->canAccessSchool($school),
+            404,
+        );
+
+        return $school;
+    }
+
+    /**
+     * @param  list<int>  $schoolIds
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function directorRecipientsForOfficer(User $officerUser, array $schoolIds): Collection
+    {
+        if ($schoolIds === []) {
+            return collect();
+        }
+
+        $schools = School::query()
+            ->whereIn('id', $schoolIds)
+            ->with([
+                'region:id,name',
+                'users' => fn ($query) => $query
+                    ->where('users.is_active', true)
+                    ->whereKeyNot($officerUser->id)
+                    ->wherePivot('status', 'active')
+                    ->whereHas('roles', fn (Builder $role) => $role->where('name', 'director'))
+                    ->orderBy('users.name'),
+            ])
+            ->orderBy('name')
+            ->get(['id', 'name', 'region_id']);
+
+        $recipients = collect();
+        foreach ($schools as $school) {
+            foreach ($school->users as $director) {
+                $recipients->push([
+                    'id' => (int) $director->id,
+                    'name' => $director->name,
+                    'role' => 'director',
+                    'school_id' => (int) $school->id,
+                    'school_name' => $school->name,
+                    'region_id' => (int) $school->region_id,
+                    'region_name' => $school->region?->name,
+                ]);
+            }
+        }
+
+        return $recipients->values();
+    }
+
+    /**
+     * @param  list<int>  $directorSchoolIds
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function officerRecipientsForDirector(User $directorUser, array $directorSchoolIds): Collection
+    {
+        if ($directorSchoolIds === []) {
+            return collect();
+        }
+
+        $schools = School::query()
+            ->whereIn('id', $directorSchoolIds)
+            ->orderBy('name')
+            ->get(['id', 'name', 'region_id']);
+
+        $officers = User::query()
+            ->where('is_active', true)
+            ->whereKeyNot($directorUser->id)
+            ->whereHas('roles', fn (Builder $query) => $query->where('name', 'education_officer'))
+            ->whereHas('educationOfficerProfile')
+            ->with('educationOfficerProfile')
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        $recipients = collect();
+        foreach ($schools as $school) {
+            foreach ($officers as $officerUser) {
+                $profile = $officerUser->educationOfficerProfile;
+                if ($profile instanceof EducationOfficer
+                    && $officerUser->hasPermissionTo('reports.view_region')
+                    && $profile->canAccessSchool($school)) {
+                    $recipients->push([
+                        'id' => (int) $officerUser->id,
+                        'name' => $officerUser->name,
+                        'role' => 'education_officer',
+                        'school_id' => (int) $school->id,
+                        'school_name' => $school->name,
+                    ]);
+                }
+            }
+        }
+
+        return $recipients->values();
     }
 
     private function assertParticipantsMayCommunicate(User $sender, User $recipient, Student $student, StudentEnrollment $enrollment): void
@@ -413,13 +619,6 @@ class CommunicationController extends Controller
             match ($roleName) {
                 'student' => $query->whereHas('studentProfile', fn (Builder $student) => $student->where('school_id', $schoolId)),
                 'parent' => $query->whereHas('parentProfile.students', fn (Builder $student) => $student->where('students.school_id', $schoolId)),
-                'education_officer' => $query->whereHas('educationOfficerProfile', function (Builder $officer) use ($schoolId, $regionId): void {
-                    $officer->where('access_level', 'global')
-                        ->orWhere(fn (Builder $schoolScope) => $schoolScope->where('access_level', 'school')->where('school_id', $schoolId));
-                    if ($regionId !== null) {
-                        $officer->orWhere(fn (Builder $regionalScope) => $regionalScope->where('access_level', 'regional')->where('region_id', $regionId));
-                    }
-                }),
                 default => $query->whereHas('schools', fn (Builder $schools) => $schools->where('schools.id', $schoolId)->where('school_user.status', 'active')),
             };
             $recipientIds = $recipientIds->merge($query->pluck('users.id'));

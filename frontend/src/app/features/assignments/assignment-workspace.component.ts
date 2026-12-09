@@ -1,6 +1,6 @@
 import { HttpErrorResponse, HttpEventType } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, HostListener, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import { ConfirmDialogComponent, ConfirmDialogState } from '../../shared/confirm-dialog.component';
@@ -27,8 +27,10 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
       <app-confirm-dialog
         [dialog]="activeDialog()"
         [busy]="busy()"
+        [error]="dialogError()"
         (confirmed)="confirmDialogAction($event)"
-        (cancelled)="closeDialog()">
+        (cancelled)="closeDialog()"
+        (noteChanged)="dialogError.set(null)">
       </app-confirm-dialog>
       @if (busy()) { <p role="status">Loading assignments…</p> }
 
@@ -261,6 +263,9 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
             <div>
               <p class="eyebrow">Student work & grading</p>
               <h2>Submissions · {{ selected.title }}</h2>
+              <p class="submission-panel-subtitle">
+                {{ selected.grade || selected.school_class }} · {{ selected.section }} · {{ selected.subject }} · Due {{ selected.due_at | date:'medium' }}
+              </p>
             </div>
             <div class="card-actions">
               <button type="button" class="secondary" (click)="loadSubmissions(selected, true)" [disabled]="submissionsLoading()">{{ submissionsLoading() ? 'Refreshing…' : 'Refresh submissions' }}</button>
@@ -268,76 +273,211 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
             </div>
           </div>
           @if (submissionsLoading()) { <p role="status">Loading student submissions…</p> }
-          @if (gradingError()) { <p class="notice error" role="alert">{{ gradingError() }}</p> }
-          @if (gradingNotice()) { <p class="notice success" role="status">{{ gradingNotice() }}</p> }
+          @if (!activeSubmission() && gradingError()) { <p class="notice error" role="alert">{{ gradingError() }}</p> }
+          @if (!activeSubmission() && gradingNotice()) { <p class="notice success" role="status">{{ gradingNotice() }}</p> }
           @if (!submissionsLoading() && !submissions().length && !gradingError()) {
             <p class="empty">No submissions have been received for this assignment yet.</p>
           }
-          @for (submission of submissions(); track submission.id) {
-            <article class="panel submission-card">
-              <div class="panel-heading">
-                <div>
-                  <h3>{{ submission.student.name }} · {{ submission.student.registration_number }}</h3>
-                  <p class="help">
-                    Submitted {{ submission.submitted_at | date:'medium' }}
-                    @if (submission.graded_at) { · Graded {{ submission.graded_at | date:'medium' }} }
-                  </p>
-                </div>
-                <span class="status" [attr.data-tone]="submission.status === 'graded' ? 'ok' : (submission.status === 'late' ? 'warn' : 'info')">{{ statusLabel(submission.status) }}</span>
-              </div>
-              @if (submission.answer) {
-                <div class="submission-text-answer">
-                  <p class="help"><strong>Submitted answer</strong></p>
-                  <p>{{ submission.answer }}</p>
-                </div>
-              } @else {
-                <p class="help">No written text provided — review the attached file below.</p>
+          @if (submissions().length) {
+            <div class="submission-compact-list" role="list">
+              @for (submission of submissions(); track submission.id) {
+                <button
+                  type="button"
+                  role="listitem"
+                  class="submission-compact-card"
+                  [id]="'submission-card-' + submission.id"
+                  [class.is-late]="isLateSubmission(selected, submission)"
+                  (click)="openSubmissionDetail(submission, $event.currentTarget)"
+                >
+                  <span class="submission-compact-main">
+                    <span class="submission-avatar" aria-hidden="true">{{ studentInitials(submission.student.name) }}</span>
+                    <span class="submission-compact-identity">
+                      <span class="submission-student-row">
+                        <strong class="submission-student-name">{{ submission.student.name }}</strong>
+                        <span class="submission-student-id">{{ submission.student.registration_number }}</span>
+                      </span>
+                      <span class="submission-meta-line">
+                        <span>Submitted {{ submission.submitted_at | date:'medium' }}</span>
+                      </span>
+                    </span>
+                  </span>
+                  <span class="submission-compact-aside">
+                    @if (isLateSubmission(selected, submission)) {
+                      <span class="status submission-late-badge" data-tone="bad">Late</span>
+                    }
+                    <span class="status" [attr.data-tone]="submission.status === 'graded' ? 'ok' : 'info'">
+                      @if (submission.status === 'graded') {
+                        Graded@if (submission.score !== null) { · {{ submission.score }}@if (selected.maximum_score) { / {{ selected.maximum_score }} } }
+                      } @else {
+                        Pending review
+                      }
+                    </span>
+                    <span class="submission-open-hint" aria-hidden="true">View →</span>
+                  </span>
+                </button>
               }
-              @if (submission.attachment; as attachment) {
-                <div class="submission-attachment-row">
-                  <span>Attachment: <strong>{{ attachment.original_name }}</strong>@if (attachment.size_bytes !== null) { ({{ formatFileSize(attachment.size_bytes) }}) }</span>
-                  <button type="button" class="secondary" (click)="downloadAttachment(selected, submission, 'grading')" [disabled]="downloadingSubmissionId() === submission.id">
-                    {{ downloadingSubmissionId() === submission.id ? 'Downloading…' : 'Download attachment' }}
-                  </button>
-                </div>
-              }
-              <form class="form-grid" (ngSubmit)="grade(selected, submission)">
-                <label>
-                  Score@if (selected.maximum_score) { (0–{{ selected.maximum_score }}) }
-                  <input
-                    type="number"
-                    min="0"
-                    [max]="selected.maximum_score ?? null"
-                    step="0.01"
-                    [name]="'score-' + submission.id"
-                    [(ngModel)]="grades[submission.id].score"
-                    [disabled]="gradingSubmissionId() === submission.id"
-                  >
-                </label>
-                <label class="wide">
-                  Feedback
-                  <textarea
-                    rows="2"
-                    [name]="'feedback-' + submission.id"
-                    [(ngModel)]="grades[submission.id].feedback"
-                    maxlength="10000"
-                    [disabled]="gradingSubmissionId() === submission.id"
-                    placeholder="Optional written feedback for the student"
-                  ></textarea>
-                </label>
-                <div class="wide form-actions">
-                  <button type="submit" [disabled]="gradingSubmissionId() === submission.id">
-                    {{ gradingSubmissionId() === submission.id ? 'Saving grade…' : (submission.status === 'graded' ? 'Update grade & feedback' : 'Save grade & feedback') }}
-                  </button>
-                </div>
-              </form>
-            </article>
+            </div>
           }
         </section>
+
+        @if (activeSubmission(); as submission) {
+          <div class="submission-modal-backdrop" (click)="onSubmissionBackdropClick($event)">
+            <div
+              id="submission-detail-modal"
+              class="submission-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="submission-modal-title"
+              (keydown)="onSubmissionModalKeydown($event)"
+            >
+              <div class="submission-modal-header" [class.is-late]="isLateSubmission(selected, submission)">
+                <div class="submission-modal-title-group">
+                  <p class="eyebrow">{{ selected.grade || selected.school_class }} · {{ selected.section }} · {{ selected.subject }} · {{ selected.title }}</p>
+                  <h2 id="submission-modal-title">{{ submission.student.name }}</h2>
+                  <div class="submission-modal-student-meta">
+                    <span class="submission-student-id">{{ submission.student.registration_number }}</span>
+                    @if (isLateSubmission(selected, submission)) {
+                      <span class="status submission-late-badge" data-tone="bad">Late</span>
+                    } @else {
+                      <span class="status" data-tone="ok">On time</span>
+                    }
+                    <span class="status" [attr.data-tone]="submission.status === 'graded' ? 'ok' : 'info'">
+                      {{ submission.status === 'graded' ? 'Graded' : 'Pending review' }}
+                    </span>
+                  </div>
+                </div>
+                <div class="submission-modal-header-actions">
+                  <button
+                    id="submission-modal-close"
+                    type="button"
+                    class="secondary"
+                    aria-label="Close submission detail"
+                    (click)="closeSubmissionDetail()"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+
+              <div class="submission-modal-body">
+                @if (gradingError()) { <p class="notice error" role="alert">{{ gradingError() }}</p> }
+                @if (gradingNotice()) { <p class="notice success" role="status">{{ gradingNotice() }}</p> }
+
+                <div class="submission-timing-grid">
+                  <div class="submission-timing-item">
+                    <span class="submission-timing-label">Submitted</span>
+                    <span class="submission-timing-value">{{ submission.submitted_at | date:'medium' }}</span>
+                  </div>
+                  <div class="submission-timing-item">
+                    <span class="submission-timing-label">Deadline</span>
+                    <span class="submission-timing-value">{{ selected.due_at | date:'medium' }}</span>
+                  </div>
+                  <div class="submission-timing-item">
+                    <span class="submission-timing-label">Timeliness</span>
+                    <span class="submission-timing-value">
+                      {{ isLateSubmission(selected, submission) ? 'Submitted late (after deadline)' : 'Submitted on time' }}
+                    </span>
+                  </div>
+                </div>
+
+                @if (submission.status === 'graded' || submission.score !== null || submission.feedback) {
+                  <section class="submission-existing-grade" aria-label="Existing grade and feedback">
+                    <div class="submission-existing-grade-head">
+                      <strong>
+                        @if (submission.score !== null) {
+                          Grade: {{ submission.score }}@if (selected.maximum_score) { / {{ selected.maximum_score }} }
+                        } @else {
+                          Graded
+                        }
+                      </strong>
+                      @if (submission.graded_at) {
+                        <small>Graded {{ submission.graded_at | date:'medium' }}</small>
+                      }
+                    </div>
+                    @if (submission.feedback) {
+                      <p class="submission-feedback-text"><strong>Feedback:</strong> {{ submission.feedback }}</p>
+                    }
+                  </section>
+                }
+
+                @if (submission.answer) {
+                  <section class="submission-detail-block" aria-label="Submitted text answer">
+                    <h3>Submitted answer</h3>
+                    <p class="submission-detail-answer">{{ submission.answer }}</p>
+                  </section>
+                }
+
+                @if (submission.attachment; as attachment) {
+                  <section class="submission-file-card" aria-label="Uploaded submission file">
+                    <div class="submission-file-info">
+                      <span class="submission-file-name">{{ attachment.original_name }}</span>
+                      <span class="submission-file-meta">
+                        Uploaded file@if (attachment.size_bytes !== null) { · {{ formatFileSize(attachment.size_bytes) }} }
+                      </span>
+                    </div>
+                    <div class="submission-file-actions">
+                      <button
+                        type="button"
+                        class="secondary"
+                        (click)="openAttachment(selected, submission)"
+                        [disabled]="openingSubmissionId() === submission.id || downloadingSubmissionId() === submission.id"
+                      >
+                        {{ openingSubmissionId() === submission.id ? 'Opening…' : 'Open' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="secondary"
+                        (click)="downloadAttachment(selected, submission, 'grading')"
+                        [disabled]="downloadingSubmissionId() === submission.id || openingSubmissionId() === submission.id"
+                      >
+                        {{ downloadingSubmissionId() === submission.id ? 'Downloading…' : 'Download' }}
+                      </button>
+                    </div>
+                  </section>
+                }
+
+                <form class="form-grid submission-grade-form" (ngSubmit)="grade(selected, submission)">
+                  <h3>{{ submission.status === 'graded' ? 'Update grade & feedback' : 'Grade submission' }}</h3>
+                  <label>
+                    Score@if (selected.maximum_score) { (0–{{ selected.maximum_score }}) }
+                    <input
+                      type="number"
+                      min="0"
+                      [max]="selected.maximum_score ?? null"
+                      step="0.01"
+                      [name]="'score-' + submission.id"
+                      [(ngModel)]="grades[submission.id].score"
+                      [disabled]="gradingSubmissionId() === submission.id"
+                    >
+                  </label>
+                  <label class="wide">
+                    Feedback
+                    <textarea
+                      rows="3"
+                      [name]="'feedback-' + submission.id"
+                      [(ngModel)]="grades[submission.id].feedback"
+                      maxlength="10000"
+                      [disabled]="gradingSubmissionId() === submission.id"
+                      placeholder="Optional written feedback for the student"
+                    ></textarea>
+                  </label>
+                  <div class="wide form-actions">
+                    <button type="submit" [disabled]="gradingSubmissionId() === submission.id">
+                      {{ gradingSubmissionId() === submission.id ? 'Saving grade…' : (submission.status === 'graded' ? 'Update grade & feedback' : 'Save grade & feedback') }}
+                    </button>
+                    <button type="button" class="secondary" (click)="closeSubmissionDetail()" [disabled]="gradingSubmissionId() === submission.id">
+                      Close
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        }
       }
     </main>
   `,
-  styleUrl: '../students/student-operations.component.scss',
+  styleUrls: ['../students/student-operations.component.scss', './assignment-workspace.component.scss'],
 })
 export class AssignmentWorkspaceComponent {
   private readonly auth = inject(AuthService);
@@ -353,10 +493,17 @@ export class AssignmentWorkspaceComponent {
   readonly teachingAssignments = signal<AssessmentAssignment[]>([]);
   readonly submissions = signal<AssignmentSubmissionView[]>([]);
   readonly selectedForGrading = signal<AssignmentView | null>(null);
+  readonly activeSubmissionId = signal<number | null>(null);
+  readonly activeSubmission = computed(
+    () => this.submissions().find((entry) => entry.id === this.activeSubmissionId()) ?? null,
+  );
   readonly editingId = signal<number | null>(null);
   readonly busy = signal(false);
   readonly submissionsLoading = signal(false);
   readonly gradingSubmissionId = signal<number | null>(null);
+  readonly openingSubmissionId = signal<number | null>(null);
+  private lastSubmissionTrigger: HTMLElement | null = null;
+  private lastSubmissionId: number | null = null;
   readonly savingDraft = signal(false);
   readonly draftUploadProgress = signal(0);
   readonly draftSelectedFile = signal<File | null>(null);
@@ -375,6 +522,7 @@ export class AssignmentWorkspaceComponent {
   readonly downloadingAssignmentId = signal<number | null>(null);
   readonly downloadingSubmissionId = signal<number | null>(null);
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
+  readonly dialogError = signal<string | null>(null);
   private pendingDialogAction: (() => void) | null = null;
   answers: Record<number, string> = {};
   grades: Record<number, { score: number | null; feedback: string }> = {};
@@ -558,6 +706,7 @@ export class AssignmentWorkspaceComponent {
   }
 
   publish(item: AssignmentView): void {
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: 'Confirm publication',
       title: `Publish “${item.title}”?`,
@@ -567,6 +716,7 @@ export class AssignmentWorkspaceComponent {
     });
     this.pendingDialogAction = () => {
       this.busy.set(true);
+      this.dialogError.set(null);
       this.error.set(null);
       this.notice.set(null);
       this.api.publish(item.id).subscribe({
@@ -577,23 +727,28 @@ export class AssignmentWorkspaceComponent {
           this.load();
         },
         error: (error: unknown) => {
-          this.closeDialog();
-          this.fail(error);
+          const message = this.extractErrorMessage(error);
+          this.busy.set(false);
+          this.dialogError.set(message);
+          this.error.set(message);
         },
       });
     };
   }
 
   remove(item: AssignmentView): void {
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: 'Confirm deletion',
       title: `Delete draft “${item.title}”?`,
       message: 'This draft assignment will be permanently removed.',
       confirmLabel: 'Delete draft',
       tone: 'danger',
+      fallbackFocusSelector: '.page',
     });
     this.pendingDialogAction = () => {
       this.busy.set(true);
+      this.dialogError.set(null);
       this.error.set(null);
       this.notice.set(null);
       this.api.remove(item.id).subscribe({
@@ -604,8 +759,10 @@ export class AssignmentWorkspaceComponent {
           this.load();
         },
         error: (error: unknown) => {
-          this.closeDialog();
-          this.fail(error);
+          const message = this.extractErrorMessage(error);
+          this.busy.set(false);
+          this.dialogError.set(message);
+          this.error.set(message);
         },
       });
     };
@@ -618,6 +775,7 @@ export class AssignmentWorkspaceComponent {
 
   closeDialog(): void {
     this.activeDialog.set(null);
+    this.dialogError.set(null);
     this.pendingDialogAction = null;
   }
 
@@ -733,6 +891,37 @@ export class AssignmentWorkspaceComponent {
     });
   }
 
+  openAttachment(assignment: AssignmentView, submission: AssignmentSubmissionView): void {
+    const attachment = submission.attachment;
+    if (!attachment) return;
+    this.openingSubmissionId.set(submission.id);
+    this.gradingError.set(null);
+
+    this.api.downloadAttachment(assignment.id, submission.id, 'inline').subscribe({
+      next: (blob) => {
+        const typedBlob = attachment.mime_type && blob.type !== attachment.mime_type
+          ? new Blob([blob], { type: attachment.mime_type })
+          : blob;
+        const objectUrl = URL.createObjectURL(typedBlob);
+        const openedWindow = typeof window !== 'undefined'
+          ? window.open(objectUrl, '_blank', 'noopener,noreferrer')
+          : null;
+        if (!openedWindow) {
+          const link = window.document.createElement('a');
+          link.href = objectUrl;
+          link.download = attachment.original_name;
+          link.click();
+        }
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+        this.openingSubmissionId.set(null);
+      },
+      error: (error: unknown) => {
+        this.openingSubmissionId.set(null);
+        this.gradingError.set(this.extractErrorMessage(error));
+      },
+    });
+  }
+
   downloadAttachment(
     assignment: AssignmentView,
     submission: AssignmentSubmissionView,
@@ -797,6 +986,89 @@ export class AssignmentWorkspaceComponent {
     return status ? status.charAt(0).toUpperCase() + status.slice(1) : status;
   }
 
+  isLateSubmission(assignment: AssignmentView, submission: AssignmentSubmissionView): boolean {
+    if (typeof submission.is_late === 'boolean') {
+      return submission.is_late;
+    }
+    const submittedMs = Date.parse(submission.submitted_at);
+    const dueMs = Date.parse(assignment.due_at);
+    if (Number.isFinite(submittedMs) && Number.isFinite(dueMs)) {
+      return submittedMs > dueMs;
+    }
+    return submission.status === 'late';
+  }
+
+  studentInitials(name: string): string {
+    const parts = name.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'ST';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  }
+
+  openSubmissionDetail(submission: AssignmentSubmissionView, trigger?: EventTarget | null): void {
+    this.lastSubmissionTrigger = trigger instanceof HTMLElement ? trigger : null;
+    this.lastSubmissionId = submission.id;
+    this.gradingError.set(null);
+    this.gradingNotice.set(null);
+    this.activeSubmissionId.set(submission.id);
+    if (typeof document !== 'undefined') {
+      setTimeout(() => document.getElementById('submission-modal-close')?.focus({ preventScroll: true }), 0);
+    }
+  }
+
+  closeSubmissionDetail(): void {
+    const closedId = this.activeSubmissionId() ?? this.lastSubmissionId;
+    if (closedId === null) return;
+    this.activeSubmissionId.set(null);
+    this.gradingError.set(null);
+    const trigger = this.lastSubmissionTrigger;
+    this.lastSubmissionTrigger = null;
+    this.lastSubmissionId = null;
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        if (trigger?.isConnected) {
+          trigger.focus({ preventScroll: true });
+        } else {
+          document.getElementById(`submission-card-${closedId}`)?.focus({ preventScroll: true });
+        }
+      }, 0);
+    }
+  }
+
+  onSubmissionBackdropClick(event: MouseEvent): void {
+    if (event.target === event.currentTarget && this.gradingSubmissionId() === null) {
+      this.closeSubmissionDetail();
+    }
+  }
+
+  onSubmissionModalKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Tab') return;
+    const modal = event.currentTarget as HTMLElement | null;
+    if (!modal) return;
+    const focusables = Array.from(
+      modal.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => el.offsetParent !== null || el.getClientRects().length > 0);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  }
+
+  @HostListener('document:keydown.escape')
+  handleEscapeKey(): void {
+    if (this.activeSubmission() !== null && this.gradingSubmissionId() === null) {
+      this.closeSubmissionDetail();
+    }
+  }
+
   submissionSummaryText(item: AssignmentView): string {
     if (item.status === 'draft') {
       return 'Draft — hidden from students and parents until published.';
@@ -811,6 +1083,8 @@ export class AssignmentWorkspaceComponent {
   }
 
   closeSubmissionsPanel(): void {
+    this.activeSubmissionId.set(null);
+    this.lastSubmissionTrigger = null;
     this.selectedForGrading.set(null);
     this.submissions.set([]);
     this.gradingError.set(null);
@@ -818,8 +1092,13 @@ export class AssignmentWorkspaceComponent {
   }
 
   loadSubmissions(item: AssignmentView, clearFeedback = true, scrollIntoView = false): void {
+    const isDifferentAssignment = this.selectedForGrading()?.id !== item.id;
+    if (isDifferentAssignment) {
+      this.activeSubmissionId.set(null);
+      this.lastSubmissionTrigger = null;
+      this.submissions.set([]);
+    }
     this.selectedForGrading.set(item);
-    this.submissions.set([]);
     this.submissionsLoading.set(true);
     if (clearFeedback) {
       this.gradingError.set(null);
@@ -833,6 +1112,9 @@ export class AssignmentWorkspaceComponent {
         if (this.selectedForGrading()?.id !== item.id) return;
         this.submissionsLoading.set(false);
         this.submissions.set(response.data);
+        if (this.activeSubmissionId() !== null && !response.data.some((entry) => entry.id === this.activeSubmissionId())) {
+          this.activeSubmissionId.set(null);
+        }
         this.grades = Object.fromEntries(response.data.map((submission) => [submission.id, {
           score: submission.score === null ? null : Number(submission.score),
           feedback: submission.feedback ?? '',
@@ -881,6 +1163,7 @@ export class AssignmentWorkspaceComponent {
             feedback: updated.feedback ?? '',
           };
         }
+        this.closeSubmissionDetail();
         this.gradingNotice.set(`Grade and feedback saved for ${submission.student.name}.`);
         this.loadSubmissions(item, false, false);
         this.api.index({ search: this.search || undefined }).subscribe({

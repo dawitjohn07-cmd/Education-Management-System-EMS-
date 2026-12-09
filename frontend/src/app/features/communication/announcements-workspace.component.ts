@@ -26,6 +26,9 @@ import { CommunicationApiService, EmsAnnouncement } from './communication-api.se
         <button type="button" class="secondary" [disabled]="loading()" (click)="loadAnnouncements()">Refresh</button>
       </header>
 
+      @if (isDeniedEducationOfficer()) {
+        <section class="panel"><p class="notice error" role="alert">Announcements are not available for the Education Officer role.</p></section>
+      } @else {
       @if (canPublish()) {
         <section class="panel">
           <h2>Publish school announcement</h2>
@@ -123,6 +126,7 @@ import { CommunicationApiService, EmsAnnouncement } from './communication-api.se
           </div>
         }
       </section>
+      }
     </main>
   `,
   styleUrls: ['../students/student-operations.component.scss', './announcements-workspace.component.scss'],
@@ -134,6 +138,10 @@ export class AnnouncementsWorkspaceComponent {
 
   readonly schools = computed(() => this.user()?.schools ?? []);
   readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
+  readonly isDeniedEducationOfficer = computed(
+    () => this.hasRole('education_officer')
+      && !['teacher', 'record_officer', 'director', 'student', 'parent'].some((role) => this.hasRole(role)),
+  );
   readonly canPublish = computed(() => this.hasRole('director') || this.hasRole('record_officer'));
   readonly audienceOptions = ['teacher', 'student', 'parent'];
 
@@ -157,6 +165,12 @@ export class AnnouncementsWorkspaceComponent {
   }
 
   loadAnnouncements(): void {
+    if (this.isDeniedEducationOfficer()) {
+      this.announcements.set([]);
+      this.loading.set(false);
+      this.error.set('Announcements are not available for the Education Officer role.');
+      return;
+    }
     this.loading.set(true);
     this.error.set(null);
     this.api.announcements().subscribe({

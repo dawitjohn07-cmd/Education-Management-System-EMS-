@@ -15,8 +15,10 @@ import { AcademicOptions, MobilityRequestView, StudentApiService, StudentView, T
       <app-confirm-dialog
         [dialog]="activeDialog()"
         [busy]="busy()"
+        [error]="dialogError()"
         (confirmed)="confirmDialogAction($event)"
-        (cancelled)="closeDialog()">
+        (cancelled)="closeDialog()"
+        (noteChanged)="dialogError.set(null)">
       </app-confirm-dialog>
       @if (busy()) { <p role="status">Loading student mobility records…</p> }
 
@@ -90,6 +92,7 @@ export class StudentMobilityComponent {
   readonly transferError = signal<string | null>(null);
   readonly transferNotice = signal<string | null>(null);
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
+  readonly dialogError = signal<string | null>(null);
   private pendingDialogAction: ((note: string | null) => void) | null = null;
   schoolId: number | null = this.schools()[0]?.id ?? null;
   studentId: number | null = null;
@@ -192,6 +195,7 @@ export class StudentMobilityComponent {
 
   review(item: MobilityRequestView, decision: 'approved' | 'rejected'): void {
     const isReject = decision === 'rejected';
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: isReject ? 'Reject transfer' : 'Approve transfer',
       title: `${isReject ? 'Reject' : 'Approve'} transfer for ${item.student.first_name} ${item.student.last_name}?`,
@@ -217,11 +221,13 @@ export class StudentMobilityComponent {
 
   closeDialog(): void {
     this.activeDialog.set(null);
+    this.dialogError.set(null);
     this.pendingDialogAction = null;
   }
 
   private runTarget<T>(target: 'promote' | 'transfer' | 'history', request: import('rxjs').Observable<T>, success: string, after?: () => void): void {
     this.busy.set(true);
+    this.dialogError.set(null);
     this.setTargetFeedback(target, null, null);
     request.subscribe({
       next: () => {
@@ -232,9 +238,12 @@ export class StudentMobilityComponent {
         this.loadSchool();
       },
       error: (error: unknown) => {
+        const message = this.extractError(error);
         this.busy.set(false);
-        after?.();
-        this.setTargetFeedback(target, this.extractError(error), null);
+        if (this.activeDialog() !== null) {
+          this.dialogError.set(message);
+        }
+        this.setTargetFeedback(target, message, null);
       },
     });
   }

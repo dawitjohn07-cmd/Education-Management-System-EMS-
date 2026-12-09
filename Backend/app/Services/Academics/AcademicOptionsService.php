@@ -28,7 +28,13 @@ class AcademicOptionsService
             'classes' => SchoolClass::query()
                 ->whereHas('gradeLevel', fn (Builder $query) => $query->where('school_id', $school->id))
                 ->whereHas('academicYear', fn (Builder $query) => $query->where('school_id', $school->id))
-                ->with(['gradeLevel:id,name,sequence,school_id', 'academicYear:id,name,school_id', 'sections:id,school_class_id,name,capacity'])
+                ->with([
+                    'gradeLevel:id,name,sequence,school_id',
+                    'academicYear:id,name,school_id',
+                    'sections' => fn ($sectionQuery) => $sectionQuery
+                        ->select(['id', 'school_class_id', 'name', 'capacity'])
+                        ->withCount(['enrollments as active_students_count' => fn (Builder $enrollmentQuery) => $enrollmentQuery->where('status', 'active')]),
+                ])
                 ->orderBy('name')->get(),
             'class_subjects' => ClassSubject::query()
                 ->whereHas('section.schoolClass.gradeLevel', fn (Builder $query) => $query->where('school_id', $school->id))

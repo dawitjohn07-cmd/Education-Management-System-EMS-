@@ -1,6 +1,7 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../core/auth/auth.service';
 import { StudentApiService } from '../students/student-api.service';
@@ -74,12 +75,21 @@ describe('Director Review marks modal', () => {
 
   it('opens an accessible modal with assessment, class, student marks, and feedback, handles Escape/focus return, and preserves Approve/Reject', async () => {
     const item = submittedAssessment();
+    let decided = false;
     const assessmentApi = {
-      reviewQueue: vi.fn((status?: string) =>
-        of({ data: !status || status === 'submitted' ? [item] : [], links: {}, meta: { current_page: 1, last_page: 1, total: 1 } }),
-      ),
+      reviewQueue: vi.fn((status?: string) => {
+        if (!status || status === 'submitted') {
+          return of({ data: decided ? [] : [item], links: {}, meta: { current_page: 1, last_page: 1, total: decided ? 0 : 1 } });
+        }
+        return of({ data: decided ? [{ ...item, result_batch: { status: 'approved', review_note: null } }] : [], links: {}, meta: { current_page: 1, last_page: 1, total: decided ? 1 : 0 } });
+      }),
       assessment: vi.fn(() => of({ data: item })),
-      decide: vi.fn(() => of({ data: item })),
+      decide: vi.fn()
+        .mockImplementationOnce(() => throwError(() => new HttpErrorResponse({ status: 422, error: { message: 'Temporary review validation failure.' } })))
+        .mockImplementation(() => {
+          decided = true;
+          return of({ data: item });
+        }),
       publish: vi.fn(() => of({ data: item })),
     };
 
@@ -153,7 +163,7 @@ describe('Director Review marks modal', () => {
     expect(fixture.nativeElement.querySelector('#director-review-modal')).toBeNull();
     expect(document.activeElement).toBe(reviewBtn);
 
-    // Reopen and approve via modal + confirm dialog
+    // Reopen and attempt approve -> when backend returns error, keep both confirmation dialog and review modal open with error
     reviewBtn.click();
     vi.runAllTimers();
     fixture.detectChanges();
@@ -167,8 +177,22 @@ describe('Director Review marks modal', () => {
     vi.runAllTimers();
     fixture.detectChanges();
 
+    expect(fixture.componentInstance.activeDialog()).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('#director-review-modal')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('app-confirm-dialog')?.textContent).toContain('Temporary review validation failure.');
+
+    // Retrying succeeds: closes confirmation dialog & review modal, refreshes queues, shows feedback, and returns focus to review section
+    confirmBtn?.click();
+    fixture.detectChanges();
+    vi.runAllTimers();
+    fixture.detectChanges();
+
     expect(assessmentApi.decide).toHaveBeenCalledWith(301, 'approved', undefined);
+    expect(assessmentApi.reviewQueue).toHaveBeenCalledTimes(4);
+    expect(fixture.componentInstance.activeDialog()).toBeNull();
     expect(fixture.nativeElement.querySelector('#director-review-modal')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Results approved.');
+    expect(document.activeElement).toBe(fixture.nativeElement.querySelector('#director-review-section'));
     vi.useRealTimers();
   });
 

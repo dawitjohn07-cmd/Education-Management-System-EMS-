@@ -36,8 +36,10 @@ const STAFF_ONLY_CATEGORY_OPTIONS: StudentDocumentCategoryOption[] = [
       <app-confirm-dialog
         [dialog]="activeDialog()"
         [busy]="busy() || bulkIssueLoading()"
+        [error]="dialogError()"
         (confirmed)="confirmDialogAction($event)"
-        (cancelled)="closeDialog()">
+        (cancelled)="closeDialog()"
+        (noteChanged)="dialogError.set(null)">
       </app-confirm-dialog>
       @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
       @if (busy()) { <p role="status">Loading student records…</p> }
@@ -385,6 +387,7 @@ export class StudentRecordsComponent {
   readonly bulkIssueError = signal<string | null>(null);
   readonly bulkIssueNotice = signal<string | null>(null);
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
+  readonly dialogError = signal<string | null>(null);
   private pendingDialogAction: ((note: string | null) => void) | null = null;
   readonly selectedFile = signal<File | null>(null);
 
@@ -652,6 +655,7 @@ export class StudentRecordsComponent {
 
   review(document: StudentDocumentView, decision: 'verified' | 'rejected'): void {
     if (decision === 'rejected') {
+      this.dialogError.set(null);
       this.activeDialog.set({
         eyebrow: 'Reject student document',
         title: `Reject ${document.original_name}?`,
@@ -672,6 +676,7 @@ export class StudentRecordsComponent {
 
   private performDocumentReview(document: StudentDocumentView, decision: 'verified' | 'rejected', reviewNote: string | null): void {
     this.busy.set(true);
+    this.dialogError.set(null);
     this.docError.set(null);
     this.docNotice.set(null);
     this.recordsApi.reviewDocument(document.id, decision, reviewNote).subscribe({
@@ -684,9 +689,13 @@ export class StudentRecordsComponent {
         this.loadRecords();
       },
       error: (error: unknown) => {
+        const message = this.errorMessage(error);
         this.busy.set(false);
-        this.closeDialog();
-        this.docError.set(this.errorMessage(error));
+        if (this.activeDialog() !== null) {
+          this.dialogError.set(message);
+        } else {
+          this.docError.set(message);
+        }
       },
     });
   }
@@ -702,6 +711,7 @@ export class StudentRecordsComponent {
       return;
     }
     if (this.idCard()) {
+      this.dialogError.set(null);
       this.activeDialog.set({
         eyebrow: 'Replace active ID card',
         title: 'Revoke active card and issue a replacement?',
@@ -718,6 +728,7 @@ export class StudentRecordsComponent {
 
   private performIssueIdCard(studentId: number): void {
     this.busy.set(true);
+    this.dialogError.set(null);
     this.idCardError.set(null);
     this.idCardNotice.set(null);
     this.recordsApi.issueIdCard(studentId, this.issuedOn, this.expiresOn || null).subscribe({
@@ -730,9 +741,13 @@ export class StudentRecordsComponent {
         if (this.isRecordOfficer() && this.selectedSchoolId !== null) this.loadBulkCards(1);
       },
       error: (error: unknown) => {
+        const message = this.errorMessage(error);
         this.busy.set(false);
-        this.closeDialog();
-        this.idCardError.set(this.errorMessage(error));
+        if (this.activeDialog() !== null) {
+          this.dialogError.set(message);
+        } else {
+          this.idCardError.set(message);
+        }
       },
     });
   }
@@ -759,6 +774,7 @@ export class StudentRecordsComponent {
       return;
     }
 
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: 'Confirm bulk issuance',
       title: `Issue ${studentIds.length} student ID card(s)?`,
@@ -768,6 +784,7 @@ export class StudentRecordsComponent {
     });
     this.pendingDialogAction = () => {
       this.bulkIssueLoading.set(true);
+      this.dialogError.set(null);
       this.bulkIssueError.set(null);
       this.bulkIssueNotice.set(null);
       this.recordsApi.issueBulkIdCards(schoolId, studentIds, this.issuedOn, this.expiresOn || null).subscribe({
@@ -782,9 +799,10 @@ export class StudentRecordsComponent {
           if (this.selectedStudentId !== null && studentIds.includes(this.selectedStudentId)) this.loadRecords();
         },
         error: (error: unknown) => {
+          const message = this.errorMessage(error);
           this.bulkIssueLoading.set(false);
-          this.closeDialog();
-          this.bulkIssueError.set(this.errorMessage(error));
+          this.dialogError.set(message);
+          this.bulkIssueError.set(message);
         },
       });
     };
@@ -797,6 +815,7 @@ export class StudentRecordsComponent {
 
   closeDialog(): void {
     this.activeDialog.set(null);
+    this.dialogError.set(null);
     this.pendingDialogAction = null;
   }
 

@@ -1,3 +1,23 @@
+.schedule-panel-header {
+  align-items: flex-end;
+}
+
+.schedule-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.schedule-filters label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--muted);
+  min-width: 10.5rem;
+}
+
 .planner-header {
   display: flex;
   flex-wrap: wrap;

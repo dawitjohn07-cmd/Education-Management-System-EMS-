@@ -41,7 +41,10 @@ function schoolTimetableOptions(): AcademicOptions {
         academic_year_id: 53,
         grade_level: { id: 1, name: 'Grade 7', sequence: 7 },
         academic_year: { id: 53, name: '2026-2027' },
-        sections: [{ id: 300, name: 'A', capacity: 40 }],
+        sections: [
+          { id: 300, name: 'A', capacity: 40 },
+          { id: 309, name: 'D', capacity: 40 },
+        ],
       },
       {
         id: 251,
@@ -117,33 +120,83 @@ describe('Record Officer Timetable page', () => {
     });
     expect(fixture.nativeElement.textContent).toContain('Assigned school: Menelik');
     expect(fixture.nativeElement.querySelector('select[name="school"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('section.panel.filters')).toBeNull();
 
-    // Auto-selected current academic year populates terms and dependent class_subjects
+    const entryFormCard = fixture.nativeElement.querySelector('#timetable-entry-form') as HTMLElement | null;
+    const scheduleCard = fixture.nativeElement.querySelector('#authorized-schedule-panel') as HTMLElement | null;
+    expect(entryFormCard).not.toBeNull();
+    expect(scheduleCard).not.toBeNull();
+    expect(entryFormCard?.contains(scheduleCard)).toBe(false);
+    const yearFilter = scheduleCard?.querySelector('select[name="filterYear"]') as HTMLSelectElement | null;
+    const dayFilter = scheduleCard?.querySelector('select[name="filterDay"]') as HTMLSelectElement | null;
+    expect(yearFilter).not.toBeNull();
+    expect(dayFilter).not.toBeNull();
+    expect(entryFormCard?.querySelector('select[name="filterYear"]')).toBeNull();
+    expect(entryFormCard?.querySelector('select[name="filterDay"]')).toBeNull();
+
+    // Auto-selected current academic year populates terms and ALL sections (including sections with no subjects yet), without subject names
     expect(component.draft.academic_year_id).toBe(53);
     expect(component.draftTerms().map((term) => term.name)).toEqual(['Term 1']);
+    expect(component.availableSections().map((s) => s.label)).toEqual([
+      'Grade 7 · Class 7A · Section A',
+      'Grade 7 · Class 7A · Section D',
+    ]);
+    const sectionOptions = Array.from(
+      entryFormCard?.querySelectorAll('select[name="section"] option') ?? [],
+    ).map((opt) => opt.textContent?.trim());
+    expect(sectionOptions).toEqual(['Choose class and section', 'Grade 7 · Class 7A · Section A', 'Grade 7 · Class 7A · Section D']);
+    expect(sectionOptions.join(' ')).not.toContain('Physics');
+    expect(component.filteredClassSubjects()).toEqual([]);
+
+    // Choosing a section with no subjects keeps it selectable and reports no subjects yet
+    component.sectionChanged(309);
+    fixture.detectChanges();
+    expect(component.filteredClassSubjects()).toEqual([]);
+    expect(entryFormCard?.textContent).toContain('No subjects are assigned to the selected class and section yet');
+
+    // Selecting a section with subjects populates the separate Subject dropdown, then choosing Subject populates Assigned teacher
+    component.sectionChanged(300);
+    fixture.detectChanges();
     expect(component.filteredClassSubjects().map((item) => item.id)).toEqual([400]);
 
-    // Selecting Class, section and subject populates Assigned teacher
-    component.draft.class_subject_id = 400;
-    component.classSubjectChanged();
+    // Changing Weekly entries filters updates only the timetable list and preserves Add timetable entry draft
+    component.academicYearId = 54;
+    component.weekdayFilter = 2;
+    component.load();
+    expect(api.index).toHaveBeenLastCalledWith({
+      school_id: undefined,
+      academic_year_id: 54,
+      weekday: 2,
+      student_id: undefined,
+      per_page: 100,
+    });
+    expect(component.draft.academic_year_id).toBe(53);
+    expect(component.draft.section_id).toBe(300);
+
+    // Selecting Subject populates Assigned teacher
+    component.classSubjectChanged(400);
     fixture.detectChanges();
     expect(component.activeTeacherAssignments().map((a) => a.id)).toEqual([500]);
     expect(component.draft.teacher_assignment_id).toBe(500);
 
-    // Changing Academic year refreshes terms & class_subjects and clears incompatible subject/teacher
+    // Changing Academic year refreshes terms, sections & subjects and clears incompatible section/subject/teacher
     component.draft.academic_year_id = 54;
     component.yearChanged();
     fixture.detectChanges();
     expect(component.draftTerms().map((term) => term.name)).toEqual(['Semester A']);
-    expect(component.filteredClassSubjects().map((item) => item.id)).toEqual([401]);
+    expect(component.availableSections().map((s) => s.label)).toEqual(['Grade 7 · Class 7 Future · Section B']);
+    expect(component.draft.section_id).toBeNull();
     expect(component.draft.class_subject_id).toBeNull();
     expect(component.draft.teacher_assignment_id).toBeNull();
+    component.sectionChanged(301);
+    fixture.detectChanges();
+    expect(component.filteredClassSubjects().map((item) => item.id)).toEqual([401]);
 
     // Saving sends no client-supplied school_id
     component.draft.academic_year_id = 53;
     component.yearChanged();
-    component.draft.class_subject_id = 400;
-    component.classSubjectChanged();
+    component.sectionChanged(300);
+    component.classSubjectChanged(400);
     component.draft.weekday = 6;
     component.save();
     expect(api.create).toHaveBeenCalledWith({
@@ -214,10 +267,13 @@ describe('Record Officer Timetable page', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Failed to load timetable options.');
 
-    // Second retry succeeds with empty class_subjects and renders clear empty-state guidance
+    // Second retry succeeds with empty class_subjects and shows clear empty-subject guidance once a section is selected
     fixture.componentInstance.loadOptions();
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('No class, section, and subject assignments exist for the selected academic year');
+    expect(fixture.componentInstance.availableSections().length).toBeGreaterThan(0);
+    fixture.componentInstance.sectionChanged(300);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('No subjects are assigned to the selected class and section yet');
   });
 
   it('renders Student and Parent timetables as a Mon-Sat weekly planner with times on the right and consistent subject colors', async () => {
@@ -384,7 +440,7 @@ describe('Record Officer Timetable page', () => {
       index: vi.fn(() => of({ data: [existingEntry], meta: { total: 1, current_page: 1, last_page: 1 } })),
       create: vi.fn(() => throwError(() => new HttpErrorResponse({
         status: 422,
-        error: { errors: { starts_at: ['Cannot save: this section already has Physics scheduled on Monday (08:00–08:45).'] } },
+        error: { errors: { starts_at: ['Cannot save: Grade 7 · Class 7A · Section A already has Physics with Teacher Physics scheduled on Monday (08:00–08:45).'] } },
       }))),
     };
 
@@ -410,7 +466,8 @@ describe('Record Officer Timetable page', () => {
     fixture.detectChanges();
 
     const formSection = fixture.nativeElement.querySelector('#timetable-entry-form') as HTMLElement;
-    expect(formSection.textContent).toContain('Cannot save: this section already has Physics at this time (08:00–08:45).');
+    expect(formSection.textContent).toContain('Cannot save: Grade 7 · Class 7A · Section A already has Physics with Teacher Physics scheduled on Monday (08:00–08:45).');
+    expect(formSection.querySelectorAll('[role="alert"]').length).toBe(1);
     expect(component.canSubmitDraft()).toBe(false);
 
     // Move to non-overlapping slot 08:45-09:30 -> conflict clears and submission is enabled
@@ -418,12 +475,17 @@ describe('Record Officer Timetable page', () => {
     component.endsAtChanged('09:30');
     fixture.detectChanges();
     expect(component.draftConflict()).toBeNull();
+    expect(formSection.querySelectorAll('[role="alert"]').length).toBe(0);
     expect(component.canSubmitDraft()).toBe(true);
 
-    // If backend rejects with 422, error appears inline inside #timetable-entry-form
+    // If backend rejects with 422, error appears inline once inside #timetable-entry-form and clears when selections change
     component.save();
     fixture.detectChanges();
-    expect(formSection.textContent).toContain('Cannot save: this section already has Physics scheduled on Monday (08:00–08:45).');
+    expect(formSection.textContent).toContain('Cannot save: Grade 7 · Class 7A · Section A already has Physics with Teacher Physics scheduled on Monday (08:00–08:45).');
+    expect(formSection.querySelectorAll('[role="alert"]').length).toBe(1);
+    component.sectionChanged(309);
+    fixture.detectChanges();
+    expect(formSection.querySelectorAll('[role="alert"]').length).toBe(0);
   });
 
   it('detects cross-section teacher conflicts, marks busy teachers, shows field-level day/time errors, and revalidates on changes', async () => {
@@ -517,8 +579,10 @@ describe('Record Officer Timetable page', () => {
     ).map((opt) => opt.textContent?.trim() ?? '').join(' | ');
     expect(teacherOptionsText).toContain('Busy 08:00–08:45');
     expect(component.teacherFieldError()).toContain('Teacher Physics');
+    expect(component.teacherFieldError()).toContain('Section A');
     expect(component.teacherFieldError()).toContain('Monday');
     expect(component.teacherFieldError()).toContain('08:00–08:45');
+    expect(formSection.querySelectorAll('[role="alert"]').length).toBe(1);
     expect(component.canSubmitDraft()).toBe(false);
 
     // Changing time to non-overlapping 08:45-09:30 clears the conflict immediately
@@ -544,5 +608,484 @@ describe('Record Officer Timetable page', () => {
     fixture.detectChanges();
     expect(component.draftConflict()).toBeNull();
     expect(component.canSubmitDraft()).toBe(true);
+  });
+
+  it('requires complete valid selections, compares times accurately without period or timezone falsehoods, ignores rejected/unrelated entries, and clears stale warnings', async () => {
+    const existingApprovedMonMorning: TimetableView = {
+      id: 201,
+      school_id: 5,
+      academic_year_id: 53,
+      academic_year: '2026-2027',
+      term_id: 10,
+      term: 'Term 1',
+      section_id: 300,
+      section: 'A',
+      school_class: 'Class 7A',
+      grade: 'Grade 7',
+      class_subject_id: 400,
+      teacher_assignment_id: 500,
+      subject: 'Physics',
+      teacher: { id: 260, name: 'Teacher Physics' },
+      weekday: 1,
+      period_number: 1,
+      starts_at: '08:00:00',
+      ends_at: '08:45:00',
+      status: 'approved',
+      review_note: null,
+    };
+    const rejectedOverlapMonEarly: TimetableView = {
+      ...existingApprovedMonMorning,
+      id: 202,
+      starts_at: '02:00',
+      ends_at: '03:00',
+      status: 'rejected',
+    };
+    const otherSchoolEntry: TimetableView = {
+      ...existingApprovedMonMorning,
+      id: 203,
+      school_id: 99,
+      starts_at: '02:00',
+      ends_at: '04:45',
+      status: 'approved',
+    };
+    const api = {
+      options: vi.fn(() => of({ data: schoolTimetableOptions() })),
+      index: vi.fn(() => of({
+        data: [existingApprovedMonMorning, rejectedOverlapMonEarly, otherSchoolEntry],
+        meta: { total: 3, current_page: 1, last_page: 1 },
+      })),
+      create: vi.fn(() => of({ data: existingApprovedMonMorning })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [TimetableWorkspaceComponent],
+      providers: [
+        { provide: AuthService, useValue: recordOfficerAuth() },
+        { provide: TimetableApiService, useValue: api },
+        { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [] })) } },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(TimetableWorkspaceComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    const formSection = fixture.nativeElement.querySelector('#timetable-entry-form') as HTMLElement;
+
+    // 1. Incomplete selection (only section selected, no subject/teacher yet) -> NO conflict evaluated or displayed
+    component.sectionChanged(300);
+    fixture.detectChanges();
+    expect(component.sectionConflictEntry()).toBeNull();
+    expect(component.draftConflict()).toBeNull();
+    expect(formSection.querySelectorAll('[role="alert"]').length).toBe(0);
+
+    // Selecting subject + teacher at Monday Period 1 (08:00-08:45) matches Term 1 and triggers conflict
+    component.termChanged(10);
+    component.classSubjectChanged(400);
+    fixture.detectChanges();
+    expect(component.draftConflict()).toContain('Teacher Physics');
+    expect(component.draftConflict()).toContain('Section A');
+    expect(component.draftConflict()).toContain('Monday');
+    expect(component.draftConflict()).toContain('08:00–08:45');
+    expect(component.canSubmitDraft()).toBe(false);
+
+    // 2. Invalid time range (ends_at <= starts_at) shows time order error ONLY and does not query/show a false conflict
+    component.startsAtChanged('10:00');
+    component.endsAtChanged('09:00');
+    fixture.detectChanges();
+    expect(component.sectionConflictEntry()).toBeNull();
+    expect(component.draftConflict()).toBeNull();
+    expect(component.timeFieldError()).toBe('End time must be after start time.');
+    expect(component.canSubmitDraft()).toBe(false);
+
+    // 3. Screenshot case: Monday Period 1, 02:00-04:45 vs saved Monday Period 1 08:00:00-08:45:00
+    // Must NOT falsely conflict on Period 1 or via timezone shifting, and ignores rejected/other-school rows
+    component.periodChanged(1);
+    component.startsAtChanged('02:00');
+    component.endsAtChanged('04:45');
+    fixture.detectChanges();
+    expect(component.sectionConflictEntry()).toBeNull();
+    expect(component.teacherConflictMessage()).toBeNull();
+    expect(component.draftConflict()).toBeNull();
+    expect(formSection.querySelectorAll('[role="alert"]').length).toBe(0);
+    expect(component.canSubmitDraft()).toBe(true);
+
+    // Saving succeeds without false blocking
+    component.save();
+    expect(api.create).toHaveBeenCalledWith({
+      academic_year_id: 53,
+      term_id: 10,
+      section_id: 300,
+      class_subject_id: 400,
+      teacher_assignment_id: 500,
+      weekday: 1,
+      period_number: 1,
+      starts_at: '02:00',
+      ends_at: '04:45',
+    });
+  });
+
+  it('refreshes workflow statuses across Record Officer submit and Director approve and renders approved entries for Teacher, Education Officer, and multi-child Parent', async () => {
+    const draftEntry: TimetableView = {
+      id: 301,
+      school_id: 5,
+      academic_year_id: 53,
+      academic_year: '2026-2027',
+      term_id: 10,
+      term: 'Term 1',
+      section_id: 300,
+      section: 'A',
+      school_class: 'Class 7A',
+      grade: 'Grade 7',
+      class_subject_id: 400,
+      teacher_assignment_id: 500,
+      subject: 'Physics',
+      teacher: { id: 260, name: 'Teacher Physics' },
+      weekday: 3,
+      period_number: 2,
+      starts_at: '10:00',
+      ends_at: '10:45',
+      status: 'draft',
+      review_note: null,
+    };
+    const pendingEntry: TimetableView = { ...draftEntry, status: 'pending' };
+    const approvedEntry: TimetableView = { ...draftEntry, status: 'approved' };
+
+    // 1. Record Officer submits draft -> refreshes to pending
+    let officerRows: TimetableView[] = [draftEntry];
+    const officerApi = {
+      options: vi.fn(() => of({ data: schoolTimetableOptions() })),
+      index: vi.fn(() => of({ data: officerRows, meta: { total: officerRows.length, current_page: 1, last_page: 1 } })),
+      submit: vi.fn(() => {
+        officerRows = [pendingEntry];
+        return of({ data: pendingEntry });
+      }),
+    };
+    await TestBed.configureTestingModule({
+      imports: [TimetableWorkspaceComponent],
+      providers: [
+        { provide: AuthService, useValue: recordOfficerAuth() },
+        { provide: TimetableApiService, useValue: officerApi },
+        { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [] })) } },
+      ],
+    }).compileComponents();
+    const officerFixture = TestBed.createComponent(TimetableWorkspaceComponent);
+    officerFixture.detectChanges();
+    officerFixture.componentInstance.submit(draftEntry);
+    officerFixture.detectChanges();
+    const officerConfirm = officerFixture.nativeElement.querySelector('.dialog-actions button:last-child') as HTMLButtonElement | null;
+    expect(officerConfirm).not.toBeNull();
+    officerConfirm?.click();
+    officerFixture.detectChanges();
+    expect(officerApi.submit).toHaveBeenCalledWith(301);
+    expect(officerFixture.nativeElement.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(officerFixture.componentInstance.entries()[0].status).toBe('pending');
+    expect(officerFixture.nativeElement.textContent).toContain('pending');
+
+    // 2. Director approves pending -> refreshes immediately to approved
+    TestBed.resetTestingModule();
+    let directorRows: TimetableView[] = [pendingEntry];
+    const directorApi = {
+      options: vi.fn(() => of({ data: schoolTimetableOptions() })),
+      index: vi.fn(() => of({ data: directorRows, meta: { total: directorRows.length, current_page: 1, last_page: 1 } })),
+      review: vi.fn(() => {
+        directorRows = [approvedEntry];
+        return of({ data: approvedEntry });
+      }),
+    };
+    await TestBed.configureTestingModule({
+      imports: [TimetableWorkspaceComponent],
+      providers: [
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: signal({
+              id: 2,
+              name: 'School Director',
+              email: 'director@school.test',
+              email_verified: true,
+              must_change_password: false,
+              roles: ['director'],
+              schools: [{ id: 5, name: 'Menelik II Secondary School', code: 'MEN-05', region_id: 1, status: 'active' }],
+            }),
+          },
+        },
+        { provide: TimetableApiService, useValue: directorApi },
+        { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [] })) } },
+      ],
+    }).compileComponents();
+    const directorFixture = TestBed.createComponent(TimetableWorkspaceComponent);
+    directorFixture.detectChanges();
+    directorFixture.componentInstance.review(pendingEntry, 'approved');
+    directorFixture.detectChanges();
+    const directorConfirm = directorFixture.nativeElement.querySelector('.dialog-actions button:last-child') as HTMLButtonElement | null;
+    expect(directorConfirm).not.toBeNull();
+    directorConfirm?.click();
+    directorFixture.detectChanges();
+    expect(directorApi.review).toHaveBeenCalledWith(301, 'approved', null);
+    expect(directorFixture.nativeElement.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(directorFixture.componentInstance.entries()[0].status).toBe('approved');
+    expect(directorFixture.nativeElement.textContent).toContain('Timetable approved.');
+
+    // 3. Teacher sees approved entries without manager form or approve actions
+    for (const viewerRole of ['teacher']) {
+      TestBed.resetTestingModule();
+      const viewerApi = {
+        index: vi.fn(() => of({ data: [approvedEntry], meta: { total: 1, current_page: 1, last_page: 1 } })),
+      };
+      await TestBed.configureTestingModule({
+        imports: [TimetableWorkspaceComponent],
+        providers: [
+          {
+            provide: AuthService,
+            useValue: {
+              currentUser: signal({
+                id: 30,
+                name: 'Viewer User',
+                email: `${viewerRole}@school.test`,
+                email_verified: true,
+                must_change_password: false,
+                roles: [viewerRole],
+                schools: [{ id: 5, name: 'Menelik II Secondary School', code: 'MEN-05', region_id: 1, status: 'active' }],
+              }),
+            },
+          },
+          { provide: TimetableApiService, useValue: viewerApi },
+          { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [] })) } },
+        ],
+      }).compileComponents();
+      const viewerFixture = TestBed.createComponent(TimetableWorkspaceComponent);
+      viewerFixture.detectChanges();
+      const text = viewerFixture.nativeElement.textContent as string;
+      expect(viewerFixture.nativeElement.querySelector('#timetable-entry-form')).toBeNull();
+      expect(text).toContain('Physics');
+      expect(text).toContain('10:00');
+      expect(text).toContain('10:45');
+    }
+
+    // 4. Parent switches between linked children and queries backend with explicit student_id
+    TestBed.resetTestingModule();
+    const childTwoEntry: TimetableView = { ...approvedEntry, id: 302, subject: 'Mathematics', weekday: 4 };
+    const parentApi = {
+      index: vi.fn((filters?: { student_id?: number }) => {
+        const list = filters?.student_id === 22 ? [childTwoEntry] : [approvedEntry];
+        return of({ data: list, meta: { total: list.length, current_page: 1, last_page: 1 } });
+      }),
+    };
+    await TestBed.configureTestingModule({
+      imports: [TimetableWorkspaceComponent],
+      providers: [
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: signal({
+              id: 40,
+              name: 'Linked Parent',
+              email: 'parent@school.test',
+              email_verified: true,
+              must_change_password: false,
+              roles: ['parent'],
+              schools: [],
+            }),
+          },
+        },
+        { provide: TimetableApiService, useValue: parentApi },
+        {
+          provide: AssessmentApiService,
+          useValue: {
+            children: vi.fn(() => of({
+              data: [
+                { id: 21, registration_number: 'STU-21', first_name: 'Child', last_name: 'One' },
+                { id: 22, registration_number: 'STU-22', first_name: 'Child', last_name: 'Two' },
+              ],
+            })),
+          },
+        },
+      ],
+    }).compileComponents();
+    const parentFixture = TestBed.createComponent(TimetableWorkspaceComponent);
+    parentFixture.detectChanges();
+    expect(parentFixture.nativeElement.textContent).toContain('Physics');
+    parentFixture.componentInstance.childChanged(22);
+    parentFixture.detectChanges();
+    expect(parentApi.index).toHaveBeenCalledWith(expect.objectContaining({ student_id: 22, per_page: 100 }));
+    expect(parentFixture.nativeElement.textContent).toContain('Mathematics');
+  });
+
+  it('shows active student counts on sections, displays year and term in Weekly entries, and guides Record Officers on draft submission before Student and Parent visibility', async () => {
+    const base = schoolTimetableOptions();
+    const withCounts = {
+      ...base,
+      classes: base.classes.map((cls) => ({
+        ...cls,
+        sections: cls.sections.map((sec) => ({ ...sec, active_students_count: sec.id === 300 ? 11 : 0 })),
+      })),
+    };
+    const existingEntry: TimetableView = {
+      id: 400,
+      school_id: 5,
+      academic_year_id: 53,
+      academic_year: '2026-2027',
+      term_id: 10,
+      term: 'Term 1',
+      section_id: 300,
+      section: 'A',
+      school_class: 'Class 9',
+      grade: 'Grade 9',
+      class_subject_id: 400,
+      teacher_assignment_id: 500,
+      subject: 'Chemistry',
+      teacher: { id: 260, name: 'Rahel Tesfaye' },
+      weekday: 1,
+      period_number: 1,
+      starts_at: '08:00',
+      ends_at: '08:45',
+      status: 'approved',
+      review_note: null,
+    };
+    const createdEntry: TimetableView = {
+      ...existingEntry,
+      id: 401,
+      subject: 'English',
+      teacher: { id: 260, name: 'Selam Tadesse' },
+      weekday: 3,
+      period_number: 1,
+      starts_at: '09:55',
+      ends_at: '10:45',
+      status: 'draft',
+    };
+    const api = {
+      options: vi.fn(() => of({ data: withCounts })),
+      index: vi.fn(() => of({ data: [existingEntry], meta: { total: 1, current_page: 1, last_page: 1 } })),
+      create: vi.fn(() => of({ data: createdEntry })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [TimetableWorkspaceComponent],
+      providers: [
+        { provide: AuthService, useValue: recordOfficerAuth() },
+        { provide: TimetableApiService, useValue: api },
+        { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [] })) } },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(TimetableWorkspaceComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.availableSections()[0].label).toContain('11 active students');
+    expect(fixture.nativeElement.textContent).toContain('2026-2027 / Term 1');
+
+    fixture.componentInstance.sectionChanged(300);
+    fixture.componentInstance.termChanged(10);
+    fixture.componentInstance.classSubjectChanged(400);
+    fixture.componentInstance.weekdayChanged(3);
+    fixture.componentInstance.startsAtChanged('09:55');
+    fixture.componentInstance.endsAtChanged('10:45');
+    fixture.detectChanges();
+    fixture.componentInstance.save();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.formNotice()).toContain('Submit it from Weekly entries and have a Director approve it');
+  });
+
+  it('displays approved Term 1 Grade 9 Section A timetable entries with scope summary and term on Student and Parent full planner pages', async () => {
+    const approvedTerm1Entry: TimetableView = {
+      id: 56,
+      school_id: 5,
+      academic_year_id: 242,
+      academic_year: '2027-2028',
+      term_id: 18,
+      term: 'Term 1',
+      section_id: 281,
+      section: 'A',
+      school_class: 'Class 9',
+      grade: 'Grade 9',
+      class_subject_id: 258,
+      teacher_assignment_id: 258,
+      subject: 'History',
+      teacher: { id: 265, name: 'Yohannes Alemu' },
+      weekday: 1,
+      period_number: 1,
+      starts_at: '02:00',
+      ends_at: '04:45',
+      status: 'approved',
+      review_note: null,
+    };
+
+    // Student full timetable page
+    TestBed.resetTestingModule();
+    const studentApi = {
+      index: vi.fn(() => of({ data: [approvedTerm1Entry], meta: { total: 1, current_page: 1, last_page: 1 } })),
+    };
+    await TestBed.configureTestingModule({
+      imports: [TimetableWorkspaceComponent],
+      providers: [
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: signal({
+              id: 528,
+              name: 'Dawit Gebre',
+              email: 'dawityohansgebre@gmail.com',
+              email_verified: true,
+              must_change_password: false,
+              roles: ['student'],
+              schools: [],
+            }),
+          },
+        },
+        { provide: TimetableApiService, useValue: studentApi },
+        { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [] })) } },
+      ],
+    }).compileComponents();
+    const studentFixture = TestBed.createComponent(TimetableWorkspaceComponent);
+    studentFixture.detectChanges();
+    const studentText = studentFixture.nativeElement.textContent as string;
+    expect(studentApi.index).toHaveBeenCalledWith(expect.objectContaining({ per_page: 100 }));
+    expect(studentText).toContain('2027-2028 · Grade 9 · Class 9 · Section A');
+    expect(studentText).toContain('History');
+    expect(studentText).toContain('Term 1');
+    expect(studentText).toContain('02:00–04:45');
+    expect(studentText).toContain('Yohannes Alemu');
+
+    // Linked Parent full timetable page
+    TestBed.resetTestingModule();
+    const parentApi = {
+      index: vi.fn(() => of({ data: [approvedTerm1Entry], meta: { total: 1, current_page: 1, last_page: 1 } })),
+    };
+    await TestBed.configureTestingModule({
+      imports: [TimetableWorkspaceComponent],
+      providers: [
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: signal({
+              id: 529,
+              name: 'Linked Parent',
+              email: 'dawityohansg@gmail.com',
+              email_verified: true,
+              must_change_password: false,
+              roles: ['parent'],
+              schools: [],
+            }),
+          },
+        },
+        { provide: TimetableApiService, useValue: parentApi },
+        {
+          provide: AssessmentApiService,
+          useValue: {
+            children: vi.fn(() => of({
+              data: [{ id: 257, registration_number: 'UGR/4343/19', first_name: 'Dawit', last_name: 'Gebre' }],
+            })),
+          },
+        },
+      ],
+    }).compileComponents();
+    const parentFixture = TestBed.createComponent(TimetableWorkspaceComponent);
+    parentFixture.detectChanges();
+    const parentText = parentFixture.nativeElement.textContent as string;
+    expect(parentApi.index).toHaveBeenCalledWith(expect.objectContaining({ student_id: 257, per_page: 100 }));
+    expect(parentText).toContain('2027-2028 · Grade 9 · Class 9 · Section A');
+    expect(parentText).toContain('History');
+    expect(parentText).toContain('Term 1');
+    expect(parentText).toContain('02:00–04:45');
   });
 });

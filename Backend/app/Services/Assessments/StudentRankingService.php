@@ -30,6 +30,7 @@ class StudentRankingService
             ->where('academic_years.id', $academicYearId)
             ->where('academic_years.school_id', $schoolId)
             ->where('grade_levels.school_id', $schoolId)
+            ->whereNull('students.deleted_at')
             ->whereIn('student_enrollments.status', ['active', 'completed', 'transferred'])
             ->when($scope === 'section' && $sectionId !== null, fn ($query) => $query->where('student_enrollments.section_id', $sectionId))
             ->when($scope === 'class' && $schoolClassId !== null, fn ($query) => $query->where('student_enrollments.school_class_id', $schoolClassId))

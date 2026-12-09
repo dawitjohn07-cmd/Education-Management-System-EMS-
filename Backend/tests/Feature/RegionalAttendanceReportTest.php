@@ -5,9 +5,12 @@ namespace Tests\Feature;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceSession;
 use App\Models\EducationOfficer;
+use App\Models\GradeLevel;
 use App\Models\Region;
 use App\Models\RegionalReportingPeriod;
 use App\Models\Role;
+use App\Models\SchoolClass;
+use App\Models\Section;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\User;
@@ -93,6 +96,75 @@ class RegionalAttendanceReportTest extends TestCase
         $this->actingAs($officer, 'sanctum')
             ->getJson('/api/regional-reporting/periods/'.$period->id.'/attendance-summary')
             ->assertForbidden();
+    }
+
+    public function test_regional_attendance_analytics_returns_coverage_grade_breakdown_date_trend_and_filters(): void
+    {
+        $schoolA = $this->createAttendanceScenario();
+        $schoolB = $this->createAttendanceScenario();
+        $schoolB['school']->forceFill(['region_id' => $schoolA['school']->region_id])->save();
+        $officer = $this->createOfficer($schoolA['school']->region);
+        $period = RegionalReportingPeriod::query()->create([
+            'region_id' => $schoolA['school']->region_id,
+            'label' => 'Coverage Period',
+            'starts_on' => '2026-09-01',
+            'ends_on' => '2026-12-31',
+            'status' => 'active',
+            'created_by' => $officer->id,
+        ]);
+
+        // Second section & grade in School A (no approved session yet -> tests coverage denominator)
+        $grade8 = GradeLevel::factory()->for($schoolA['school'])->create(['name' => 'Grade 8', 'sequence' => 8]);
+        $class8 = SchoolClass::factory()->for($grade8, 'gradeLevel')->for($schoolA['academic_year'], 'academicYear')->create();
+        $section8 = Section::factory()->for($class8, 'schoolClass')->create();
+
+        // Day 1 approved (present), Day 2 approved (absent), Day 3 submitted (must stay excluded from totals!)
+        $approved1 = $this->createSession($schoolA, '2026-10-01', 'approved');
+        $this->createRecord($approved1, $schoolA['enrollment'], $officer, 'present');
+        $approved2 = $this->createSession($schoolA, '2026-10-02', 'approved');
+        $this->createRecord($approved2, $schoolA['enrollment'], $officer, 'absent');
+        $submitted = AttendanceSession::query()->create([
+            'school_id' => $schoolA['school']->id,
+            'academic_year_id' => $schoolA['academic_year']->id,
+            'section_id' => $section8->id,
+            'recorded_by' => $schoolA['teacher_user']->id,
+            'attendance_date' => '2026-10-03',
+            'session_type' => 'daily',
+            'period_number' => 0,
+            'status' => 'submitted',
+            'submitted_at' => now(),
+        ]);
+        $this->assertNotNull($submitted->id);
+
+        $response = $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$period->id.'/attendance-summary')
+            ->assertOk()
+            ->assertJsonPath('data.totals.approved_session_count', 2)
+            ->assertJsonPath('data.totals.attendance_record_count', 2)
+            ->assertJsonPath('data.coverage.total_schools_in_scope', 2)
+            ->assertJsonPath('data.coverage.schools_with_approved_sessions', 1)
+            ->assertJsonPath('data.coverage.eligible_section_count', 3)
+            ->assertJsonPath('data.coverage.sections_with_approved_sessions', 1)
+            ->assertJsonPath('data.coverage.non_approved_sessions.submitted', 1)
+            ->assertJsonCount(2, 'data.by_grade')
+            ->assertJsonCount(2, 'data.trend_by_date')
+            ->assertJsonPath('data.trend_by_date.0.date', '2026-10-01')
+            ->assertJsonPath('data.trend_by_date.0.present_share_percent', 100)
+            ->assertJsonPath('data.trend_by_date.1.date', '2026-10-02')
+            ->assertJsonPath('data.trend_by_date.1.present_share_percent', 0);
+
+        // Grade filter narrows sessions, coverage, and records cleanly
+        $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$period->id.'/attendance-summary?grade=Grade+8')
+            ->assertOk()
+            ->assertJsonPath('data.totals.approved_session_count', 0)
+            ->assertJsonPath('data.coverage.eligible_section_count', 1)
+            ->assertJsonPath('data.coverage.non_approved_sessions.submitted', 1);
+
+        // Nonexistent school_id returns uniform 404 without validation leakage
+        $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$period->id.'/attendance-summary?school_id=999999')
+            ->assertNotFound();
     }
 
     /** @param array<string, mixed> $scenario */

@@ -3,9 +3,11 @@
 namespace App\Services\Assessments;
 
 use App\Models\AssessmentMark;
+use App\Models\FinalSubjectResultEntry;
 use App\Models\GradingScale;
 use App\Models\GradingScaleItem;
 use App\Models\Student;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 class AssessmentResultCalculator
@@ -39,12 +41,37 @@ class AssessmentResultCalculator
         $resultMarks = $marks
             ->filter(fn (AssessmentMark $mark): bool => (float) $mark->assessment->maximum_marks > 0)
             ->values();
-        $resultSchoolIds = $resultMarks
+
+        $finalEntries = FinalSubjectResultEntry::query()
+            ->select('final_subject_result_entries.*')
+            ->join('final_subject_results as fsr', 'fsr.id', '=', 'final_subject_result_entries.final_subject_result_id')
+            ->where('final_subject_result_entries.student_id', $student->id)
+            ->where('fsr.published_revision', '>', 0)
+            ->whereColumn('final_subject_result_entries.revision', 'fsr.published_revision')
+            ->when($termId !== null, fn (Builder $query) => $query->where('fsr.term_id', $termId))
+            ->when($academicYearId !== null, fn (Builder $query) => $query->where('fsr.academic_year_id', $academicYearId))
+            ->with([
+                'finalSubjectResult.school:id,name',
+                'finalSubjectResult.academicYear:id,name',
+                'finalSubjectResult.term:id,name',
+                'finalSubjectResult.section:id,name',
+                'finalSubjectResult.subject:id,name,code',
+            ])
+            ->get();
+
+        $finalSchoolIds = $finalEntries
+            ->toBase()
+            ->map(fn (FinalSubjectResultEntry $entry): int => (int) $entry->finalSubjectResult->school_id)
+            ->unique()
+            ->values();
+        $assessmentSchoolIds = $resultMarks
             ->toBase()
             ->map(fn (AssessmentMark $mark): int => (int) $mark->assessment->school_id)
             ->unique()
             ->values();
-        $scaleSchoolIds = $resultSchoolIds->concat([(int) $student->school_id])->unique()->values();
+        $resultSchoolIds = $finalSchoolIds->isNotEmpty() ? $finalSchoolIds : $assessmentSchoolIds;
+        $scaleSchoolIds = $finalSchoolIds->concat($assessmentSchoolIds)->concat([(int) $student->school_id])->unique()->values();
+
         $scalesBySchool = GradingScale::query()
             ->whereIn('school_id', $scaleSchoolIds)
             ->where('is_active', true)
@@ -53,20 +80,20 @@ class AssessmentResultCalculator
             ->get()
             ->unique('school_id')
             ->keyBy('school_id');
+
         $scale = $resultSchoolIds->count() === 1
             ? $scalesBySchool->get($resultSchoolIds->first())
             : ($resultSchoolIds->isEmpty() ? $scalesBySchool->get((int) $student->school_id) : null);
-        $overallScale = $resultSchoolIds->count() === 1 ? $scale : null;
-
-        $scoredMarks = $resultMarks
-            ->filter(fn (AssessmentMark $mark): bool => ! $mark->is_absent && $mark->marks_obtained !== null)
-            ->values();
+        $overallScale = $finalSchoolIds->count() === 1
+            ? $scalesBySchool->get($finalSchoolIds->first())
+            : ($finalSchoolIds->isEmpty() ? $scale : null);
 
         $assessmentRows = $resultMarks
             ->map(fn (AssessmentMark $mark): array => $this->assessmentRow($mark))
             ->values();
 
-        $subjectResults = $this->groupSubjectResults($scoredMarks, $scalesBySchool);
+        // Published results come strictly from Director-published final subject results (never directly from individual assessments or assignments).
+        $subjectResults = $this->formatPublishedSubjectResults($finalEntries, $scalesBySchool);
         $termSummaries = $this->groupTermSummaries($subjectResults, $scalesBySchool);
         $overall = $this->totalSummary($subjectResults, $overallScale);
 
@@ -125,65 +152,93 @@ class AssessmentResultCalculator
         ];
     }
 
-    /** @param Collection<int, AssessmentMark> $marks */
-    private function groupSubjectResults(Collection $marks, Collection $scalesBySchool): array
+    /**
+     * @param  Collection<int, FinalSubjectResultEntry>  $entries
+     * @param  Collection<int, GradingScale>  $scalesBySchool
+     * @return list<array<string, mixed>>
+     */
+    private function formatPublishedSubjectResults(Collection $entries, Collection $scalesBySchool): array
     {
-        $groups = [];
+        return $entries
+            ->groupBy(function (FinalSubjectResultEntry $entry): string {
+                $final = $entry->finalSubjectResult;
 
-        foreach ($marks as $mark) {
-            $assessment = $mark->assessment;
-            $maximumHundredths = $this->hundredths($assessment->maximum_marks);
+                return implode(':', [
+                    $final->school_id,
+                    $final->academic_year_id,
+                    $final->term_id,
+                    $final->subject_id,
+                ]);
+            })
+            ->map(function (Collection $groupedEntries) use ($scalesBySchool): array {
+                /** @var FinalSubjectResultEntry $entry */
+                $entry = $groupedEntries
+                    ->sortByDesc(fn (FinalSubjectResultEntry $item): int => (int) ($item->finalSubjectResult->published_at?->getTimestamp() ?? $item->id))
+                    ->first();
+                $final = $entry->finalSubjectResult;
+                $hasNoGradedMarks = (bool) $entry->has_no_graded_marks || $entry->maximum_marks === null || (float) $entry->maximum_marks <= 0;
 
-            if ($maximumHundredths <= 0) {
-                continue;
-            }
+                $earnedHundredths = $hasNoGradedMarks ? 0 : $this->hundredths($entry->earned_marks ?? 0);
+                $maximumHundredths = $hasNoGradedMarks ? 0 : $this->hundredths($entry->maximum_marks ?? 0);
+                $percent = $hasNoGradedMarks ? null : $this->percentage($earnedHundredths, $maximumHundredths);
 
-            $key = implode(':', [
-                $assessment->school_id,
-                $assessment->academic_year_id,
-                $assessment->term_id ?? 'none',
-                $assessment->subject_id,
-            ]);
+                $breakdown = is_array($entry->breakdown) ? $entry->breakdown : [];
+                $incompleteAssignments = collect($breakdown['assignments'] ?? [])
+                    ->filter(fn (mixed $a): bool => is_array($a) && ($a['incomplete'] ?? null) !== null)
+                    ->map(fn (array $a): array => [
+                        'assignment_id' => (int) ($a['assignment_id'] ?? 0),
+                        'title' => (string) ($a['title'] ?? ''),
+                        'submission_status' => (string) ($a['submission_status'] ?? 'missing'),
+                        'incomplete' => (string) $a['incomplete'],
+                    ])
+                    ->values()
+                    ->all();
+                $isIncomplete = $entry->grade === 'I' || $incompleteAssignments !== [];
+                $isProvisional = $isIncomplete && ! $hasNoGradedMarks;
 
-            $groups[$key] ??= [
-                'school_id' => (int) $assessment->school_id,
-                'school_name' => $assessment->school->name,
-                'academic_year_id' => (int) $assessment->academic_year_id,
-                'academic_year' => $assessment->academicYear->name,
-                'term_id' => $assessment->term_id === null ? null : (int) $assessment->term_id,
-                'term' => $assessment->term?->name,
-                'subject_id' => (int) $assessment->subject_id,
-                'subject' => $assessment->subject->name,
-                'marks_hundredths' => 0,
-                'maximum_hundredths' => 0,
-                'assessment_count' => 0,
-            ];
-
-            $groups[$key]['marks_hundredths'] += $this->hundredths($mark->marks_obtained);
-            $groups[$key]['maximum_hundredths'] += $maximumHundredths;
-            $groups[$key]['assessment_count']++;
-        }
-
-        return collect($groups)
-            ->map(function (array $group) use ($scalesBySchool): array {
-                $percent = $this->percentage($group['marks_hundredths'], $group['maximum_hundredths']);
-                $grade = $this->gradeFor($scalesBySchool->get($group['school_id']), $percent);
+                $schoolScale = $scalesBySchool->get((int) $final->school_id);
+                if ($isIncomplete) {
+                    $grade = 'I';
+                    $gradePoint = null;
+                    $gradeLabel = 'I — Incomplete';
+                } elseif ($entry->grading_scale_id !== null) {
+                    $grade = $entry->grade;
+                    $gradePoint = $entry->grade_point;
+                    $gradeLabel = $grade;
+                } else {
+                    $scaleItem = $this->gradeFor($schoolScale, $percent);
+                    $grade = $scaleItem?->grade;
+                    $gradePoint = $scaleItem?->grade_point;
+                    $gradeLabel = $grade;
+                }
 
                 return [
-                    'school_id' => $group['school_id'],
-                    'school_name' => $group['school_name'],
-                    'academic_year_id' => $group['academic_year_id'],
-                    'academic_year' => $group['academic_year'],
-                    'term_id' => $group['term_id'],
-                    'term' => $group['term'],
-                    'subject_id' => $group['subject_id'],
-                    'subject' => $group['subject'],
-                    'marks_obtained' => $this->asDecimal($group['marks_hundredths']),
-                    'maximum_marks' => $this->asDecimal($group['maximum_hundredths']),
+                    'final_subject_result_id' => (int) $final->id,
+                    'published_revision' => (int) $final->published_revision,
+                    'school_id' => (int) $final->school_id,
+                    'school_name' => $final->school->name,
+                    'academic_year_id' => (int) $final->academic_year_id,
+                    'academic_year' => $final->academicYear->name,
+                    'term_id' => (int) $final->term_id,
+                    'term' => $final->term->name,
+                    'section_id' => (int) $final->section_id,
+                    'section' => $final->section?->name,
+                    'subject_id' => (int) $final->subject_id,
+                    'subject' => $final->subject->name,
+                    'marks_obtained' => $hasNoGradedMarks ? null : $this->asDecimal($earnedHundredths),
+                    'maximum_marks' => $hasNoGradedMarks ? null : $this->asDecimal($maximumHundredths),
                     'percentage' => $percent,
-                    'grade' => $grade?->grade,
-                    'grade_point' => $grade?->grade_point,
-                    'assessment_count' => $group['assessment_count'],
+                    'grade' => $grade,
+                    'grade_point' => $gradePoint,
+                    'grade_label' => $gradeLabel,
+                    'is_incomplete' => $isIncomplete,
+                    'is_provisional' => $isProvisional,
+                    'incomplete_assignments' => $incompleteAssignments,
+                    'has_no_graded_marks' => $hasNoGradedMarks,
+                    'assessment_count' => (int) $entry->assessment_count,
+                    'absent_assessment_count' => (int) $entry->absent_assessment_count,
+                    'assignment_count' => (int) $entry->assignment_count,
+                    'published_at' => $final->published_at?->toIso8601String(),
                 ];
             })
             ->sortBy(fn (array $result): string => sprintf(
@@ -201,6 +256,7 @@ class AssessmentResultCalculator
     private function groupTermSummaries(array $subjectResults, Collection $scalesBySchool): array
     {
         $groups = [];
+        $incompleteKeys = [];
 
         foreach ($subjectResults as $subjectResult) {
             $key = implode(':', [
@@ -208,6 +264,14 @@ class AssessmentResultCalculator
                 $subjectResult['academic_year_id'],
                 $subjectResult['term_id'] ?? 'none',
             ]);
+
+            if ($subjectResult['is_incomplete'] ?? false) {
+                $incompleteKeys[$key] = true;
+            }
+
+            if (($subjectResult['has_no_graded_marks'] ?? false) || $subjectResult['maximum_marks'] === null) {
+                continue;
+            }
 
             $groups[$key] ??= [
                 'school_id' => $subjectResult['school_id'],
@@ -219,11 +283,13 @@ class AssessmentResultCalculator
                 'marks_hundredths' => 0,
                 'maximum_hundredths' => 0,
                 'subject_count' => 0,
+                'has_incomplete' => false,
             ];
 
             $groups[$key]['marks_hundredths'] += $this->hundredths($subjectResult['marks_obtained']);
             $groups[$key]['maximum_hundredths'] += $this->hundredths($subjectResult['maximum_marks']);
             $groups[$key]['subject_count']++;
+            $groups[$key]['has_incomplete'] = $groups[$key]['has_incomplete'] || ($incompleteKeys[$key] ?? false);
         }
 
         return collect($groups)
@@ -249,18 +315,28 @@ class AssessmentResultCalculator
     {
         $marksHundredths = 0;
         $maximumHundredths = 0;
+        $gradedSubjectCount = 0;
+        $hasIncomplete = false;
 
         foreach ($subjectResults as $subjectResult) {
+            if ($subjectResult['is_incomplete'] ?? false) {
+                $hasIncomplete = true;
+            }
+            if (($subjectResult['has_no_graded_marks'] ?? false) || $subjectResult['maximum_marks'] === null) {
+                continue;
+            }
             $marksHundredths += $this->hundredths($subjectResult['marks_obtained']);
             $maximumHundredths += $this->hundredths($subjectResult['maximum_marks']);
+            $gradedSubjectCount++;
         }
 
         return $this->summaryRow([
             'marks_hundredths' => $marksHundredths,
             'maximum_hundredths' => $maximumHundredths,
-            'subject_count' => count($subjectResults),
+            'subject_count' => $gradedSubjectCount,
+            'has_incomplete' => $hasIncomplete,
         ], $scale) + [
-            'subject_count' => count($subjectResults),
+            'subject_count' => $gradedSubjectCount,
         ];
     }
 
@@ -268,7 +344,8 @@ class AssessmentResultCalculator
     private function summaryRow(array $group, ?GradingScale $scale): array
     {
         $percent = $this->percentage($group['marks_hundredths'], $group['maximum_hundredths']);
-        $grade = $this->gradeFor($scale, $percent);
+        $hasIncomplete = (bool) ($group['has_incomplete'] ?? false);
+        $grade = $hasIncomplete ? null : $this->gradeFor($scale, $percent);
 
         return [
             'marks_obtained' => $this->asDecimal($group['marks_hundredths']),
@@ -276,6 +353,8 @@ class AssessmentResultCalculator
             'percentage' => $percent,
             'grade' => $grade?->grade,
             'grade_point' => $grade?->grade_point,
+            'is_provisional' => $hasIncomplete && $percent !== null,
+            'has_incomplete' => $hasIncomplete,
             'subject_count' => $group['subject_count'],
         ];
     }
@@ -298,7 +377,17 @@ class AssessmentResultCalculator
             return null;
         }
 
-        return round(($marksHundredths / $maximumHundredths) * 100, 2, PHP_ROUND_HALF_UP);
+        if ($marksHundredths <= 0) {
+            return 0.0;
+        }
+
+        if ($marksHundredths >= $maximumHundredths) {
+            return 100.0;
+        }
+
+        $basisPoints = intdiv($marksHundredths * 20000 + $maximumHundredths, 2 * $maximumHundredths);
+
+        return min(100.0, $basisPoints / 100);
     }
 
     private function hundredths(int|float|string $value): int

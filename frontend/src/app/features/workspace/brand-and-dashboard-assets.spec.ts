@@ -3,7 +3,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../app';
 import { AuthService } from '../../core/auth/auth.service';
@@ -16,6 +16,7 @@ import { CommunicationApiService } from '../communication/communication-api.serv
 import { LandingPageComponent } from '../home/landing-page.component';
 import { StudentApiService } from '../students/student-api.service';
 import { TimetableApiService } from '../timetables/timetable-api.service';
+import { RegionalReportingService } from '../reports/regional-reporting.service';
 import { WorkspacePageComponent } from './workspace-page.component';
 
 describe('EMS brand logo and dashboard welcome illustration', () => {
@@ -167,5 +168,132 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
       expect(img?.getAttribute('src')).toBe('images/dashboard-book.svg');
       expect(img?.getAttribute('alt')).toBe('');
     }
+  });
+
+  it('renders Education Officer statistical dashboard KPIs, access level, and academic/attendance analytics cards', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkspacePageComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: signal({
+              id: 800,
+              name: 'Samrawit Kebede',
+              email: 'eo@region5.test',
+              email_verified: true,
+              must_change_password: false,
+              roles: ['education_officer'],
+              schools: [],
+              education_officer_scope: {
+                access_level: 'regional',
+                region_id: 5,
+                region_name: 'Addis Ababa',
+                school_id: null,
+                school_name: null,
+              },
+            }),
+          },
+        },
+        { provide: AssessmentApiService, useValue: { options: vi.fn(), assessments: vi.fn(), reviewQueue: vi.fn(), myResults: vi.fn(), children: vi.fn() } },
+        { provide: AssignmentApiService, useValue: { index: vi.fn() } },
+        { provide: CommunicationApiService, useValue: { announcements: vi.fn(() => of({ data: [], meta: { total: 0 } })) } },
+        { provide: StudentApiService, useValue: { list: vi.fn(), mobility: vi.fn(), schoolParents: vi.fn(), schoolTeachers: vi.fn() } },
+        { provide: TimetableApiService, useValue: { index: vi.fn(() => of({ data: [], meta: { total: 36 } })) } },
+        {
+          provide: RegionalReportingService,
+          useValue: {
+            periods: vi.fn(() => of({
+              data: {
+                access_level: 'regional',
+                can_manage: true,
+                regions: [{ id: 5, name: 'Addis Ababa' }],
+                schools: [{ id: 5, name: 'Menelik', region_id: 5 }, { id: 6, name: 'Entoto', region_id: 5 }],
+                periods: [
+                  { id: 2, region_id: 5, label: '2027-2028 Term 1', starts_on: '2027-09-01', ends_on: '2028-01-31', status: 'active' },
+                  { id: 1, region_id: 5, label: '2026-2027 Term 1', starts_on: '2026-09-01', ends_on: '2027-01-31', status: 'active' },
+                ],
+              },
+            })),
+            summary: vi.fn(() => of({
+              data: {
+                period: { id: 1, label: '2026-2027 Term 1', starts_on: '2026-09-01', ends_on: '2026-12-31' },
+                regional_subjects: [{ regional_subject_id: 1, subject_name: 'Mathematics', subject_code: 'REG-MATH', student_count: 20, represented_school_count: 2, average_percent: 82.5 }],
+                schools: [],
+                coverage: { interpretation: '', mapped_term_school_count: 2, schools_with_published_results: 2, unresolved_transfer_student_count: 0 },
+                enrollment: { total: 120, unresolved_transfer_student_count: 0, snapshot_note: '', schools: [] },
+                unmapped_terms: [],
+                unmapped_subjects: [],
+              },
+            })),
+            attendanceSummary: vi.fn(() => of({
+              data: {
+                period: { id: 1, label: '2026-2027 Term 1', starts_on: '2026-09-01', ends_on: '2026-12-31' },
+                scope: 'region',
+                aggregation: 'Approved sessions',
+                totals: { approved_session_count: 14, attendance_record_count: 200, records_by_status: { present: 160, absent: 20, late: 10, excused: 10, other: 0 } },
+                schools: [],
+              },
+            })),
+          },
+        },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(WorkspacePageComponent);
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+
+    expect(text).toContain('Regional · Addis Ababa');
+    expect(text).toContain('Enrolled students');
+    expect(text).toContain('120');
+    expect(text).toContain('Authorized schools');
+    expect(text).toContain('82.5%');
+    expect(text).toContain('Academic analytics');
+    expect(text).toContain('Attendance analytics');
+    expect(text).toContain('Mathematics');
+    expect(text).toContain('160 (80%)');
+    expect(text).toContain('Open academic report');
+  });
+
+  it('clears stale Education Officer dashboard metrics and displays an error when regional periods fail', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkspacePageComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: signal({
+              id: 801,
+              name: 'Officer Error',
+              email: 'eo.err@region5.test',
+              email_verified: true,
+              must_change_password: false,
+              roles: ['education_officer'],
+              schools: [],
+              education_officer_scope: { access_level: 'regional', region_id: 5, region_name: 'Addis Ababa', school_id: null, school_name: null },
+            }),
+          },
+        },
+        { provide: AssessmentApiService, useValue: { options: vi.fn(), assessments: vi.fn(), reviewQueue: vi.fn(), myResults: vi.fn(), children: vi.fn() } },
+        { provide: AssignmentApiService, useValue: { index: vi.fn() } },
+        { provide: CommunicationApiService, useValue: { announcements: vi.fn(() => of({ data: [], meta: { total: 0 } })) } },
+        { provide: StudentApiService, useValue: { list: vi.fn(), mobility: vi.fn(), schoolParents: vi.fn(), schoolTeachers: vi.fn() } },
+        { provide: TimetableApiService, useValue: { index: vi.fn() } },
+        { provide: RegionalReportingService, useValue: { periods: vi.fn(() => throwError(() => new Error('Network error'))) } },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(WorkspacePageComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.dashboardMetrics()).toEqual([]);
+    expect(fixture.componentInstance.officerAnalytics()).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Some dashboard data could not be loaded.');
   });
 });

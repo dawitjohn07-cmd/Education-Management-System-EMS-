@@ -17,14 +17,14 @@ export interface EmsAnnouncement {
 export interface EmsMessage {
   id: number;
   school_id: number;
-  student_id: number;
+  student_id: number | null;
   body: string;
   read_at: string | null;
   created_at: string;
   school?: { id: number; name: string };
   sender: { id: number; name: string };
   recipient: { id: number; name: string };
-  student: { registration_number: string; first_name: string; last_name: string; school_id?: number };
+  student?: { registration_number: string; first_name: string; last_name: string; school_id?: number } | null;
 }
 
 export type NotificationSource = 'assignment' | 'assessment' | 'attendance' | 'announcement' | 'message' | 'system';
@@ -106,8 +106,11 @@ export class CommunicationApiService {
     return this.http!.post<CommunicationEnvelope<EmsAnnouncement>>(`${this.api}/announcements`, payload);
   }
 
-  recipients(studentId: number): Observable<CommunicationRecipientsResponse> {
-    return this.http!.get<CommunicationRecipientsResponse>(`${this.api}/recipients`, { params: { student_id: studentId } });
+  recipients(studentId?: number | null, schoolId?: number | null): Observable<CommunicationRecipientsResponse> {
+    let params = new HttpParams();
+    if (studentId !== undefined && studentId !== null) params = params.set('student_id', studentId);
+    if (schoolId !== undefined && schoolId !== null) params = params.set('school_id', schoolId);
+    return this.http!.get<CommunicationRecipientsResponse>(`${this.api}/recipients`, { params });
   }
 
   messages(currentUserId?: number | null): Observable<CommunicationPage<EmsMessage>> {
@@ -127,6 +130,10 @@ export class CommunicationApiService {
 
   sendMessage(studentId: number, recipientId: number, body: string): Observable<CommunicationEnvelope<EmsMessage>> {
     return this.http!.post<CommunicationEnvelope<EmsMessage>>(`${this.api}/messages`, { student_id: studentId, recipient_id: recipientId, body });
+  }
+
+  sendOversightMessage(schoolId: number, recipientId: number, body: string): Observable<CommunicationEnvelope<EmsMessage>> {
+    return this.http!.post<CommunicationEnvelope<EmsMessage>>(`${this.api}/messages`, { school_id: schoolId, recipient_id: recipientId, body });
   }
 
   markRead(id: number): Observable<{ message: string; unread_messages?: number }> {

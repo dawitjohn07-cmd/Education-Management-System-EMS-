@@ -529,6 +529,184 @@ class CrossUserWorkflowsAuditTest extends TestCase
             ->assertJsonPath('data.totals.approved_session_count', 1);
     }
 
+    public function test_education_officer_can_message_authorized_directors_and_directors_can_reply_within_scope(): void
+    {
+        $schoolA = $this->createAttendanceScenario();
+        $schoolB = $this->createAttendanceScenario();
+        $outside = $this->createAttendanceScenario();
+        $schoolB['school']->forceFill(['region_id' => $schoolA['school']->region_id])->save();
+
+        $directorA = $this->createSchoolStaff($schoolA['school'], 'director', 'Director');
+        $directorB = $this->createSchoolStaff($schoolB['school'], 'director', 'Director');
+        $directorOutside = $this->createSchoolStaff($outside['school'], 'director', 'Director');
+        $inactiveDirectorA = $this->createSchoolStaff($schoolA['school'], 'director', 'Director');
+        $inactiveDirectorA->forceFill(['is_active' => false])->save();
+
+        $regionalEo = User::factory()->create(['name' => 'Regional Officer']);
+        $this->assignRole($regionalEo, 'education_officer', 'Education Officer');
+        EducationOfficer::query()->create([
+            'user_id' => $regionalEo->id,
+            'region_id' => $schoolA['school']->region_id,
+            'access_level' => 'regional',
+            'employee_number' => 'EO-MSG-1',
+        ]);
+
+        $schoolEo = User::factory()->create(['name' => 'School Officer']);
+        $this->assignRole($schoolEo, 'education_officer', 'Education Officer');
+        EducationOfficer::query()->create([
+            'user_id' => $schoolEo->id,
+            'region_id' => $schoolA['school']->region_id,
+            'school_id' => $schoolA['school']->id,
+            'access_level' => 'school',
+            'employee_number' => 'EO-MSG-2',
+        ]);
+
+        // 1. Regional EO sees active Directors in Region A only; School EO sees only School A Director
+        $regionalRecipients = $this->actingAs($regionalEo, 'sanctum')
+            ->getJson('/api/communication/recipients')
+            ->assertOk()
+            ->json('data');
+        $regionalRecipientIds = collect($regionalRecipients)->pluck('id')->all();
+        $this->assertContains($directorA->id, $regionalRecipientIds);
+        $this->assertContains($directorB->id, $regionalRecipientIds);
+        $this->assertNotContains($directorOutside->id, $regionalRecipientIds);
+        $this->assertNotContains($inactiveDirectorA->id, $regionalRecipientIds);
+
+        $schoolRecipients = $this->actingAs($schoolEo, 'sanctum')
+            ->getJson('/api/communication/recipients')
+            ->assertOk()
+            ->json('data');
+        $this->assertSame([$directorA->id], collect($schoolRecipients)->pluck('id')->all());
+
+        // 2. EO cannot view out-of-scope school recipients or message out-of-scope Directors / non-Director roles
+        $this->actingAs($schoolEo, 'sanctum')
+            ->getJson('/api/communication/recipients?school_id='.$schoolB['school']->id)
+            ->assertNotFound();
+        $this->actingAs($regionalEo, 'sanctum')
+            ->postJson('/api/communication/messages', [
+                'school_id' => $outside['school']->id,
+                'recipient_id' => $directorOutside->id,
+                'body' => 'Out of region attempt',
+            ])
+            ->assertNotFound();
+        $this->actingAs($schoolEo, 'sanctum')
+            ->postJson('/api/communication/messages', [
+                'school_id' => $schoolB['school']->id,
+                'recipient_id' => $directorB->id,
+                'body' => 'Other school in region blocked for school-level officer',
+            ])
+            ->assertNotFound();
+        $this->actingAs($regionalEo, 'sanctum')
+            ->postJson('/api/communication/messages', [
+                'school_id' => $schoolA['school']->id,
+                'recipient_id' => $schoolA['teacher_user']->id,
+                'body' => 'Cannot message teacher directly',
+            ])
+            ->assertNotFound();
+
+        // 3. Regional EO starts a conversation with Director A (without student_id); Director A sees unread count, reads, and replies
+        $eoMsgResp = $this->actingAs($regionalEo, 'sanctum')
+            ->postJson('/api/communication/messages', [
+                'school_id' => $schoolA['school']->id,
+                'recipient_id' => $directorA->id,
+                'body' => 'Please review Term 1 regional period mapping.',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.school_id', $schoolA['school']->id)
+            ->assertJsonPath('data.student_id', null)
+            ->assertJsonPath('data.sender.id', $regionalEo->id)
+            ->assertJsonPath('data.recipient.id', $directorA->id);
+        $eoMsgId = (int) $eoMsgResp->json('data.id');
+
+        $this->actingAs($directorA, 'sanctum')
+            ->getJson('/api/communication/unread-counts')
+            ->assertOk()
+            ->assertJsonPath('data.unread_messages', 1);
+
+        $this->actingAs($directorA, 'sanctum')
+            ->postJson("/api/communication/messages/{$eoMsgId}/read")
+            ->assertOk()
+            ->assertJsonPath('unread_messages', 0);
+
+        // Authorized Director replies on the oversight thread
+        $this->actingAs($directorA, 'sanctum')
+            ->postJson('/api/communication/messages', [
+                'school_id' => $schoolA['school']->id,
+                'recipient_id' => $regionalEo->id,
+                'body' => 'Term 1 mapping and published results are updated.',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.student_id', null);
+
+        // Both parties see full conversation history; unrelated outside Director cannot reply or see EO messages
+        $eoInbox = $this->actingAs($regionalEo, 'sanctum')
+            ->getJson('/api/communication/messages')
+            ->assertOk()
+            ->assertJsonPath('unread_count', 1);
+        $this->assertCount(2, $eoInbox->json('data'));
+
+        $this->actingAs($directorOutside, 'sanctum')
+            ->postJson('/api/communication/messages', [
+                'school_id' => $outside['school']->id,
+                'recipient_id' => $regionalEo->id,
+                'body' => 'Out-of-region Director cannot message Region A officer',
+            ])
+            ->assertNotFound();
+
+        $this->actingAs($directorOutside, 'sanctum')
+            ->postJson("/api/communication/messages/{$eoMsgId}/read")
+            ->assertNotFound();
+    }
+
+    public function test_announcements_are_blocked_for_education_officer_while_remaining_active_for_other_roles(): void
+    {
+        $schoolA = $this->createAttendanceScenario();
+        $director = $this->createSchoolStaff($schoolA['school'], 'director', 'Director');
+        $recordOfficer = $this->createSchoolStaff($schoolA['school'], 'record_officer', 'Record Officer');
+        $studentUser = $this->attachStudentUser($schoolA['student']);
+        $parentUser = $this->attachParentUser($schoolA['student'], $schoolA['school']);
+
+        $eoUser = User::factory()->create();
+        $this->assignRole($eoUser, 'education_officer', 'Education Officer');
+        EducationOfficer::query()->create([
+            'user_id' => $eoUser->id,
+            'region_id' => $schoolA['school']->region_id,
+            'access_level' => 'regional',
+            'employee_number' => 'EO-ANN-1',
+        ]);
+
+        // Education Officer is blocked from reading or publishing announcements
+        $this->actingAs($eoUser, 'sanctum')
+            ->getJson('/api/communication/announcements')
+            ->assertForbidden();
+
+        // Targeting education_officer in announcement audience is rejected
+        $this->actingAs($director, 'sanctum')
+            ->postJson('/api/communication/announcements', [
+                'school_id' => $schoolA['school']->id,
+                'title' => 'Officer notice',
+                'body' => 'Not for EO.',
+                'audience_roles' => ['education_officer'],
+            ])
+            ->assertUnprocessable();
+
+        // Other authorized roles retain full announcements workflow
+        $this->actingAs($director, 'sanctum')
+            ->postJson('/api/communication/announcements', [
+                'school_id' => $schoolA['school']->id,
+                'title' => 'School Assembly',
+                'body' => 'Friday morning.',
+                'audience_roles' => ['teacher', 'student', 'parent'],
+            ])
+            ->assertCreated();
+
+        foreach ([$director, $recordOfficer, $schoolA['teacher_user'], $studentUser, $parentUser] as $allowedUser) {
+            $this->actingAs($allowedUser, 'sanctum')
+                ->getJson('/api/communication/announcements')
+                ->assertOk();
+        }
+    }
+
     private function createSchoolStaff(School $school, string $roleName, string $label): User
     {
         $user = User::factory()->create();

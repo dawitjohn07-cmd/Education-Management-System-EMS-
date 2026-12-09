@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\Assessments\AssessmentNotificationsController;
 use App\Http\Controllers\Api\Assessments\AssessmentOptionsController;
 use App\Http\Controllers\Api\Assessments\AssessmentReportsController;
 use App\Http\Controllers\Api\Assessments\AssessmentReviewController;
+use App\Http\Controllers\Api\Assessments\FinalSubjectResultController;
 use App\Http\Controllers\Api\Assessments\GradingScalesController;
 use App\Http\Controllers\Api\Assessments\StudentRankingController;
 use App\Http\Controllers\Api\Assessments\StudentResultsController;
@@ -84,6 +85,7 @@ Route::prefix('regional-reporting')->middleware(['auth:sanctum', 'password.setup
     Route::put('/schools/{school}/subjects/{subject}', [RegionalSubjectController::class, 'mapSchoolSubject'])->name('schools.subjects.map');
     Route::delete('/schools/{school}/subjects/{subject}', [RegionalSubjectController::class, 'removeSchoolSubjectMapping'])->name('schools.subjects.unmap');
     Route::get('/periods', [RegionalReportingController::class, 'periods'])->name('periods.index');
+    Route::get('/trends', [RegionalReportingController::class, 'trends'])->name('trends');
     Route::post('/periods', [RegionalReportingController::class, 'storePeriod'])->name('periods.store');
     Route::put('/periods/{period}', [RegionalReportingController::class, 'updatePeriod'])->name('periods.update');
     Route::get('/periods/{period}/unmapped-terms', [RegionalReportingController::class, 'unmappedTerms'])->name('periods.unmapped-terms');
@@ -276,6 +278,15 @@ Route::prefix('results')->middleware(['auth:sanctum', 'password.setup', 'system-
 
 Route::prefix('assessment-corrections')->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('assessment-corrections.')->group(function (): void {
     Route::post('/{correction}/review', [AssessmentReviewController::class, 'reviewCorrection'])->name('review');
+});
+
+Route::prefix('final-subject-results')->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('final-subject-results.')->group(function (): void {
+    Route::get('/preview', [FinalSubjectResultController::class, 'preview'])->name('preview');
+    Route::post('/submit', [FinalSubjectResultController::class, 'submit'])->name('submit');
+    Route::get('/review', [FinalSubjectResultController::class, 'reviewIndex'])->name('review.index');
+    Route::get('/{finalSubjectResult}', [FinalSubjectResultController::class, 'show'])->name('show');
+    Route::post('/{finalSubjectResult}/review', [FinalSubjectResultController::class, 'decide'])->name('review.decide');
+    Route::post('/{finalSubjectResult}/publish', [FinalSubjectResultController::class, 'publish'])->name('publish');
 });
 
 Route::prefix('grading-scales')->middleware(['auth:sanctum', 'password.setup', 'system-admin.scope'])->name('grading-scales.')->group(function (): void {

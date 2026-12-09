@@ -25,8 +25,10 @@ import { TimetableApiService } from './timetable-api.service';
       <app-confirm-dialog
         [dialog]="activeDialog()"
         [busy]="busy()"
+        [error]="dialogError()"
         (confirmed)="confirmDialogAction($event)"
-        (cancelled)="closeDialog()">
+        (cancelled)="closeDialog()"
+        (noteChanged)="dialogError.set(null)">
       </app-confirm-dialog>
 
       @if (canManage() || canReview()) {
@@ -301,6 +303,7 @@ export class ExamScheduleWorkspaceComponent {
   readonly listNotice = signal<string | null>(null);
   readonly editingId = signal<number | null>(null);
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
+  readonly dialogError = signal<string | null>(null);
   private pendingDialogAction: ((note: string | null) => void) | null = null;
   private readonly draftRevision = signal(0);
 
@@ -465,6 +468,7 @@ export class ExamScheduleWorkspaceComponent {
   }
 
   submit(entry: ExamScheduleView): void {
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: 'Confirm submission',
       title: 'Submit exam schedule for review?',
@@ -474,6 +478,7 @@ export class ExamScheduleWorkspaceComponent {
     });
     this.pendingDialogAction = () => {
       this.busy.set(true);
+      this.dialogError.set(null);
       this.listError.set(null);
       this.listNotice.set(null);
       this.api.submit(entry.id).subscribe({
@@ -484,9 +489,10 @@ export class ExamScheduleWorkspaceComponent {
           this.load();
         },
         error: (error: unknown) => {
+          const message = this.extractErrorMessage(error, 'The exam schedule could not be submitted.');
           this.busy.set(false);
-          this.closeDialog();
-          this.listError.set(this.extractErrorMessage(error, 'The exam schedule could not be submitted.'));
+          this.dialogError.set(message);
+          this.listError.set(message);
         },
       });
     };
@@ -494,6 +500,7 @@ export class ExamScheduleWorkspaceComponent {
 
   openReviewDialog(entry: ExamScheduleView, decision: 'approved' | 'rejected'): void {
     const isReject = decision === 'rejected';
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: isReject ? 'Reject exam schedule' : 'Approve exam schedule',
       title: `${isReject ? 'Reject' : 'Approve'} “${entry.title}”?`,
@@ -509,6 +516,7 @@ export class ExamScheduleWorkspaceComponent {
     });
     this.pendingDialogAction = (note) => {
       this.busy.set(true);
+      this.dialogError.set(null);
       this.listError.set(null);
       this.listNotice.set(null);
       this.api.review(entry.id, decision, note).subscribe({
@@ -519,9 +527,10 @@ export class ExamScheduleWorkspaceComponent {
           this.load();
         },
         error: (error: unknown) => {
+          const message = this.extractErrorMessage(error, 'The exam schedule review could not be saved.');
           this.busy.set(false);
-          this.closeDialog();
-          this.listError.set(this.extractErrorMessage(error, 'The exam schedule review could not be saved.'));
+          this.dialogError.set(message);
+          this.listError.set(message);
         },
       });
     };
@@ -534,6 +543,7 @@ export class ExamScheduleWorkspaceComponent {
 
   closeDialog(): void {
     this.activeDialog.set(null);
+    this.dialogError.set(null);
     this.pendingDialogAction = null;
   }
 

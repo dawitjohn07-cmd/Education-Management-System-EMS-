@@ -24,6 +24,7 @@ export interface AssignmentSubmissionView {
   answer: string | null;
   attachment: AssignmentSubmissionAttachmentView | null;
   status: string;
+  is_late?: boolean;
   submitted_at: string;
   score: string | null;
   feedback: string | null;
@@ -137,8 +138,14 @@ export class AssignmentApiService {
     );
   }
 
-  downloadAttachment(assignmentId: number, submissionId: number): Observable<Blob> {
+  downloadAttachment(
+    assignmentId: number,
+    submissionId: number,
+    disposition: 'attachment' | 'inline' = 'attachment',
+  ): Observable<Blob> {
+    const params = disposition === 'inline' ? new HttpParams().set('disposition', 'inline') : undefined;
     return this.http.get(`${this.endpoint}/${assignmentId}/submissions/${submissionId}/attachment`, {
+      params,
       responseType: 'blob',
     });
   }

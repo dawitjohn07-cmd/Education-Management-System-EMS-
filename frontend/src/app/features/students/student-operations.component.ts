@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, HostListener, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
@@ -25,7 +25,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
         </nav>
       }
       @if (studentPendingDelete(); as student) {
-        <div class="dialog-backdrop">
+        <div class="dialog-backdrop" (click)="$event.target === $event.currentTarget && !busy() && cancelStudentDelete()">
           <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="student-delete-title" aria-describedby="student-delete-description">
             <p class="eyebrow">Confirm deletion</p>
             <h2 id="student-delete-title">Delete {{ student.first_name }} {{ student.last_name }}?</h2>
@@ -130,7 +130,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
         @if (canManageAcademics() && filters.academic_year_id && !isSelectedYearCurrent()) { <p class="help">Choose the school's active current academic year to export its roster.</p> }
         @if (canManageAcademics() && !filters.academic_year_id) { <p class="help">Select the school's active current academic year to export its roster.</p> }
         @if (students().length === 0 && !busy()) { <p class="empty">No students matched these filters.</p> }
-        <div class="table-wrap"><table><thead><tr><th>Registration</th><th>Student</th><th>Class</th><th>Status</th>@if (canRegister()) { <th>Actions</th> }</tr></thead><tbody>@for (student of students(); track student.id) { <tr><td>{{ student.registration_number }}</td><td>{{ student.first_name }} {{ student.middle_name || '' }} {{ student.last_name }}</td><td>{{ student.enrollments[0]?.class || 'Not enrolled' }}</td><td><span class="badge" [attr.data-tone]="student.status === 'active' ? 'ok' : student.status === 'inactive' ? 'bad' : 'info'">{{ student.status }}</span></td>@if (canRegister()) { <td><div class="table-actions"><button class="secondary" type="button" (click)="editStudent(student)">Edit</button><button class="secondary" type="button" (click)="openEnrollment(student)">Enroll for another year</button><button class="danger" type="button" (click)="deleteStudent(student)" [disabled]="busy()">Delete</button></div></td> }</tr> }</tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Registration</th><th>Student</th><th>Class</th><th>Status</th>@if (canRegister()) { <th>Actions</th> }</tr></thead><tbody>@for (student of students(); track student.id) { <tr><td>{{ student.registration_number }}</td><td>{{ student.first_name }} {{ student.middle_name || '' }} {{ student.last_name }}</td><td>{{ student.enrollments[0]?.class || 'Not enrolled' }}</td><td><span class="badge" [attr.data-tone]="student.status === 'active' ? 'ok' : student.status === 'inactive' ? 'bad' : 'info'">{{ student.status }}</span></td>@if (canRegister()) { <td><div class="table-actions"><button class="secondary" type="button" (click)="editStudent(student)">Edit</button><button class="secondary" type="button" (click)="openEnrollment(student)">Enroll for another year</button><button class="danger" type="button" (click)="deleteStudent(student, $event.currentTarget)" [disabled]="busy()">Delete</button></div></td> }</tr> }</tbody></table></div>
         @if (studentCount() > 0) {
           <nav class="pagination-bar" aria-label="Students pagination">
             <p class="pagination-summary">Showing {{ rangeFrom() ?? 0 }}–{{ rangeTo() ?? students().length }} of {{ studentCount() }} students</p>
@@ -188,6 +188,7 @@ export class StudentOperationsComponent {
   readonly optionsError = signal<string | null>(null);
   readonly enrollmentStudent = signal<StudentView | null>(null);
   readonly editingStudent = signal<StudentView | null>(null);
+  private lastStudentDeleteTrigger: HTMLElement | null = null;
   readonly studentPendingDelete = signal<StudentView | null>(null);
 
   selectedSchoolId: number | null = null;
@@ -357,18 +358,43 @@ export class StudentOperationsComponent {
     });
   }
 
-  deleteStudent(student: StudentView): void {
+  @HostListener('document:keydown.escape')
+  handleEscape(): void {
+    if (this.studentPendingDelete() && !this.busy()) {
+      this.cancelStudentDelete();
+    }
+  }
+
+  deleteStudent(student: StudentView, trigger?: EventTarget | null): void {
+    this.lastStudentDeleteTrigger = trigger instanceof HTMLElement
+      ? trigger
+      : (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
     this.studentPendingDelete.set(student);
     this.studentDeleteChoice = '';
     this.rosterError.set(null);
     this.rosterNotice.set(null);
     this.error.set(null);
     this.notice.set(null);
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        document.querySelector<HTMLElement>('select[name="student_delete_confirmation"]')?.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
   cancelStudentDelete(): void {
+    const wasOpen = this.studentPendingDelete() !== null;
     this.studentPendingDelete.set(null);
     this.studentDeleteChoice = '';
+    if (wasOpen && typeof document !== 'undefined') {
+      const trigger = this.lastStudentDeleteTrigger;
+      this.lastStudentDeleteTrigger = null;
+      setTimeout(() => {
+        if (trigger?.isConnected) {
+          trigger.focus({ preventScroll: true });
+        }
+      }, 0);
+    }
   }
 
   confirmStudentDelete(): void {

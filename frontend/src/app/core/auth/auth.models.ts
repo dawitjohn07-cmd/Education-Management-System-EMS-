@@ -1,3 +1,11 @@
+export interface EducationOfficerScope {
+  access_level: 'global' | 'regional' | 'school';
+  region_id: number | null;
+  region_name: string | null;
+  school_id: number | null;
+  school_name: string | null;
+}
+
 export interface EmsUser {
   id: number;
   name: string;
@@ -6,6 +14,7 @@ export interface EmsUser {
   must_change_password: boolean;
   roles: string[];
   schools?: Array<{ id: number; name: string }>;
+  education_officer_scope?: EducationOfficerScope | null;
 }
 
 export interface ApiResponse<T> {

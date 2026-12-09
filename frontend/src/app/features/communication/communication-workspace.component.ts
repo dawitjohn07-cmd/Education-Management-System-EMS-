@@ -12,7 +12,7 @@ export interface MessageThread {
   key: string;
   schoolId: number;
   schoolName: string | null;
-  studentId: number;
+  studentId: number | null;
   studentName: string;
   studentRegNo: string;
   otherPartyId: number;
@@ -40,8 +40,32 @@ export interface MessageThread {
           @if (isTeacher()) {
             <label>Assigned class and subject<select name="teachingAssignment" [(ngModel)]="selectedAssignmentKey" (ngModelChange)="loadTeacherRoster()"><option value="">Choose class</option>@for (item of assignments(); track key(item)) { <option [value]="key(item)">{{ item.grade }} · {{ item.school_class }} / {{ item.section }} · {{ item.subject }}</option> }</select></label>
             <label>Student<select name="teacherStudent" [(ngModel)]="studentId" (ngModelChange)="loadRecipients()"><option [ngValue]="null">Choose student</option>@for (student of roster(); track student.id) { <option [ngValue]="student.id">{{ student.registration_number }} · {{ student.first_name }} {{ student.last_name }}</option> }</select></label>
+          } @else if (isEducationOfficer()) {
+            <label class="wide">Authorized school &amp; Director
+              <select name="officerRecipient" [(ngModel)]="selectedOversightRecipientKey" (ngModelChange)="selectOversightRecipient($event)" [disabled]="!recipients().length">
+                <option value="">{{ recipients().length ? 'Choose an authorized school Director' : 'No active Directors in your authorized scope' }}</option>
+                @for (recipient of recipients(); track (recipient.school_id + ':' + recipient.id)) {
+                  <option [value]="recipient.school_id + ':' + recipient.id">{{ recipient.name }} · {{ roleLabel(recipient.role) }}@if (recipient.school_name) { ({{ recipient.school_name }}) }</option>
+                }
+              </select>
+            </label>
           } @else if (isDirector()) {
-            <label>Student<select name="directorStudent" [(ngModel)]="studentId" (ngModelChange)="loadRecipients()"><option [ngValue]="null">Choose student</option>@for (student of directorStudents(); track student.id) { <option [ngValue]="student.id">{{ student.registration_number }} · {{ student.first_name }} {{ student.last_name }}@if (schoolNameForStudent(student); as schoolName) { — {{ schoolName }} }</option> }</select></label>
+            <div class="wide">
+              <button type="button" [class.secondary]="directorComposeMode() !== 'student'" (click)="setDirectorComposeMode('student')">Student / Parent</button>
+              <button type="button" [class.secondary]="directorComposeMode() !== 'officer'" (click)="setDirectorComposeMode('officer')">Education Officer</button>
+            </div>
+            @if (directorComposeMode() === 'officer') {
+              <label class="wide">Authorized Education Officer
+                <select name="directorOfficerRecipient" [(ngModel)]="selectedOversightRecipientKey" (ngModelChange)="selectOversightRecipient($event)" [disabled]="!recipients().length">
+                  <option value="">{{ recipients().length ? 'Choose an authorized Education Officer' : 'No authorized Education Officers available' }}</option>
+                  @for (recipient of recipients(); track (recipient.school_id + ':' + recipient.id)) {
+                    <option [value]="recipient.school_id + ':' + recipient.id">{{ recipient.name }} · {{ roleLabel(recipient.role) }}@if (recipient.school_name) { ({{ recipient.school_name }}) }</option>
+                  }
+                </select>
+              </label>
+            } @else {
+              <label>Student<select name="directorStudent" [(ngModel)]="studentId" (ngModelChange)="loadRecipients()"><option [ngValue]="null">Choose student</option>@for (student of directorStudents(); track student.id) { <option [ngValue]="student.id">{{ student.registration_number }} · {{ student.first_name }} {{ student.last_name }}@if (schoolNameForStudent(student); as schoolName) { — {{ schoolName }} }</option> }</select></label>
+            }
           } @else {
             <label>{{ isParent() ? 'Linked child' : 'Student profile' }}<select name="linkedStudent" [(ngModel)]="studentId" (ngModelChange)="loadRecipients()"><option [ngValue]="null">Choose student</option>@for (child of linkedStudents(); track child.id) { <option [ngValue]="child.id">{{ child.registration_number }} · {{ child.first_name }} {{ child.last_name }}@if (schoolNameForStudent(child); as schoolName) { — {{ schoolName }} }</option> }</select></label>
           }
@@ -50,9 +74,11 @@ export interface MessageThread {
               {{ isParent() ? 'Child' : 'Student' }}: <strong>{{ context.studentLabel }}</strong>@if (context.schoolName) { · School: <strong>{{ context.schoolName }}</strong> }
             </p>
           }
-          <label>Recipient<select name="recipient" [(ngModel)]="recipientId" [disabled]="!recipients().length" required><option [ngValue]="null">Choose {{ (isTeacher() || isDirector()) ? 'student or parent' : 'director or teacher' }}</option>@for (recipient of recipients(); track recipient.id) { <option [ngValue]="recipient.id">{{ recipient.name }} · {{ roleLabel(recipient.role) }}@if (recipient.school_name) { ({{ recipient.school_name }}) }</option> }</select></label>
+          @if (!isOversightCompose()) {
+            <label>Recipient<select name="recipient" [(ngModel)]="recipientId" [disabled]="!recipients().length" required><option [ngValue]="null">Choose {{ (isTeacher() || isDirector()) ? 'student or parent' : 'director or teacher' }}</option>@for (recipient of recipients(); track recipient.id) { <option [ngValue]="recipient.id">{{ recipient.name }} · {{ roleLabel(recipient.role) }}@if (recipient.school_name) { ({{ recipient.school_name }}) }</option> }</select></label>
+          }
           <label class="wide">Message<textarea name="messageBody" rows="3" maxlength="5000" [(ngModel)]="messageBody" required></textarea></label>
-          <button type="button" [disabled]="busy() || !studentId || !recipientId || !messageBody.trim()" (click)="sendMessage()">Send message</button>
+          <button type="button" [disabled]="busy() || !canSendCurrentCompose()" (click)="sendMessage()">Send message</button>
         </div></section>
       }
 
@@ -120,7 +146,7 @@ export interface MessageThread {
                 <div>
                   <h2 id="chat-modal-title">{{ thread.otherPartyName }}</h2>
                   <p id="chat-modal-context" class="chat-modal-subtitle">
-                    {{ currentUserLabel() }} ↔ {{ thread.otherPartyName }} · {{ thread.studentName }} ({{ thread.studentRegNo }})@if (thread.schoolName) { · {{ thread.schoolName }} }
+                    {{ currentUserLabel() }} ↔ {{ thread.otherPartyName }} · {{ thread.studentName }}@if (thread.studentRegNo) { ({{ thread.studentRegNo }}) }@if (thread.schoolName) { · {{ thread.schoolName }} }
                   </p>
                 </div>
               </div>
@@ -210,7 +236,10 @@ export class CommunicationWorkspaceComponent {
   readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
   readonly isStudent = computed(() => this.hasRole('student'));
   readonly isParent = computed(() => this.hasRole('parent'));
-  readonly canMessage = computed(() => this.isTeacher() || this.isDirector() || this.isStudent() || this.isParent());
+  readonly isEducationOfficer = computed(() => this.hasRole('education_officer'));
+  readonly canMessage = computed(() => this.isTeacher() || this.isDirector() || this.isStudent() || this.isParent() || this.isEducationOfficer());
+  readonly directorComposeMode = signal<'student' | 'officer'>('student');
+  readonly isOversightCompose = computed(() => this.isEducationOfficer() || (this.isDirector() && this.directorComposeMode() === 'officer'));
   readonly messages = signal<EmsMessage[]>([]);
   readonly assignments = signal<AssessmentAssignment[]>([]);
   readonly roster = signal<StudentView[]>([]);
@@ -248,6 +277,8 @@ export class CommunicationWorkspaceComponent {
     };
   });
   selectedAssignmentKey = '';
+  selectedOversightRecipientKey = '';
+  oversightSchoolId: number | null = null;
   studentId: number | null = null;
   recipientId: number | null = null;
   messageBody = '';
@@ -282,6 +313,8 @@ export class CommunicationWorkspaceComponent {
         next: (response) => this.linkedStudents.set(response.data.filter((child) => (child.status ?? 'active') === 'active')),
         error: (error: unknown) => this.fail(error),
       });
+    } else if (this.isEducationOfficer()) {
+      this.loadOversightRecipients();
     }
   }
 
@@ -334,18 +367,61 @@ export class CommunicationWorkspaceComponent {
     });
   }
 
+  setDirectorComposeMode(mode: 'student' | 'officer'): void {
+    this.directorComposeMode.set(mode);
+    this.recipients.set([]);
+    this.recipientId = null;
+    this.oversightSchoolId = null;
+    this.selectedOversightRecipientKey = '';
+    this.studentId = null;
+    this.messageError.set(null);
+    if (mode === 'officer') {
+      this.loadOversightRecipients();
+    }
+  }
+
+  loadOversightRecipients(): void {
+    this.recipients.set([]);
+    this.recipientId = null;
+    this.oversightSchoolId = null;
+    this.selectedOversightRecipientKey = '';
+    this.api.recipients().subscribe({
+      next: (response) => this.recipients.set(response.data),
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.messageError.set(this.extractError(error));
+      },
+    });
+  }
+
+  selectOversightRecipient(key: string): void {
+    this.selectedOversightRecipientKey = key;
+    const [schoolPart, userPart] = key.split(':');
+    this.oversightSchoolId = schoolPart ? Number(schoolPart) : null;
+    this.recipientId = userPart ? Number(userPart) : null;
+  }
+
+  canSendCurrentCompose(): boolean {
+    if (!this.recipientId || !this.messageBody.trim()) return false;
+    return this.isOversightCompose() ? this.oversightSchoolId !== null : this.studentId !== null;
+  }
+
   sendMessage(): void {
-    if (!this.studentId || !this.recipientId || !this.messageBody.trim()) return;
+    if (!this.canSendCurrentCompose() || !this.recipientId) return;
     this.busy.set(true);
     this.messageError.set(null);
     this.messageNotice.set(null);
-    this.api.sendMessage(this.studentId, this.recipientId, this.messageBody.trim()).subscribe({
+    const request$ = this.isOversightCompose()
+      ? this.api.sendOversightMessage(this.oversightSchoolId!, this.recipientId, this.messageBody.trim())
+      : this.api.sendMessage(this.studentId!, this.recipientId, this.messageBody.trim());
+
+    request$.subscribe({
       next: (response) => {
         this.busy.set(false);
         this.messageNotice.set('Message sent.');
         this.notice.set('Message sent.');
         this.messageBody = '';
-        if (response?.data?.sender?.id && response?.data?.recipient?.id && response?.data?.student_id) {
+        if (response?.data?.sender?.id && response?.data?.recipient?.id) {
           this.selectedConversationKey.set(this.threadKeyForMessage(response.data));
         }
         this.refresh();
@@ -392,9 +468,9 @@ export class CommunicationWorkspaceComponent {
     this.replyNotice.set(null);
     setTimeout(() => {
       if (trigger?.isConnected) {
-        trigger.focus();
+        trigger.focus({ preventScroll: true });
       } else if (fallbackKey) {
-        document.querySelector<HTMLElement>(`.conversation-row[data-conversation-key="${fallbackKey}"]`)?.focus();
+        document.querySelector<HTMLElement>(`.conversation-row[data-conversation-key="${fallbackKey}"]`)?.focus({ preventScroll: true });
       }
     }, 0);
   }
@@ -474,7 +550,10 @@ export class CommunicationWorkspaceComponent {
     this.replyError.set(null);
     this.replyNotice.set(null);
     this.selectedConversationKey.set(thread.key);
-    this.api.sendMessage(thread.studentId, thread.otherPartyId, body).subscribe({
+    const request$ = thread.studentId !== null
+      ? this.api.sendMessage(thread.studentId, thread.otherPartyId, body)
+      : this.api.sendOversightMessage(thread.schoolId, thread.otherPartyId, body);
+    request$.subscribe({
       next: () => {
         this.busy.set(false);
         this.replyBody.set('');
@@ -525,16 +604,18 @@ export class CommunicationWorkspaceComponent {
       const counterpart = currentId !== null && lastMessage.sender.id === currentId
         ? lastMessage.recipient
         : lastMessage.sender;
-      const schoolId = lastMessage.school_id ?? lastMessage.school?.id ?? lastMessage.student.school_id ?? 0;
+      const schoolId = lastMessage.school_id ?? lastMessage.school?.id ?? lastMessage.student?.school_id ?? 0;
       const unreadCount = sorted.filter((message) => currentId !== null && message.recipient.id === currentId && !message.read_at).length;
 
       threads.push({
         key,
         schoolId,
         schoolName: lastMessage.school?.name ?? null,
-        studentId: lastMessage.student_id,
-        studentName: `${lastMessage.student.first_name} ${lastMessage.student.last_name}`.trim(),
-        studentRegNo: lastMessage.student.registration_number,
+        studentId: lastMessage.student_id ?? null,
+        studentName: lastMessage.student
+          ? `${lastMessage.student.first_name} ${lastMessage.student.last_name}`.trim()
+          : 'Regional oversight',
+        studentRegNo: lastMessage.student?.registration_number ?? '',
         otherPartyId: counterpart.id,
         otherPartyName: counterpart.name,
         messages: sorted,
@@ -552,9 +633,10 @@ export class CommunicationWorkspaceComponent {
 
   private threadKeyForMessage(item: EmsMessage): string {
     const schoolId = item.school_id ?? item.school?.id ?? item.student?.school_id ?? 0;
+    const contextKey = item.student_id ? String(item.student_id) : 'oversight';
     const minParty = Math.min(item.sender.id, item.recipient.id);
     const maxParty = Math.max(item.sender.id, item.recipient.id);
-    return `${schoolId}:${item.student_id}:${minParty}:${maxParty}`;
+    return `${schoolId}:${contextKey}:${minParty}:${maxParty}`;
   }
 
   private hasRole(role: string): boolean { return this.user()?.roles.includes(role) ?? false; }

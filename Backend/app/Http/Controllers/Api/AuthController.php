@@ -113,7 +113,7 @@ class AuthController extends Controller
         return response()->json(['message' => 'Logged out successfully.']);
     }
 
-    /** @return array{id: int, name: string, email: string, email_verified: bool, must_change_password: bool, roles: list<string>, schools: list<array{id: int, name: string}>} */
+    /** @return array{id: int, name: string, email: string, email_verified: bool, must_change_password: bool, roles: list<string>, schools: list<array{id: int, name: string}>, education_officer_scope: array{access_level: string, region_id: int|null, region_name: string|null, school_id: int|null, school_name: string|null}|null} */
     private function userPayload(User $user): array
     {
         $schools = $user->schools()
@@ -125,6 +125,10 @@ class AuthController extends Controller
             abort(403, 'Your account must have exactly one active school assignment. Contact the System Admin.');
         }
 
+        $officer = $user->hasRole('education_officer')
+            ? $user->educationOfficerProfile()->with(['region:id,name', 'school:id,name,region_id'])->first()
+            : null;
+
         return [
             'id' => $user->id,
             'name' => $user->name,
@@ -135,6 +139,13 @@ class AuthController extends Controller
             'schools' => $schools
                 ->map(fn (School $school): array => ['id' => (int) $school->id, 'name' => $school->name])
                 ->all(),
+            'education_officer_scope' => $officer === null ? null : [
+                'access_level' => (string) $officer->access_level,
+                'region_id' => $officer->region_id === null ? null : (int) $officer->region_id,
+                'region_name' => $officer->region?->name,
+                'school_id' => $officer->school_id === null ? null : (int) $officer->school_id,
+                'school_name' => $officer->school?->name,
+            ],
         ];
     }
 }

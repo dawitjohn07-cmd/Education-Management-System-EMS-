@@ -142,7 +142,7 @@ export interface AcademicOptions {
     academic_year_id: number;
     grade_level: { id: number; name: string; sequence: number };
     academic_year: { id: number; name: string };
-    sections: Array<{ id: number; name: string; capacity: number | null }>;
+    sections: Array<{ id: number; name: string; capacity: number | null; active_students_count?: number }>;
   }>;
 }
 

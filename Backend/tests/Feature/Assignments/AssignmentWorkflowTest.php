@@ -7,9 +7,12 @@ use App\Models\AssignmentSubmission;
 use App\Models\ClassSubject;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Models\Section;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\StudentParent;
+use App\Models\Teacher;
+use App\Models\TeacherAssignment;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -808,6 +811,233 @@ class AssignmentWorkflowTest extends TestCase
         $this->actingAs($studentAUser, 'sanctum')
             ->postJson("/api/assignments/{$assignmentId}/submissions/{$subAId}/grade", ['score' => 20])
             ->assertForbidden();
+    }
+
+    public function test_submissions_list_calculates_late_status_across_grading_supports_protected_inline_open_and_excludes_out_of_scope_enrollments(): void
+    {
+        Storage::fake('local');
+
+        $scenario = $this->createAttendanceScenario();
+        $classSubject = ClassSubject::query()->where('section_id', $scenario['section']->id)->firstOrFail();
+        $teacherAssignment = $scenario['teacher']->assignments()->where('class_subject_id', $classSubject->id)->firstOrFail();
+        $dueAt = now()->addHours(2)->startOfSecond();
+
+        $draft = $this->actingAs($scenario['teacher_user'], 'sanctum')->postJson('/api/assignments', [
+            'academic_year_id' => $scenario['academic_year']->id,
+            'term_id' => null,
+            'class_subject_id' => $classSubject->id,
+            'teacher_assignment_id' => $teacherAssignment->id,
+            'title' => 'Lab Report 3',
+            'instructions' => 'Submit your lab report before the deadline.',
+            'due_at' => $dueAt->toIso8601String(),
+            'maximum_score' => 20,
+        ])->assertCreated();
+        $assignmentId = (int) $draft->json('data.id');
+        $assignmentModel = Assignment::query()->findOrFail($assignmentId);
+        $this->actingAs($scenario['teacher_user'], 'sanctum')->postJson("/api/assignments/{$assignmentId}/publish")->assertOk();
+
+        // Enrolled Student A submits on time (with PDF attachment)
+        $studentAUser = User::factory()->create();
+        $this->assignRole($studentAUser, 'student', 'Student');
+        $scenario['student']->forceFill(['user_id' => $studentAUser->id])->save();
+
+        $onTimeSubmission = $this->actingAs($studentAUser, 'sanctum')
+            ->post("/api/assignments/{$assignmentId}/submissions", [
+                'answer' => 'Completed on time.',
+                'attachment' => UploadedFile::fake()->create('on-time-report.pdf', 30, 'application/pdf'),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'submitted')
+            ->assertJsonPath('data.is_late', false);
+        $onTimeId = (int) $onTimeSubmission->json('data.id');
+
+        // Enrolled Student B submits after the deadline (text only)
+        $studentB = Student::factory()->for($scenario['school'])->create([
+            'first_name' => 'Late',
+            'last_name' => 'Learner',
+        ]);
+        StudentEnrollment::factory()
+            ->for($studentB)
+            ->for($scenario['academic_year'])
+            ->for($scenario['section']->schoolClass, 'schoolClass')
+            ->for($scenario['section'])
+            ->create(['status' => 'active']);
+        $studentBUser = User::factory()->create();
+        $this->assignRole($studentBUser, 'student', 'Student');
+        $studentB->forceFill(['user_id' => $studentBUser->id])->save();
+
+        // Enrolled Student C is in the section but never submits -> must not appear in list
+        $nonSubmittingStudent = Student::factory()->for($scenario['school'])->create([
+            'first_name' => 'Quiet',
+            'last_name' => 'Observer',
+        ]);
+        StudentEnrollment::factory()
+            ->for($nonSubmittingStudent)
+            ->for($scenario['academic_year'])
+            ->for($scenario['section']->schoolClass, 'schoolClass')
+            ->for($scenario['section'])
+            ->create(['status' => 'active']);
+
+        // Out-of-section submission in same school (tampered/stale enrollment) must stay hidden & blocked
+        $otherSection = Section::factory()->for($scenario['section']->schoolClass, 'schoolClass')->create(['name' => 'Alt-B']);
+        $otherSectionStudent = Student::factory()->for($scenario['school'])->create([
+            'first_name' => 'Wrong',
+            'last_name' => 'Section',
+        ]);
+        $otherEnrollment = StudentEnrollment::factory()
+            ->for($otherSectionStudent)
+            ->for($scenario['academic_year'])
+            ->for($scenario['section']->schoolClass, 'schoolClass')
+            ->for($otherSection)
+            ->create(['status' => 'active']);
+        $outOfScopePath = 'assignment-submissions/'.$scenario['school']->id.'/'.$assignmentId.'/'.$otherEnrollment->id.'/out-of-scope.pdf';
+        Storage::disk('local')->put($outOfScopePath, 'out-of-scope');
+        $outOfScopeSubmission = AssignmentSubmission::query()->create([
+            'assignment_id' => $assignmentModel->id,
+            'student_enrollment_id' => $otherEnrollment->id,
+            'answer' => 'Wrong section answer',
+            'attachment_original_name' => 'out-of-scope.pdf',
+            'attachment_storage_path' => $outOfScopePath,
+            'attachment_mime_type' => 'application/pdf',
+            'attachment_size_bytes' => 12,
+            'status' => 'submitted',
+            'submitted_at' => $dueAt->copy()->subMinutes(10),
+        ]);
+
+        // Travel past deadline for Student B submission
+        $this->travelTo($dueAt->copy()->addMinutes(20));
+        try {
+            $lateSubmission = $this->actingAs($studentBUser, 'sanctum')
+                ->postJson("/api/assignments/{$assignmentId}/submissions", [
+                    'answer' => 'Submitted twenty minutes late.',
+                ])
+                ->assertCreated()
+                ->assertJsonPath('data.status', 'late')
+                ->assertJsonPath('data.is_late', true);
+            $lateId = (int) $lateSubmission->json('data.id');
+        } finally {
+            $this->travelBack();
+        }
+
+        // Submissions list includes ONLY real active-enrollment submissions for this section
+        $listResponse = $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->getJson("/api/assignments/{$assignmentId}/submissions")
+            ->assertOk()
+            ->assertJsonCount(2, 'data');
+
+        $rows = collect($listResponse->json('data'))->keyBy('id');
+        $this->assertFalse($rows->get($onTimeId)['is_late']);
+        $this->assertTrue($rows->get($lateId)['is_late']);
+        $this->assertStringNotContainsString($nonSubmittingStudent->registration_number, $listResponse->getContent());
+        $this->assertStringNotContainsString('Wrong Section', $listResponse->getContent());
+
+        // Grading the late submission preserves is_late = true while updating status to graded
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/submissions/{$lateId}/grade", [
+                'score' => 16,
+                'feedback' => 'Submitted late, good reasoning.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'graded')
+            ->assertJsonPath('data.is_late', true)
+            ->assertJsonPath('data.score', '16.00');
+
+        $afterGradeList = $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->getJson("/api/assignments/{$assignmentId}/submissions")
+            ->assertOk();
+        $afterRows = collect($afterGradeList->json('data'))->keyBy('id');
+        $this->assertSame('graded', $afterRows->get($lateId)['status']);
+        $this->assertTrue($afterRows->get($lateId)['is_late']);
+        $this->assertFalse($afterRows->get($onTimeId)['is_late']);
+
+        // Assigned teacher can Open (inline) and Download student submission files through protected routes
+        $inlineOpen = $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->get("/api/assignments/{$assignmentId}/submissions/{$onTimeId}/attachment?disposition=inline");
+        $inlineOpen->assertOk();
+        $inlineOpen->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertStringContainsString('inline', (string) $inlineOpen->headers->get('content-disposition'));
+
+        // Out-of-section submission cannot be graded or downloaded even by the assignment teacher
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/submissions/{$outOfScopeSubmission->id}/grade", [
+                'score' => 10,
+            ])
+            ->assertNotFound();
+        $this->actingAs($scenario['teacher_user'], 'sanctum')
+            ->get("/api/assignments/{$assignmentId}/submissions/{$outOfScopeSubmission->id}/attachment")
+            ->assertForbidden();
+    }
+
+    public function test_same_school_other_class_teacher_and_cross_school_teacher_are_denied_submission_list_files_and_grading(): void
+    {
+        Storage::fake('local');
+
+        $scenario = $this->createAttendanceScenario();
+        $otherSchool = $this->createAttendanceScenario();
+        $assignmentId = $this->createPublishedAssignment($scenario);
+
+        // Create a second teacher in the SAME school assigned ONLY to another section (cross-class)
+        $otherSection = Section::factory()->for($scenario['section']->schoolClass, 'schoolClass')->create(['name' => 'Alt-B']);
+        $classSubject = ClassSubject::query()->where('section_id', $scenario['section']->id)->firstOrFail();
+        $otherClassSubject = ClassSubject::factory()
+            ->for($otherSection)
+            ->for($classSubject->subject)
+            ->create();
+        $sameSchoolOtherTeacherUser = User::factory()->create();
+        $this->assignRole($sameSchoolOtherTeacherUser, 'teacher', 'Teacher');
+        $sameSchoolOtherTeacherUser->schools()->attach($scenario['school'], [
+            'position' => 'Teacher',
+            'status' => 'active',
+        ]);
+        $sameSchoolOtherTeacher = Teacher::factory()->for($sameSchoolOtherTeacherUser, 'user')->for($scenario['school'])->create();
+        TeacherAssignment::factory()->for($sameSchoolOtherTeacher)->for($otherClassSubject)->create();
+
+        // Student submits text and PDF attachment
+        $studentUser = User::factory()->create();
+        $this->assignRole($studentUser, 'student', 'Student');
+        $scenario['student']->forceFill(['user_id' => $studentUser->id])->save();
+        $submissionId = (int) $this->actingAs($studentUser, 'sanctum')
+            ->post("/api/assignments/{$assignmentId}/submissions", [
+                'answer' => 'Cross-class privacy check',
+                'attachment' => UploadedFile::fake()->create('private-work.pdf', 20, 'application/pdf'),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->json('data.id');
+
+        // Same-school cross-class teacher is denied viewing list, opening/downloading attachment, or grading
+        $this->actingAs($sameSchoolOtherTeacherUser, 'sanctum')
+            ->getJson('/api/assignments')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+        $this->actingAs($sameSchoolOtherTeacherUser, 'sanctum')
+            ->getJson("/api/assignments/{$assignmentId}/submissions")
+            ->assertNotFound();
+        $this->actingAs($sameSchoolOtherTeacherUser, 'sanctum')
+            ->get("/api/assignments/{$assignmentId}/submissions/{$submissionId}/attachment")
+            ->assertForbidden();
+        $this->actingAs($sameSchoolOtherTeacherUser, 'sanctum')
+            ->get("/api/assignments/{$assignmentId}/submissions/{$submissionId}/attachment?disposition=inline")
+            ->assertForbidden();
+        $this->actingAs($sameSchoolOtherTeacherUser, 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/submissions/{$submissionId}/grade", [
+                'score' => 15,
+                'feedback' => 'Cross-class attempt',
+            ])
+            ->assertNotFound();
+
+        // Cross-school teacher is likewise denied
+        $this->actingAs($otherSchool['teacher_user'], 'sanctum')
+            ->getJson("/api/assignments/{$assignmentId}/submissions")
+            ->assertNotFound();
+        $this->actingAs($otherSchool['teacher_user'], 'sanctum')
+            ->get("/api/assignments/{$assignmentId}/submissions/{$submissionId}/attachment")
+            ->assertForbidden();
+        $this->actingAs($otherSchool['teacher_user'], 'sanctum')
+            ->postJson("/api/assignments/{$assignmentId}/submissions/{$submissionId}/grade", [
+                'score' => 15,
+                'feedback' => 'Cross-school attempt',
+            ])
+            ->assertNotFound();
     }
 
     /** @param array<string, mixed> $scenario */

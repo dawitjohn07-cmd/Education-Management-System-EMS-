@@ -7,6 +7,8 @@ import {
   AssessmentOptions,
   AssessmentRecord,
   AssessmentRosterEntry,
+  FinalSubjectResultPreview,
+  FinalSubjectResultRecord,
   PaginatedEnvelope,
   StudentResults,
   StudentTranscript,
@@ -86,6 +88,55 @@ export class AssessmentApiService {
 
   publish(id: number): Observable<ApiEnvelope<AssessmentRecord>> {
     return this.http.post<ApiEnvelope<AssessmentRecord>>(`${this.api}/assessments/${id}/publish`, {});
+  }
+
+  finalSubjectPreview(sectionId: number, subjectId: number, termId: number): Observable<ApiEnvelope<FinalSubjectResultPreview>> {
+    const params = new HttpParams()
+      .set('section_id', sectionId)
+      .set('subject_id', subjectId)
+      .set('term_id', termId);
+    return this.http.get<ApiEnvelope<FinalSubjectResultPreview>>(`${this.api}/final-subject-results/preview`, { params });
+  }
+
+  submitFinalSubjectResult(payload: {
+    section_id: number;
+    subject_id: number;
+    term_id: number;
+    correction_reason?: string | null;
+  }): Observable<ApiEnvelope<FinalSubjectResultRecord> & { message?: string }> {
+    return this.http.post<ApiEnvelope<FinalSubjectResultRecord> & { message?: string }>(
+      `${this.api}/final-subject-results/submit`,
+      payload,
+    );
+  }
+
+  finalSubjectReviewQueue(status?: string, perPage?: number): Observable<PaginatedEnvelope<FinalSubjectResultRecord>> {
+    let params = new HttpParams();
+    if (status) params = params.set('status', status);
+    if (perPage) params = params.set('per_page', perPage);
+    return this.http.get<PaginatedEnvelope<FinalSubjectResultRecord>>(`${this.api}/final-subject-results/review`, { params });
+  }
+
+  finalSubjectResult(id: number): Observable<ApiEnvelope<FinalSubjectResultRecord>> {
+    return this.http.get<ApiEnvelope<FinalSubjectResultRecord>>(`${this.api}/final-subject-results/${id}`);
+  }
+
+  decideFinalSubjectResult(
+    id: number,
+    decision: 'approved' | 'rejected',
+    reviewNote?: string,
+  ): Observable<ApiEnvelope<FinalSubjectResultRecord> & { message?: string }> {
+    return this.http.post<ApiEnvelope<FinalSubjectResultRecord> & { message?: string }>(
+      `${this.api}/final-subject-results/${id}/review`,
+      { decision, review_note: reviewNote },
+    );
+  }
+
+  publishFinalSubjectResult(id: number): Observable<ApiEnvelope<FinalSubjectResultRecord> & { message?: string }> {
+    return this.http.post<ApiEnvelope<FinalSubjectResultRecord> & { message?: string }>(
+      `${this.api}/final-subject-results/${id}/publish`,
+      {},
+    );
   }
 
   children(): Observable<ApiEnvelope<Array<{

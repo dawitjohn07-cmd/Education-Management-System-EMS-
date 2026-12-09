@@ -13,6 +13,7 @@ use App\Models\Role;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\StudentParent;
+use App\Models\Term;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -37,10 +38,13 @@ class AssessmentResultsWorkflowTest extends TestCase
         $scenario = $this->createAttendanceScenario();
         $teacher = $scenario['teacher_user'];
         $this->grantPermissions($teacher, ['assessments.manage', 'results.manage']);
+        $term = Term::factory()->for($scenario['academic_year'])->create(['name' => 'Term 1', 'sequence' => 1]);
+        $classSubject = $scenario['section']->classSubjects()->firstOrFail();
 
         $response = $this->actingAs($teacher, 'sanctum')->postJson('/api/assessments', [
             'section_id' => $scenario['section']->id,
-            'subject_id' => $scenario['section']->classSubjects()->firstOrFail()->subject_id,
+            'subject_id' => $classSubject->subject_id,
+            'term_id' => $term->id,
             'title' => 'Term quiz',
             'type' => 'Quiz',
             'maximum_marks' => 20,
@@ -83,16 +87,31 @@ class AssessmentResultsWorkflowTest extends TestCase
             ->assertJsonCount(0, 'data.assessment_results');
         $this->actingAs($director, 'sanctum')->postJson("/api/assessments/{$assessmentId}/publish")
             ->assertOk()->assertJsonPath('data.result_batch.status', 'published');
+        // Publishing an individual assessment populates Assessment marks without creating official final subject results yet.
         $this->actingAs($studentUser->fresh(), 'sanctum')->getJson('/api/results/me')->assertOk()
             ->assertJsonPath('data.assessment_results.0.marks_obtained', '17.50')
             ->assertJsonPath('data.assessment_results.0.feedback', 'Good work')
+            ->assertJsonCount(0, 'data.subject_results')
+            ->assertJsonCount(0, 'data.term_summaries');
+
+        // Teacher submits, Director approves and publishes the Final Term Subject Result -> appears in Published results.
+        $finalSubmit = $this->actingAs($teacher, 'sanctum')->postJson('/api/final-subject-results/submit', [
+            'section_id' => $scenario['section']->id,
+            'subject_id' => $classSubject->subject_id,
+            'term_id' => $term->id,
+        ])->assertCreated();
+        $finalId = (int) $finalSubmit->json('data.id');
+        $this->actingAs($director, 'sanctum')->postJson("/api/final-subject-results/{$finalId}/review", ['decision' => 'approved'])->assertOk();
+        $this->actingAs($director, 'sanctum')->postJson("/api/final-subject-results/{$finalId}/publish")->assertOk();
+
+        $this->actingAs($studentUser->fresh(), 'sanctum')->getJson('/api/results/me')->assertOk()
             ->assertJsonPath('data.term_summaries.0.academic_year_id', $scenario['academic_year']->id)
-            ->assertJsonPath('data.term_summaries.0.term_id', null);
+            ->assertJsonPath('data.term_summaries.0.term_id', $term->id);
         $this->getJson('/api/results/students/'.$scenario['student']->id.'/transcript')
             ->assertOk()
             ->assertJsonPath('data.document_type', 'unofficial_student_transcript')
             ->assertJsonPath('data.student.id', $scenario['student']->id)
-            ->assertJsonPath('data.subject_results.0.subject_id', $scenario['section']->classSubjects()->firstOrFail()->subject_id);
+            ->assertJsonPath('data.subject_results.0.subject_id', $classSubject->subject_id);
 
         $destination = $this->createAttendanceScenario();
         $scenario['enrollment']->forceFill(['status' => 'transferred'])->save();
@@ -104,13 +123,15 @@ class AssessmentResultsWorkflowTest extends TestCase
             'enrolled_on' => now()->toDateString(),
             'status' => 'active',
         ]);
+        $destinationTerm = Term::factory()->for($destination['academic_year'])->create(['name' => 'Term 1', 'sequence' => 1]);
+        $destinationSubjectId = $destination['section']->classSubjects()->firstOrFail()->subject_id;
         $destinationAssessment = Assessment::query()->create([
             'school_id' => $destination['school']->id,
             'academic_year_id' => $destination['academic_year']->id,
-            'term_id' => null,
+            'term_id' => $destinationTerm->id,
             'school_class_id' => $destination['section']->school_class_id,
             'section_id' => $destination['section']->id,
-            'subject_id' => $destination['section']->classSubjects()->firstOrFail()->subject_id,
+            'subject_id' => $destinationSubjectId,
             'teacher_id' => $destination['teacher']->id,
             'created_by' => $destination['teacher_user']->id,
             'title' => 'Destination school assessment',
@@ -125,6 +146,24 @@ class AssessmentResultsWorkflowTest extends TestCase
             'entered_by' => $destination['teacher_user']->id,
             'marks_obtained' => 10,
         ]);
+        AssessmentMark::query()->create([
+            'assessment_id' => $destinationAssessment->id,
+            'student_enrollment_id' => $destination['enrollment']->id,
+            'entered_by' => $destination['teacher_user']->id,
+            'marks_obtained' => 12,
+        ]);
+        $destinationDirector = User::factory()->create();
+        $this->assignRole($destinationDirector, 'director', 'Director');
+        $this->grantPermissions($destinationDirector, ['results.approve', 'results.publish']);
+        $destinationDirector->schools()->attach($destination['school'], ['position' => 'Director', 'status' => 'active']);
+        $this->grantPermissions($destination['teacher_user'], ['assessments.manage', 'results.manage']);
+        $destFinalId = (int) $this->actingAs($destination['teacher_user'], 'sanctum')->postJson('/api/final-subject-results/submit', [
+            'section_id' => $destination['section']->id,
+            'subject_id' => $destinationSubjectId,
+            'term_id' => $destinationTerm->id,
+        ])->assertCreated()->json('data.id');
+        $this->actingAs($destinationDirector, 'sanctum')->postJson("/api/final-subject-results/{$destFinalId}/review", ['decision' => 'approved'])->assertOk();
+        $this->actingAs($destinationDirector, 'sanctum')->postJson("/api/final-subject-results/{$destFinalId}/publish")->assertOk();
         $sourceScale = GradingScale::factory()->for($scenario['school'])->create(['name' => 'Source school scale']);
         GradingScaleItem::factory()->for($sourceScale)->create([
             'grade' => 'S',
@@ -496,10 +535,12 @@ class AssessmentResultsWorkflowTest extends TestCase
         $this->assignRole($director, 'director', 'Director');
         $this->grantPermissions($director, ['results.approve', 'results.publish', 'results.view']);
         $director->schools()->attach($scenario['school'], ['position' => 'Director', 'status' => 'active']);
+        $term = Term::factory()->for($scenario['academic_year'])->create(['name' => 'Term 1', 'sequence' => 1]);
 
         $assessmentId = (int) $this->actingAs($teacher, 'sanctum')->postJson('/api/assessments', [
             'section_id' => $scenario['section']->id,
             'subject_id' => $subjectId,
+            'term_id' => $term->id,
             'title' => 'Midterm Exam',
             'type' => 'Exam',
             'maximum_marks' => 100,
@@ -562,9 +603,17 @@ class AssessmentResultsWorkflowTest extends TestCase
             ]],
         ])->assertForbidden();
 
-        // Approve & publish
+        // Approve & publish individual assessment + Final Term Subject Result
         $this->actingAs($director, 'sanctum')->postJson("/api/assessments/{$assessmentId}/review", ['decision' => 'approved'])->assertOk();
         $this->actingAs($director, 'sanctum')->postJson("/api/assessments/{$assessmentId}/publish")->assertOk();
+
+        $finalId = (int) $this->actingAs($teacher, 'sanctum')->postJson('/api/final-subject-results/submit', [
+            'section_id' => $scenario['section']->id,
+            'subject_id' => $subjectId,
+            'term_id' => $term->id,
+        ])->assertCreated()->json('data.id');
+        $this->actingAs($director, 'sanctum')->postJson("/api/final-subject-results/{$finalId}/review", ['decision' => 'approved'])->assertOk();
+        $this->actingAs($director, 'sanctum')->postJson("/api/final-subject-results/{$finalId}/publish")->assertOk();
 
         // Student with score 0 sees 0.00 (0%), NOT Absent
         $this->actingAs($zeroStudentUser, 'sanctum')
@@ -572,15 +621,19 @@ class AssessmentResultsWorkflowTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.assessment_results.0.is_absent', false)
             ->assertJsonPath('data.assessment_results.0.marks_obtained', '0.00')
+            ->assertJsonPath('data.subject_results.0.marks_obtained', '0.00')
             ->assertJsonPath('data.overall.percentage', 0);
 
-        // Absent student sees is_absent=true, marks_obtained=null, and is not graded as 0 in subject totals
+        // Absent student sees is_absent=true, marks_obtained=null, and No graded marks (NOT 0%) in published subject results
         $this->actingAs($absentStudentUser, 'sanctum')
             ->getJson('/api/results/me')
             ->assertOk()
             ->assertJsonPath('data.assessment_results.0.is_absent', true)
             ->assertJsonPath('data.assessment_results.0.marks_obtained', null)
-            ->assertJsonCount(0, 'data.subject_results');
+            ->assertJsonPath('data.subject_results.0.has_no_graded_marks', true)
+            ->assertJsonPath('data.subject_results.0.marks_obtained', null)
+            ->assertJsonPath('data.subject_results.0.percentage', null)
+            ->assertJsonPath('data.overall.percentage', null);
     }
 
     public function test_confirmed_grading_boundaries_keep_assignments_separate_and_restrict_roles_before_publication(): void
@@ -703,11 +756,13 @@ class AssessmentResultsWorkflowTest extends TestCase
         $this->assignRole($director, 'director', 'Director');
         $this->grantPermissions($director, ['results.approve', 'results.publish', 'results.view']);
         $director->schools()->attach($scenario['school'], ['position' => 'Director', 'status' => 'active']);
+        $term = Term::factory()->for($scenario['academic_year'])->create(['name' => 'Term 1', 'sequence' => 1]);
 
         // Assessment 1: 17 / 20 = 85.00%
         $a1 = (int) $this->actingAs($teacher, 'sanctum')->postJson('/api/assessments', [
             'section_id' => $scenario['section']->id,
             'subject_id' => $classSubject->subject_id,
+            'term_id' => $term->id,
             'title' => 'Quiz 1',
             'type' => 'Quiz',
             'maximum_marks' => 20,
@@ -721,10 +776,10 @@ class AssessmentResultsWorkflowTest extends TestCase
         $this->actingAs($director, 'sanctum')->postJson("/api/assessments/{$a1}/publish")->assertOk();
 
         // Assessment 2: 20.00 / 24.00 = 83.3333...% -> 83.33%; combined: (17 + 20) / (20 + 24) = 37 / 44 = 84.0909...% -> 84.09%
-        // Plus Assessment 3: 1 / 6? Combined (17 + 20 + 1) / (20 + 24 + 6) = 38 / 50 = 76.00%; let's test midpoint half-up too: 20.1 / 2000 = 1.005% -> 1.01%
         $a2 = (int) $this->actingAs($teacher, 'sanctum')->postJson('/api/assessments', [
             'section_id' => $scenario['section']->id,
             'subject_id' => $classSubject->subject_id,
+            'term_id' => $term->id,
             'title' => 'Midterm 2',
             'type' => 'Test',
             'maximum_marks' => 24,
@@ -737,10 +792,11 @@ class AssessmentResultsWorkflowTest extends TestCase
         $this->actingAs($director, 'sanctum')->postJson("/api/assessments/{$a2}/review", ['decision' => 'approved'])->assertOk();
         $this->actingAs($director, 'sanctum')->postJson("/api/assessments/{$a2}/publish")->assertOk();
 
-        // Assessment 3: 2 / 3 (rounds half-up: 66.666... -> 66.67%) -> combined with absent excluded
+        // Assessment 3: Absent excluded from numerator & denominator
         $a3Absent = (int) $this->actingAs($teacher, 'sanctum')->postJson('/api/assessments', [
             'section_id' => $scenario['section']->id,
             'subject_id' => $classSubject->subject_id,
+            'term_id' => $term->id,
             'title' => 'Absent Exam',
             'type' => 'Exam',
             'maximum_marks' => 100,
@@ -752,6 +808,14 @@ class AssessmentResultsWorkflowTest extends TestCase
         $this->postJson("/api/assessments/{$a3Absent}/submit")->assertOk();
         $this->actingAs($director, 'sanctum')->postJson("/api/assessments/{$a3Absent}/review", ['decision' => 'approved'])->assertOk();
         $this->actingAs($director, 'sanctum')->postJson("/api/assessments/{$a3Absent}/publish")->assertOk();
+
+        $finalId = (int) $this->actingAs($teacher, 'sanctum')->postJson('/api/final-subject-results/submit', [
+            'section_id' => $scenario['section']->id,
+            'subject_id' => $classSubject->subject_id,
+            'term_id' => $term->id,
+        ])->assertCreated()->json('data.id');
+        $this->actingAs($director, 'sanctum')->postJson("/api/final-subject-results/{$finalId}/review", ['decision' => 'approved'])->assertOk();
+        $this->actingAs($director, 'sanctum')->postJson("/api/final-subject-results/{$finalId}/publish")->assertOk();
 
         $results = $this->actingAs($studentUser, 'sanctum')->getJson('/api/results/me')->assertOk();
         $results->assertJsonPath('data.subject_results.0.marks_obtained', '37.00')

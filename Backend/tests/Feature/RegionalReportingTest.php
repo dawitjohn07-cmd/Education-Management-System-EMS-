@@ -4,12 +4,18 @@ namespace Tests\Feature;
 
 use App\Models\Assessment;
 use App\Models\AssessmentMark;
+use App\Models\AttendanceRecord;
+use App\Models\AttendanceSession;
+use App\Models\ClassSubject;
 use App\Models\EducationOfficer;
+use App\Models\GradeLevel;
 use App\Models\Region;
 use App\Models\RegionalReportingAuditEvent;
 use App\Models\RegionalReportingPeriod;
 use App\Models\RegionalSubject;
+use App\Models\SchoolClass;
 use App\Models\SchoolTermReportingPeriod;
+use App\Models\Section;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\StudentMobilityRequest;
@@ -17,6 +23,7 @@ use App\Models\Subject;
 use App\Models\Term;
 use App\Models\User;
 use Database\Seeders\EmsAccessControlSeeder;
+use Database\Seeders\RegionalReportingAnalyticsQaSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\Support\CreatesAttendanceScenario;
 use Tests\TestCase;
@@ -676,6 +683,386 @@ class RegionalReportingTest extends TestCase
             ->assertOk()
             ->streamedContent();
         $this->assertStringContainsString('90.00', $csv);
+    }
+
+    public function test_director_can_view_aggregated_regional_reports_only_for_own_region_without_student_identifiers(): void
+    {
+        $schoolA = $this->createAttendanceScenario();
+        $schoolB = $this->createAttendanceScenario();
+        $outside = $this->createAttendanceScenario();
+        $schoolB['school']->forceFill(['region_id' => $schoolA['school']->region_id])->save();
+
+        $officerA = $this->createOfficer($schoolA['school']->region);
+        $officerB = $this->createOfficer($outside['school']->region);
+        $periodA = $this->createPeriod($officerA, (int) $schoolA['school']->region_id);
+        $periodB = $this->createPeriod($officerB, (int) $outside['school']->region_id);
+
+        $directorA = $this->directorFor($schoolA['school']);
+        $directorB = $this->directorFor($schoolB['school']);
+        $termA = $this->termFor($schoolA);
+        $termB = $this->termFor($schoolB);
+
+        $assessmentA = $this->publishedAssessment($schoolA, $termA, 16);
+        $assessmentB = $this->publishedAssessment($schoolB, $termB, 12);
+        $localA = Subject::query()->findOrFail($assessmentA->subject_id);
+        $localB = Subject::query()->findOrFail($assessmentB->subject_id);
+        $sharedSubject = $this->createRegionalSubject($officerA, $schoolA['school']->region, 'Region Math', 'REG-MATH');
+        $this->mapSchoolSubject($directorA, $schoolA['school'], $localA, $sharedSubject);
+        $this->mapSchoolSubject($directorB, $schoolB['school'], $localB, $sharedSubject);
+        $this->map($directorA, (int) $schoolA['school']->id, (int) $termA->id, (int) $periodA->id);
+        $this->map($directorB, (int) $schoolB['school']->id, (int) $termB->id, (int) $periodA->id);
+
+        // Director sees ONLY their own region's reporting periods (read-only can_manage=false)
+        $periodsResp = $this->actingAs($directorA, 'sanctum')
+            ->getJson('/api/regional-reporting/periods')
+            ->assertOk()
+            ->assertJsonPath('data.can_manage', false)
+            ->assertJsonCount(1, 'data.periods')
+            ->assertJsonPath('data.periods.0.id', $periodA->id);
+        $this->assertSame([(int) $schoolA['school']->region_id], $periodsResp->json('data.regions.*.id'));
+
+        // Director sees aggregated non-PII results across authorized schools in their region
+        $summaryResp = $this->actingAs($directorA, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$periodA->id.'/summary')
+            ->assertOk()
+            ->assertJsonPath('data.regional_subjects.0.regional_subject_id', $sharedSubject->id)
+            ->assertJsonPath('data.regional_subjects.0.student_count', 2)
+            ->assertJsonPath('data.regional_subjects.0.represented_school_count', 2);
+        $this->assertEquals(70.0, $summaryResp->json('data.regional_subjects.0.average_percent'));
+        $this->assertStringNotContainsString($schoolA['student']->registration_number, $summaryResp->getContent());
+        $this->assertStringNotContainsString($schoolB['student']->registration_number, $summaryResp->getContent());
+
+        $this->actingAs($directorA, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$periodA->id.'/attendance-summary')
+            ->assertOk()
+            ->assertJsonPath('data.scope', 'region');
+
+        $this->actingAs($directorA, 'sanctum')
+            ->getJson('/api/regional-reporting/periods/'.$periodA->id.'/schools/'.$schoolB['school']->id)
+            ->assertOk()
+            ->assertJsonPath('data.schools.0.school_id', $schoolB['school']->id);
+
+        $csv = $this->actingAs($directorA, 'sanctum')
+            ->get('/api/regional-reporting/periods/'.$periodA->id.'/export')
+            ->assertOk()
+            ->streamedContent();
+        $this->assertStringContainsString('Region Math', $csv);
+        $this->assertStringNotContainsString($schoolA['student']->registration_number, $csv);
+        $this->assertStringNotContainsString($schoolB['student']->registration_number, $csv);
+
+        // Director CANNOT view another region's period/school, create/edit periods or catalog, or map unassigned schools
+        $this->actingAs($directorA, 'sanctum')->getJson('/api/regional-reporting/periods/'.$periodB->id.'/summary')->assertForbidden();
+        $this->actingAs($directorA, 'sanctum')->getJson('/api/regional-reporting/periods/'.$periodB->id.'/attendance-summary')->assertForbidden();
+        $this->actingAs($directorA, 'sanctum')->get('/api/regional-reporting/periods/'.$periodB->id.'/export')->assertForbidden();
+        $this->actingAs($directorA, 'sanctum')->getJson('/api/regional-reporting/periods/'.$periodA->id.'/summary?school_id='.$outside['school']->id)->assertNotFound();
+        $this->actingAs($directorA, 'sanctum')->getJson('/api/regional-reporting/periods/'.$periodA->id.'/schools/'.$outside['school']->id)->assertForbidden();
+        $this->actingAs($directorA, 'sanctum')->postJson('/api/regional-reporting/periods', [
+            'region_id' => $schoolA['school']->region_id, 'label' => 'Blocked', 'starts_on' => '2026-09-01', 'ends_on' => '2026-12-31',
+        ])->assertForbidden();
+        $this->actingAs($directorA, 'sanctum')->getJson('/api/regional-reporting/subjects')->assertForbidden();
+        $this->actingAs($directorA, 'sanctum')->putJson('/api/regional-reporting/schools/'.$schoolB['school']->id.'/terms/'.$termB->id, [
+            'regional_reporting_period_id' => $periodA->id,
+        ])->assertNotFound();
+
+        // Inactive school assignment revokes regional report access
+        $directorA->schools()->updateExistingPivot($schoolA['school']->id, ['status' => 'inactive']);
+        $this->actingAs($directorA->fresh(), 'sanctum')->getJson('/api/regional-reporting/periods')->assertForbidden();
+        $this->actingAs($directorA->fresh(), 'sanctum')->getJson('/api/regional-reporting/periods/'.$periodA->id.'/summary')->assertForbidden();
+    }
+
+    public function test_education_officer_access_level_metadata_filtering_and_exports_enforce_scope(): void
+    {
+        $schoolA = $this->createAttendanceScenario();
+        $schoolB = $this->createAttendanceScenario();
+        $outside = $this->createAttendanceScenario();
+        $schoolB['school']->forceFill(['region_id' => $schoolA['school']->region_id])->save();
+
+        $regionalEo = $this->createOfficer($schoolA['school']->region);
+        $globalEo = $this->createOfficer($schoolA['school']->region);
+        $globalEo->educationOfficerProfile->forceFill(['access_level' => 'global', 'region_id' => null])->save();
+        $schoolEo = $this->createOfficer($schoolA['school']->region);
+        $schoolEo->educationOfficerProfile->forceFill([
+            'access_level' => 'school',
+            'region_id' => $schoolA['school']->region_id,
+            'school_id' => $schoolA['school']->id,
+        ])->save();
+
+        $directorA = $this->directorFor($schoolA['school']);
+        $directorB = $this->directorFor($schoolB['school']);
+        $periodA = $this->createPeriod($regionalEo, (int) $schoolA['school']->region_id);
+        $periodB = $this->createPeriod($globalEo, (int) $outside['school']->region_id);
+        $termA = $this->termFor($schoolA);
+        $termB = $this->termFor($schoolB);
+        $assessmentA = $this->publishedAssessment($schoolA, $termA, 18);
+        $assessmentB = $this->publishedAssessment($schoolB, $termB, 10);
+        $shared = $this->createRegionalSubject($regionalEo, $schoolA['school']->region, 'Physics', 'PHY-R');
+        $this->mapSchoolSubject($directorA, $schoolA['school'], Subject::query()->findOrFail($assessmentA->subject_id), $shared);
+        $this->mapSchoolSubject($directorB, $schoolB['school'], Subject::query()->findOrFail($assessmentB->subject_id), $shared);
+        $this->map($directorA, (int) $schoolA['school']->id, (int) $termA->id, (int) $periodA->id);
+        $this->map($directorB, (int) $schoolB['school']->id, (int) $termB->id, (int) $periodA->id);
+
+        // /api/auth/me exposes exact Education Officer access_level scope
+        $this->actingAs($regionalEo, 'sanctum')->getJson('/api/auth/me')
+            ->assertOk()
+            ->assertJsonPath('data.education_officer_scope.access_level', 'regional')
+            ->assertJsonPath('data.education_officer_scope.region_id', $schoolA['school']->region_id);
+
+        $this->actingAs($schoolEo, 'sanctum')->getJson('/api/auth/me')
+            ->assertOk()
+            ->assertJsonPath('data.education_officer_scope.access_level', 'school')
+            ->assertJsonPath('data.education_officer_scope.school_id', $schoolA['school']->id);
+
+        // Regional officer gets periods + regional schools (2), filters summary & CSV cleanly by school_id, denied outside region
+        $regionalPeriods = $this->actingAs($regionalEo, 'sanctum')->getJson('/api/regional-reporting/periods')
+            ->assertOk()
+            ->assertJsonPath('data.access_level', 'regional')
+            ->assertJsonCount(2, 'data.schools');
+        $this->assertSame([$periodA->id], $regionalPeriods->json('data.periods.*.id'));
+
+        $filteredSummary = $this->actingAs($regionalEo, 'sanctum')
+            ->getJson("/api/regional-reporting/periods/{$periodA->id}/summary?school_id={$schoolA['school']->id}")
+            ->assertOk()
+            ->assertJsonPath('data.regional_subjects.0.represented_school_count', 1);
+        $this->assertEquals(90.0, $filteredSummary->json('data.regional_subjects.0.average_percent'));
+
+        $filteredCsv = $this->actingAs($regionalEo, 'sanctum')
+            ->get("/api/regional-reporting/periods/{$periodA->id}/export?school_id={$schoolA['school']->id}")
+            ->assertOk()
+            ->streamedContent();
+        $this->assertStringContainsString($schoolA['school']->name, $filteredCsv);
+        $this->assertStringNotContainsString($schoolB['school']->name, $filteredCsv);
+
+        // School-level officer sees only assigned school in /periods, blocked from another school even in the same region
+        $this->actingAs($schoolEo, 'sanctum')->getJson('/api/regional-reporting/periods')
+            ->assertOk()
+            ->assertJsonPath('data.access_level', 'school')
+            ->assertJsonCount(1, 'data.schools')
+            ->assertJsonPath('data.schools.0.id', $schoolA['school']->id);
+        $this->actingAs($schoolEo, 'sanctum')->getJson("/api/regional-reporting/periods/{$periodA->id}/summary?school_id={$schoolB['school']->id}")->assertNotFound();
+
+        // Global officer sees periods & schools across both regions
+        $this->actingAs($globalEo, 'sanctum')->getJson('/api/regional-reporting/periods')
+            ->assertOk()
+            ->assertJsonPath('data.access_level', 'global')
+            ->assertJsonCount(2, 'data.periods')
+            ->assertJsonCount(3, 'data.schools');
+        $this->assertNotNull($periodB->id);
+    }
+
+    public function test_regional_reporting_filters_trends_grade_enrollment_and_report_type_exports_enforce_scope(): void
+    {
+        $schoolA = $this->createAttendanceScenario();
+        $schoolB = $this->createAttendanceScenario();
+        $outside = $this->createAttendanceScenario();
+        $schoolB['school']->forceFill(['region_id' => $schoolA['school']->region_id])->save();
+
+        $officer = $this->createOfficer($schoolA['school']->region);
+        $directorA = $this->directorFor($schoolA['school']);
+        $directorB = $this->directorFor($schoolB['school']);
+
+        $period1 = RegionalReportingPeriod::query()->create([
+            'region_id' => $schoolA['school']->region_id,
+            'label' => 'Period 1 (Fall)',
+            'starts_on' => '2026-09-01',
+            'ends_on' => '2026-12-31',
+            'status' => 'active',
+            'created_by' => $officer->id,
+        ]);
+        $period2 = RegionalReportingPeriod::query()->create([
+            'region_id' => $schoolA['school']->region_id,
+            'label' => 'Period 2 (Spring)',
+            'starts_on' => '2027-01-01',
+            'ends_on' => '2027-04-30',
+            'status' => 'active',
+            'created_by' => $officer->id,
+        ]);
+
+        // Grade 8 setup in School A (alongside default Grade 7)
+        $grade8 = GradeLevel::factory()->for($schoolA['school'])->create(['name' => 'Grade 8', 'sequence' => 8]);
+        $class8 = SchoolClass::factory()->for($grade8, 'gradeLevel')->for($schoolA['academic_year'], 'academicYear')->create(['name' => 'Class 8']);
+        $section8 = Section::factory()->for($class8, 'schoolClass')->create(['name' => 'A']);
+        $localMathA = Subject::query()->findOrFail($schoolA['section']->classSubjects()->firstOrFail()->subject_id);
+        $localSciA = Subject::factory()->for($schoolA['school'])->create(['name' => 'Local Science', 'code' => 'L-SCI']);
+        ClassSubject::factory()->for($section8)->for($localSciA)->create();
+        $student8 = Student::factory()->for($schoolA['school'])->create();
+        $enroll8 = StudentEnrollment::query()->create([
+            'student_id' => $student8->id,
+            'academic_year_id' => $schoolA['academic_year']->id,
+            'school_class_id' => $class8->id,
+            'section_id' => $section8->id,
+            'enrolled_on' => '2026-09-05',
+            'status' => 'active',
+        ]);
+
+        $term1A = $this->termFor($schoolA);
+        $term2A = Term::query()->create([
+            'academic_year_id' => $schoolA['academic_year']->id,
+            'name' => 'Term 2',
+            'sequence' => 2,
+            'starts_on' => '2027-01-05',
+            'ends_on' => '2027-04-20',
+            'status' => 'active',
+        ]);
+        $term1B = $this->termFor($schoolB);
+
+        $mathReg = $this->createRegionalSubject($officer, $schoolA['school']->region, 'Regional Math', 'R-MATH');
+        $sciReg = $this->createRegionalSubject($officer, $schoolA['school']->region, 'Regional Science', 'R-SCI');
+        $this->mapSchoolSubject($directorA, $schoolA['school'], $localMathA, $mathReg);
+        $this->mapSchoolSubject($directorA, $schoolA['school'], $localSciA, $sciReg);
+        $localB = Subject::query()->findOrFail($schoolB['section']->classSubjects()->firstOrFail()->subject_id);
+        $this->mapSchoolSubject($directorB, $schoolB['school'], $localB, $mathReg);
+
+        $this->map($directorA, $schoolA['school']->id, $term1A->id, $period1->id);
+        $this->map($directorA, $schoolA['school']->id, $term2A->id, $period2->id);
+        $this->map($directorB, $schoolB['school']->id, $term1B->id, $period1->id);
+
+        // Period 1 published assessments: Grade 7 Math (16/20=80% at A, 12/20=60% at B) & Grade 8 Sci (18/20=90% at A)
+        $this->publishedAssessment($schoolA, $term1A, 16);
+        $this->publishedAssessment($schoolB, $term1B, 12);
+        $sciAssess1 = Assessment::query()->create([
+            'school_id' => $schoolA['school']->id,
+            'academic_year_id' => $schoolA['academic_year']->id,
+            'term_id' => $term1A->id,
+            'school_class_id' => $class8->id,
+            'section_id' => $section8->id,
+            'subject_id' => $localSciA->id,
+            'teacher_id' => $schoolA['teacher']->id,
+            'created_by' => $schoolA['teacher_user']->id,
+            'title' => 'Sci P1',
+            'type' => 'Test',
+            'maximum_marks' => 20,
+            'status' => 'closed',
+        ]);
+        $sciAssess1->resultBatch()->create(['status' => 'published', 'revision' => 1]);
+        AssessmentMark::query()->create([
+            'assessment_id' => $sciAssess1->id,
+            'student_enrollment_id' => $enroll8->id,
+            'entered_by' => $schoolA['teacher_user']->id,
+            'marks_obtained' => 18,
+        ]);
+
+        // Period 2 published assessment: Grade 7 Math (19/20=95% at A)
+        $this->publishedAssessment($schoolA, $term2A, 19);
+
+        // Approved attendance sessions in Period 1 & Period 2
+        $attSession1 = AttendanceSession::query()->create([
+            'school_id' => $schoolA['school']->id,
+            'academic_year_id' => $schoolA['academic_year']->id,
+            'section_id' => $schoolA['section']->id,
+            'recorded_by' => $schoolA['teacher_user']->id,
+            'attendance_date' => '2026-10-05',
+            'session_type' => 'daily',
+            'period_number' => 0,
+            'status' => 'approved',
+        ]);
+        AttendanceRecord::query()->create([
+            'attendance_session_id' => $attSession1->id,
+            'student_enrollment_id' => $schoolA['enrollment']->id,
+            'recorded_by' => $schoolA['teacher_user']->id,
+            'status' => 'present',
+            'marked_at' => now(),
+        ]);
+
+        // 1. Summary with grade filter + filter_options check
+        $grade8Summary = $this->actingAs($officer, 'sanctum')
+            ->getJson("/api/regional-reporting/periods/{$period1->id}/summary?grade=Grade+8")
+            ->assertOk()
+            ->assertJsonPath('data.enrollment.total', 1)
+            ->assertJsonPath('data.enrollment.by_grade.0.grade_name', 'Grade 8')
+            ->assertJsonCount(1, 'data.regional_subjects')
+            ->assertJsonPath('data.regional_subjects.0.regional_subject_id', $sciReg->id);
+        $this->assertEquals(90.0, $grade8Summary->json('data.regional_subjects.0.average_percent'));
+        $this->assertNotEmpty($grade8Summary->json('data.filter_options.grades'));
+        $this->assertNotEmpty($grade8Summary->json('data.filter_options.terms'));
+        $this->assertNotEmpty($grade8Summary->json('data.school_comparison'));
+
+        // 2. Subject & mapped term filters
+        $this->actingAs($officer, 'sanctum')
+            ->getJson("/api/regional-reporting/periods/{$period1->id}/summary?regional_subject_id={$mathReg->id}&term_id={$term1A->id}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data.regional_subjects')
+            ->assertJsonPath('data.regional_subjects.0.student_count', 1)
+            ->assertJsonPath('data.regional_subjects.0.average_percent', 80);
+
+        // 3. Multi-period trends endpoint respects scope & filters
+        $trendsResp = $this->actingAs($officer, 'sanctum')
+            ->getJson("/api/regional-reporting/trends?region_id={$schoolA['school']->region_id}&grade=Grade+7&regional_subject_id={$mathReg->id}")
+            ->assertOk()
+            ->assertJsonCount(2, 'data.periods')
+            ->assertJsonPath('data.periods.0.period.id', $period1->id)
+            ->assertJsonPath('data.periods.0.enrollment_total', 2)
+            ->assertJsonPath('data.periods.0.academic_average_percent', 70)
+            ->assertJsonPath('data.periods.1.period.id', $period2->id)
+            ->assertJsonPath('data.periods.1.academic_average_percent', 95);
+        $this->assertSame(100, $trendsResp->json('data.periods.0.present_share_percent'));
+
+        // 4. Out-of-scope / nonexistent filter values uniformly 404 without leaking existence
+        $this->actingAs($officer, 'sanctum')->getJson("/api/regional-reporting/periods/{$period1->id}/summary?school_id={$outside['school']->id}")->assertNotFound();
+        $this->actingAs($officer, 'sanctum')->getJson("/api/regional-reporting/periods/{$period1->id}/summary?school_id=999999")->assertNotFound();
+        $this->actingAs($officer, 'sanctum')->getJson("/api/regional-reporting/periods/{$period1->id}/summary?academic_year_id={$outside['academic_year']->id}")->assertNotFound();
+        $this->actingAs($officer, 'sanctum')->getJson("/api/regional-reporting/trends?school_id={$outside['school']->id}")->assertNotFound();
+        $this->actingAs($officer, 'sanctum')->get("/api/regional-reporting/periods/{$period1->id}/export?school_id={$outside['school']->id}")->assertNotFound();
+
+        // 5. Typed aggregate exports include scope, filters, generation date, and zero PII
+        foreach (['overview', 'enrollment', 'academic', 'attendance'] as $exportType) {
+            $csv = $this->actingAs($officer, 'sanctum')
+                ->get("/api/regional-reporting/periods/{$period1->id}/export?report_type={$exportType}&school_id={$schoolA['school']->id}&grade=Grade+8")
+                ->assertOk()
+                ->streamedContent();
+            $this->assertStringContainsString('Access scope', $csv);
+            $this->assertStringContainsString('Generated at', $csv);
+            $this->assertStringContainsString($schoolA['school']->name, $csv);
+            $this->assertStringNotContainsString($schoolA['student']->registration_number, $csv);
+            $this->assertStringNotContainsString($student8->registration_number, $csv);
+            $this->assertStringNotContainsString($student8->first_name, $csv);
+        }
+    }
+
+    public function test_regional_reporting_analytics_qa_seeder_is_idempotent_and_populates_real_analytics(): void
+    {
+        $schoolA = $this->createAttendanceScenario();
+        $schoolB = $this->createAttendanceScenario();
+        $schoolB['school']->forceFill(['region_id' => $schoolA['school']->region_id])->save();
+        $officer = $this->createOfficer($schoolA['school']->region);
+        $termA = $this->termFor($schoolA);
+        $termB = $this->termFor($schoolB);
+        $this->publishedAssessment($schoolA, $termA, 16);
+
+        $seeder = new RegionalReportingAnalyticsQaSeeder;
+        $seeder->run();
+
+        $periodCount = RegionalReportingPeriod::query()->where('region_id', $schoolA['school']->region_id)->count();
+        $subjectCount = RegionalSubject::query()->where('region_id', $schoolA['school']->region_id)->count();
+        $termMapCount = SchoolTermReportingPeriod::query()->where('region_id', $schoolA['school']->region_id)->count();
+        $this->assertGreaterThanOrEqual(1, $periodCount);
+        $this->assertGreaterThanOrEqual(2, $subjectCount);
+        $this->assertSame(2, $termMapCount);
+
+        // Second run must be 100% non-destructive and duplicate-free
+        $seeder->run();
+        $this->assertSame($periodCount, RegionalReportingPeriod::query()->where('region_id', $schoolA['school']->region_id)->count());
+        $this->assertSame($subjectCount, RegionalSubject::query()->where('region_id', $schoolA['school']->region_id)->count());
+        $this->assertSame($termMapCount, SchoolTermReportingPeriod::query()->where('region_id', $schoolA['school']->region_id)->count());
+
+        $periodId = (int) $this->actingAs($officer, 'sanctum')
+            ->getJson('/api/regional-reporting/periods')
+            ->assertOk()
+            ->json('data.periods.0.id');
+
+        $this->actingAs($officer, 'sanctum')
+            ->getJson("/api/regional-reporting/periods/{$periodId}/summary")
+            ->assertOk()
+            ->assertJsonPath('data.enrollment.total', 2)
+            ->assertJsonPath('data.coverage.schools_with_published_results', 2);
+
+        $attResp = $this->actingAs($officer, 'sanctum')
+            ->getJson("/api/regional-reporting/periods/{$periodId}/attendance-summary")
+            ->assertOk();
+        $this->assertGreaterThanOrEqual(1, $attResp->json('data.totals.approved_session_count'));
+        $this->assertGreaterThanOrEqual(1, $attResp->json('data.totals.attendance_record_count'));
+        $this->assertNotEmpty($attResp->json('data.by_grade'));
+
+        $this->assertNotNull($termB->id);
     }
 
     /** @param array<string, mixed> $scenario */

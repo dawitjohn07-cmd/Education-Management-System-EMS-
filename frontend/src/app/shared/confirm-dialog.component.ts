@@ -12,6 +12,7 @@ export interface ConfirmDialogState {
   noteLabel?: string;
   notePlaceholder?: string;
   noteRequired?: boolean;
+  fallbackFocusSelector?: string;
 }
 
 @Component({
@@ -26,7 +27,8 @@ export interface ConfirmDialogState {
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="ems-confirm-dialog-title"
-          aria-describedby="ems-confirm-dialog-message">
+          aria-describedby="ems-confirm-dialog-message"
+          (keydown)="onDialogKeydown($event)">
           @if (dialog.eyebrow) {
             <p class="eyebrow">{{ dialog.eyebrow }}</p>
           }
@@ -41,14 +43,14 @@ export interface ConfirmDialogState {
                 rows="3"
                 maxlength="2000"
                 [(ngModel)]="noteValue"
-                (ngModelChange)="validationError = null"
+                (ngModelChange)="onNoteChange()"
                 [placeholder]="dialog.notePlaceholder || ''"
                 [required]="!!dialog.noteRequired"></textarea>
             </label>
           }
 
-          @if (validationError) {
-            <div class="notice error" role="alert">{{ validationError }}</div>
+          @if (validationError || error) {
+            <div class="notice error" role="alert">{{ validationError || error }}</div>
           }
 
           <div class="dialog-actions">
@@ -70,11 +72,21 @@ export interface ConfirmDialogState {
 })
 export class ConfirmDialogComponent {
   private currentDialog: ConfirmDialogState | null = null;
+  private lastTrigger: HTMLElement | null = null;
 
   @Input() set dialog(value: ConfirmDialogState | null) {
+    const wasOpen = this.currentDialog !== null;
+    const previousFallback = this.currentDialog?.fallbackFocusSelector ?? null;
     this.currentDialog = value;
     this.noteValue = '';
     this.validationError = null;
+
+    if (!wasOpen && value !== null && typeof document !== 'undefined') {
+      this.lastTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      this.focusInitialControl();
+    } else if (wasOpen && value === null) {
+      this.restoreTriggerFocus(previousFallback);
+    }
   }
 
   get dialog(): ConfirmDialogState | null {
@@ -82,8 +94,10 @@ export class ConfirmDialogComponent {
   }
 
   @Input() busy = false;
+  @Input() error: string | null = null;
   @Output() readonly confirmed = new EventEmitter<string | null>();
   @Output() readonly cancelled = new EventEmitter<void>();
+  @Output() readonly noteChanged = new EventEmitter<void>();
 
   noteValue = '';
   validationError: string | null = null;
@@ -101,6 +115,32 @@ export class ConfirmDialogComponent {
     }
   }
 
+  onDialogKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Tab') return;
+    const dialogEl = event.currentTarget as HTMLElement | null;
+    if (!dialogEl) return;
+    const focusables = Array.from(
+      dialogEl.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => el.offsetParent !== null || el.getClientRects().length > 0);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  }
+
+  onNoteChange(): void {
+    this.validationError = null;
+    this.noteChanged.emit();
+  }
+
   onCancel(): void {
     this.validationError = null;
     this.cancelled.emit();
@@ -115,5 +155,28 @@ export class ConfirmDialogComponent {
     }
     this.validationError = null;
     this.confirmed.emit(this.currentDialog.showNote ? (trimmed || null) : null);
+  }
+
+  private focusInitialControl(): void {
+    setTimeout(() => {
+      if (!this.currentDialog || typeof document === 'undefined') return;
+      const target = document.querySelector<HTMLElement>(
+        '.confirmation-dialog textarea[name="confirmDialogNote"], .confirmation-dialog .dialog-actions button:not([disabled])',
+      );
+      target?.focus({ preventScroll: true });
+    }, 0);
+  }
+
+  private restoreTriggerFocus(fallbackSelector: string | null): void {
+    const trigger = this.lastTrigger;
+    this.lastTrigger = null;
+    if (typeof document === 'undefined') return;
+    setTimeout(() => {
+      if (trigger?.isConnected) {
+        trigger.focus({ preventScroll: true });
+      } else if (fallbackSelector) {
+        document.querySelector<HTMLElement>(fallbackSelector)?.focus({ preventScroll: true });
+      }
+    }, 0);
   }
 }

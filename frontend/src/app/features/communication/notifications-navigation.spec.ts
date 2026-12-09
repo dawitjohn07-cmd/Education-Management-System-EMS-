@@ -40,8 +40,8 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     vi.restoreAllMocks();
   });
 
-  it('shows Messages and Notifications with red unread badges for all authorized roles and hides them for System Admin', async () => {
-    const authorizedRoles = ['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'];
+  it('shows Messages and Notifications with red unread badges for all authorized roles and hides Announcements for Education Officer and System Admin', async () => {
+    const authorizedRoles = ['teacher', 'record_officer', 'director', 'student', 'parent'];
 
     for (const role of authorizedRoles) {
       TestBed.resetTestingModule();
@@ -102,6 +102,50 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
 
       httpMock.verify();
     }
+
+    // Education Officer keeps Messages and Notifications (with badges) while Announcements link and route access are blocked
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [App, AnnouncementsWorkspaceComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter(routes),
+        { provide: AuthService, useValue: authForRole('education_officer') },
+      ],
+    }).compileComponents();
+
+    const eoRouter = TestBed.inject(Router);
+    const eoHttpMock = TestBed.inject(HttpTestingController);
+    const eoFixture = TestBed.createComponent(App);
+    eoFixture.detectChanges();
+
+    eoHttpMock.expectOne(`${environment.apiUrl}/communication/unread-counts`).flush({ data: { unread_messages: 2, unread_notifications: 1 } });
+    eoFixture.detectChanges();
+
+    const eoHrefs = Array.from(eoFixture.nativeElement.querySelectorAll('.drawer-link') as NodeListOf<HTMLAnchorElement>)
+      .map((a) => a.getAttribute('href'));
+    expect(eoHrefs).toContain('/communication');
+    expect(eoHrefs).toContain('/notifications');
+    expect(eoHrefs).not.toContain('/announcements');
+
+    const announcementsRoute = routes.find((r) => r.path === 'announcements');
+    const eoAnnResult = await firstValueFrom(
+      TestBed.runInInjectionContext(() =>
+        roleGuard(
+          { data: announcementsRoute?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+          { url: '/announcements' } as RouterStateSnapshot,
+        ),
+      ) as Observable<boolean | UrlTree>,
+    );
+    expect(eoAnnResult).toBeInstanceOf(UrlTree);
+    expect(eoRouter.serializeUrl(eoAnnResult as UrlTree)).toBe('/workspace');
+
+    const eoAnnFixture = TestBed.createComponent(AnnouncementsWorkspaceComponent);
+    eoAnnFixture.detectChanges();
+    eoHttpMock.expectNone(`${environment.apiUrl}/communication/announcements`);
+    expect(eoAnnFixture.nativeElement.textContent).toContain('Announcements are not available for the Education Officer role.');
+    eoHttpMock.verify();
 
     // System Admin has neither Messages nor Notifications in sidebar or via route guard
     TestBed.resetTestingModule();
@@ -297,6 +341,66 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     expect(api.unreadNotificationsCount()).toBe(0);
 
     httpMock.verify();
+
+    // Education Officer hides Source filter while preserving Status filter and list behavior; Teacher retains Source filter
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [NotificationsWorkspaceComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: AuthService, useValue: authForRole('education_officer') },
+      ],
+    }).compileComponents();
+
+    const eoHttp = TestBed.inject(HttpTestingController);
+    const eoFixture = TestBed.createComponent(NotificationsWorkspaceComponent);
+    eoFixture.detectChanges();
+    eoHttp.expectOne(`${environment.apiUrl}/notifications`).flush({
+      data: {
+        data: [
+          {
+            id: 'eo-1',
+            source: 'message',
+            source_label: 'Message',
+            sender_name: 'Dave',
+            data: { message: 'Regional check-in' },
+            read_at: null,
+            created_at: '2026-12-09T09:00:00Z',
+          },
+        ],
+      },
+      unread_count: 1,
+    });
+    eoFixture.detectChanges();
+
+    expect(eoFixture.nativeElement.querySelector('select[name="notificationSource"]')).toBeNull();
+    const statusSelect = eoFixture.nativeElement.querySelector('select[name="notificationStatus"]') as HTMLSelectElement | null;
+    expect(statusSelect).not.toBeNull();
+    expect(eoFixture.nativeElement.textContent).toContain('Regional check-in');
+
+    eoFixture.componentInstance.statusFilter = 'unread';
+    eoFixture.componentInstance.refresh();
+    eoHttp.expectOne(`${environment.apiUrl}/notifications?unread_only=1`).flush({ data: { data: [] }, unread_count: 0 });
+    eoHttp.verify();
+
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [NotificationsWorkspaceComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: AuthService, useValue: authForRole('teacher') },
+      ],
+    }).compileComponents();
+
+    const teacherHttp = TestBed.inject(HttpTestingController);
+    const teacherFixture = TestBed.createComponent(NotificationsWorkspaceComponent);
+    teacherFixture.detectChanges();
+    teacherHttp.expectOne(`${environment.apiUrl}/notifications`).flush({ data: { data: [] }, unread_count: 0 });
+    expect(teacherFixture.nativeElement.querySelector('select[name="notificationSource"]')).not.toBeNull();
+    expect(teacherFixture.nativeElement.querySelector('select[name="notificationStatus"]')).not.toBeNull();
+    teacherHttp.verify();
   });
 
   it('allows Student and multi-school Parent to compose messages to the relevant school Director and lets Director reply', async () => {
@@ -678,8 +782,8 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
   });
 
   it('provides a dedicated Announcements page with loading/empty/error states and role-based publishing', async () => {
-    // 1. Reader roles (teacher, student, parent, education_officer) see announcements with accessible badges and NO publish form
-    for (const readerRole of ['teacher', 'student', 'parent', 'education_officer']) {
+    // 1. Authorized reader roles (teacher, student, parent) see announcements with accessible badges and NO publish form
+    for (const readerRole of ['teacher', 'student', 'parent']) {
       TestBed.resetTestingModule();
       await TestBed.configureTestingModule({
         imports: [AnnouncementsWorkspaceComponent],
@@ -813,5 +917,122 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
       expect(fixture.nativeElement.textContent).toContain('Parent Teacher Conference');
       httpMock.verify();
     }
+  });
+
+  it('allows Education Officer to start a conversation with an authorized Director and lets the Director reply cleanly', async () => {
+    await TestBed.configureTestingModule({
+      imports: [CommunicationWorkspaceComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: AuthService, useValue: authForRole('education_officer') },
+        { provide: AssessmentApiService, useValue: {} },
+        { provide: StudentApiService, useValue: {} },
+      ],
+    }).compileComponents();
+
+    const httpMock = TestBed.inject(HttpTestingController);
+    const eoFixture = TestBed.createComponent(CommunicationWorkspaceComponent);
+    eoFixture.detectChanges();
+
+    httpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({ data: [], total: 0, unread_count: 0 });
+    httpMock.expectOne(`${environment.apiUrl}/communication/recipients`).flush({
+      data: [{ id: 301, name: 'Dave', role: 'director', school_id: 5, school_name: 'Menelik' }],
+    });
+    eoFixture.detectChanges();
+
+    expect(eoFixture.nativeElement.textContent).toContain('Dave · Director (Menelik)');
+    eoFixture.componentInstance.selectOversightRecipient('5:301');
+    eoFixture.componentInstance.messageBody = 'Please confirm Term 1 mapping.';
+    eoFixture.componentInstance.sendMessage();
+
+    const sendReq = httpMock.expectOne(`${environment.apiUrl}/communication/messages`);
+    expect(sendReq.request.method).toBe('POST');
+    expect(sendReq.request.body).toEqual({
+      school_id: 5,
+      recipient_id: 301,
+      body: 'Please confirm Term 1 mapping.',
+    });
+    const createdMsg = {
+      id: 951,
+      school_id: 5,
+      student_id: null,
+      body: 'Please confirm Term 1 mapping.',
+      read_at: null,
+      created_at: '2026-12-09T10:00:00Z',
+      school: { id: 5, name: 'Menelik' },
+      sender: { id: 77, name: 'education_officer User' },
+      recipient: { id: 301, name: 'Dave' },
+      student: null,
+    };
+    sendReq.flush({ data: createdMsg });
+    httpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({ data: [createdMsg], total: 1, unread_count: 0 });
+    eoFixture.detectChanges();
+    expect(eoFixture.nativeElement.textContent).toContain('Dave');
+    expect(eoFixture.nativeElement.textContent).toContain('Regional oversight');
+    httpMock.verify();
+
+    // Director sees the Education Officer oversight thread and replies on the same thread without student_id
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [CommunicationWorkspaceComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: signal({
+              id: 301,
+              name: 'Dave',
+              email: 'director@ems.test',
+              email_verified: true,
+              must_change_password: false,
+              roles: ['director'],
+              schools: [{ id: 5, name: 'Menelik' }],
+            }),
+          },
+        },
+        { provide: AssessmentApiService, useValue: {} },
+        { provide: StudentApiService, useValue: { list: vi.fn(() => of({ data: [], meta: { total: 0 } })) } },
+      ],
+    }).compileComponents();
+
+    const dirHttpMock = TestBed.inject(HttpTestingController);
+    const dirFixture = TestBed.createComponent(CommunicationWorkspaceComponent);
+    dirFixture.detectChanges();
+
+    dirHttpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({ data: [createdMsg], total: 1, unread_count: 1 });
+    dirFixture.detectChanges();
+
+    const threadRow = dirFixture.nativeElement.querySelector('.conversation-row') as HTMLButtonElement | null;
+    expect(threadRow?.textContent).toContain('education_officer User');
+    expect(threadRow?.textContent).toContain('1 unread');
+    threadRow?.click();
+    dirFixture.detectChanges();
+
+    const modal = dirFixture.nativeElement.querySelector('#chat-thread-modal') as HTMLElement | null;
+    expect(modal?.textContent).toContain('Regional oversight');
+    dirFixture.componentInstance.replyBody.set('Term 1 mapping is complete.');
+    dirFixture.componentInstance.sendThreadReply(dirFixture.componentInstance.activeConversation()!);
+
+    const replyReq = dirHttpMock.expectOne(`${environment.apiUrl}/communication/messages`);
+    expect(replyReq.request.method).toBe('POST');
+    expect(replyReq.request.body).toEqual({
+      school_id: 5,
+      recipient_id: 77,
+      body: 'Term 1 mapping is complete.',
+    });
+    replyReq.flush({
+      data: {
+        ...createdMsg,
+        id: 952,
+        sender: { id: 301, name: 'Dave' },
+        recipient: { id: 77, name: 'education_officer User' },
+        body: 'Term 1 mapping is complete.',
+      },
+    });
+    dirHttpMock.expectOne(`${environment.apiUrl}/communication/messages`).flush({ data: [createdMsg], total: 1, unread_count: 1 });
+    dirHttpMock.verify();
   });
 });

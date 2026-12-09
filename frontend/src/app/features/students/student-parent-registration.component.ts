@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, HostListener, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import {
@@ -26,7 +26,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
       </header>
 
       @if (pendingParentDelete(); as account) {
-        <div class="dialog-backdrop">
+        <div class="dialog-backdrop" (click)="$event.target === $event.currentTarget && !parentSaving() && cancelParentDelete()">
           <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="parent-delete-title" aria-describedby="parent-delete-description">
             <p class="eyebrow">Confirm deletion</p>
             <h2 id="parent-delete-title">Delete {{ account.first_name }} {{ account.last_name }}?</h2>
@@ -134,7 +134,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
                 <td>{{ account.email }}</td>
                 <td>{{ parentStudentSummary(account) }}</td>
                 <td><span class="badge" [attr.data-tone]="account.is_active ? 'ok' : 'bad'">{{ account.is_active ? 'Active' : 'Inactive' }}</span></td>
-                <td><div class="table-actions"><button type="button" class="secondary" (click)="editParent(account)">Edit</button><button type="button" class="secondary" (click)="startLinkingStudent(account)" [disabled]="parentSaving() || !account.is_active">Link student</button><button type="button" class="danger" (click)="deleteParent(account)" [disabled]="parentSaving()">Delete</button></div></td>
+                <td><div class="table-actions"><button type="button" class="secondary" (click)="editParent(account)">Edit</button><button type="button" class="secondary" (click)="startLinkingStudent(account)" [disabled]="parentSaving() || !account.is_active">Link student</button><button type="button" class="danger" (click)="deleteParent(account, $event.currentTarget)" [disabled]="parentSaving()">Delete</button></div></td>
               </tr>
               @if (linkingStudentToParent()?.id === account.id) {
                 <tr class="parent-link-row">
@@ -414,16 +414,43 @@ export class StudentParentRegistrationComponent implements OnInit {
     });
   }
 
-  deleteParent(account: ManagedParentAccount): void {
+  private lastParentDeleteTrigger: HTMLElement | null = null;
+
+  @HostListener('document:keydown.escape')
+  handleEscape(): void {
+    if (this.pendingParentDelete() && !this.parentSaving()) {
+      this.cancelParentDelete();
+    }
+  }
+
+  deleteParent(account: ManagedParentAccount, trigger?: EventTarget | null): void {
+    this.lastParentDeleteTrigger = trigger instanceof HTMLElement
+      ? trigger
+      : (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
     this.pendingParentDelete.set(account);
     this.parentDeleteChoice = '';
     this.parentManagementError.set(null);
     this.parentManagementNotice.set(null);
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        document.querySelector<HTMLElement>('select[name="parent_delete_confirmation"]')?.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
   cancelParentDelete(): void {
+    const wasOpen = this.pendingParentDelete() !== null;
     this.pendingParentDelete.set(null);
     this.parentDeleteChoice = '';
+    if (wasOpen && typeof document !== 'undefined') {
+      const trigger = this.lastParentDeleteTrigger;
+      this.lastParentDeleteTrigger = null;
+      setTimeout(() => {
+        if (trigger?.isConnected) {
+          trigger.focus({ preventScroll: true });
+        }
+      }, 0);
+    }
   }
 
   confirmParentDelete(): void {

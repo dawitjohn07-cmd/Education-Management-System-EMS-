@@ -357,7 +357,10 @@ class TimetableAndStudentScopeVisibilityTest extends TestCase
             'ends_at' => '09:00',
         ])->assertUnprocessable()
             ->assertJsonValidationErrors(['starts_at'])
-            ->assertJsonPath('errors.starts_at.0', fn (string $msg): bool => str_contains($msg, 'this section already has '.$firstClassSubject->subject->name));
+            ->assertJsonPath('errors.starts_at.0', fn (string $msg): bool => str_contains($msg, $scenario['section']->name)
+                && str_contains($msg, $firstClassSubject->subject->name)
+                && str_contains($msg, 'Monday')
+                && str_contains($msg, '08:00–08:45'));
 
         // Non-overlapping adjacent slot Mon 08:45-09:30 (Period 2) MUST succeed
         $this->actingAs($recordOfficer, 'sanctum')->postJson('/api/timetables', [

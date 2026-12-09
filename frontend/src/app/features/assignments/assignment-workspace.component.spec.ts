@@ -1,7 +1,7 @@
-import { HttpEvent, HttpEventType, HttpResponse } from '@angular/common/http';
+import { HttpErrorResponse, HttpEvent, HttpEventType, HttpResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of, Subject } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../core/auth/auth.service';
 import { AssessmentApiService } from '../assessments/assessment-api.service';
@@ -152,15 +152,39 @@ describe('AssignmentWorkspaceComponent (File submission & teacher retrieval)', (
     fixture.detectChanges();
     const root = fixture.nativeElement as HTMLElement;
 
-    expect(root.textContent).toContain('lab-report.pdf');
-    const downloadBtn = Array.from(root.querySelectorAll('button')).find((b) => b.textContent?.includes('Download attachment'));
+    // Compact submission card shows student name, ID, and status before opening detail modal
+    const cardBtn = root.querySelector('#submission-card-99') as HTMLButtonElement | null;
+    expect(cardBtn).not.toBeNull();
+    expect(cardBtn?.textContent).toContain('QA Student');
+    expect(cardBtn?.textContent).toContain('QA/9001/19');
+    expect(cardBtn?.classList.contains('is-late')).toBe(false);
+    expect(root.querySelector('#submission-detail-modal')).toBeNull();
+
+    // Clicking the student card opens the submission detail modal with Open & Download actions
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue({} as Window);
+    cardBtn?.click();
+    fixture.detectChanges();
+
+    const modal = root.querySelector('#submission-detail-modal') as HTMLElement | null;
+    expect(modal).not.toBeNull();
+    expect(modal?.textContent).toContain('lab-report.pdf');
+
+    const openBtn = Array.from(modal?.querySelectorAll('button') ?? []).find((b) => b.textContent?.trim() === 'Open');
+    const downloadBtn = Array.from(modal?.querySelectorAll('button') ?? []).find((b) => b.textContent?.trim() === 'Download');
+    expect(openBtn).toBeDefined();
     expect(downloadBtn).toBeDefined();
+
+    openBtn?.click();
+    fixture.detectChanges();
+    expect(api.downloadAttachment).toHaveBeenCalledWith(assignment.id, submissionView.id, 'inline');
+    expect(openSpy).toHaveBeenCalledTimes(1);
 
     downloadBtn?.click();
     fixture.detectChanges();
     expect(api.downloadAttachment).toHaveBeenCalledWith(assignment.id, submissionView.id);
     expect(anchorClickSpy).toHaveBeenCalledTimes(1);
 
+    openSpy.mockRestore();
     anchorClickSpy.mockRestore();
     createUrlSpy.mockRestore();
     revokeUrlSpy.mockRestore();
@@ -376,24 +400,39 @@ describe('AssignmentWorkspaceComponent (File submission & teacher retrieval)', (
 
     teacherFixture.componentInstance.loadSubmissions(publishedAssignment);
     teacherFixture.detectChanges();
-    expect(teacherRoot.textContent).toContain('My pseudocode solution');
+    (teacherRoot.querySelector('#submission-card-99') as HTMLButtonElement | null)?.click();
+    teacherFixture.detectChanges();
 
-    // Empty or out-of-range score shows validation error without calling API
+    const modal = teacherRoot.querySelector('#submission-detail-modal') as HTMLElement | null;
+    expect(modal).not.toBeNull();
+    expect(modal?.textContent).toContain('My pseudocode solution');
+
+    // Empty or out-of-range score shows validation error inside modal without calling API
     teacherFixture.componentInstance.grades[99] = { score: 25, feedback: '' };
     teacherFixture.componentInstance.grade(publishedAssignment, submittedView);
     teacherFixture.detectChanges();
     expect(teacherApi.grade).not.toHaveBeenCalled();
-    expect(teacherRoot.textContent).toContain('Score cannot exceed maximum 20.00.');
+    expect(modal?.textContent).toContain('Score cannot exceed maximum 20.00.');
 
-    // Valid grade saves, preserves success notice after refreshing submissions, and refreshes list
+    // API failure keeps submission modal open and shows server error
+    teacherApi.grade.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 422, error: { message: 'Grading period closed.' } })) as never);
+    teacherFixture.componentInstance.grades[99] = { score: 18.5, feedback: 'Clear pseudocode and boundary check.' };
+    teacherFixture.componentInstance.grade(publishedAssignment, submittedView);
+    teacherFixture.detectChanges();
+    expect(teacherFixture.nativeElement.querySelector('#submission-detail-modal')).not.toBeNull();
+    expect(modal?.textContent).toContain('Grading period closed.');
+
+    // Valid grade saves, closes submission detail modal, preserves success notice after refreshing submissions, and returns focus
     teacherFixture.componentInstance.grades[99] = { score: 18.5, feedback: 'Clear pseudocode and boundary check.' };
     teacherFixture.componentInstance.grade(publishedAssignment, submittedView);
     teacherFixture.detectChanges();
 
     expect(teacherApi.grade).toHaveBeenCalledWith(42, 99, 18.5, 'Clear pseudocode and boundary check.');
     expect(teacherApi.submissions).toHaveBeenCalledTimes(2);
+    expect(teacherRoot.querySelector('#submission-detail-modal')).toBeNull();
     expect(teacherFixture.componentInstance.gradingNotice()).toContain('Grade and feedback saved for QA Student.');
     expect(teacherRoot.textContent).toContain('Grade and feedback saved for QA Student.');
+    expect(teacherRoot.textContent).toContain('Graded · 18.50 / 20.00');
 
     // Student view displays submitted answer, grade, maximum score, and teacher feedback, and hides submit form once graded
     TestBed.resetTestingModule();
@@ -417,5 +456,113 @@ describe('AssignmentWorkspaceComponent (File submission & teacher retrieval)', (
     expect(studentText).toContain('Clear pseudocode and boundary check.');
     expect(studentText).toContain('My pseudocode solution');
     expect(studentFixture.nativeElement.querySelector('form')).toBeNull();
+  });
+
+  it('shows compact submission cards with late vs on-time badges, empty state when none submitted, and opens responsive detail modal without file actions when no file was uploaded', async () => {
+    const emptyAssignment = sampleAssignment({ id: 41, title: 'Empty Exercise', submissions: [] });
+    const deadlineAssignment = sampleAssignment({
+      id: 42,
+      due_at: '2027-12-10T12:00:00Z',
+      submissions: [],
+    });
+    const onTimeSubmission: AssignmentSubmissionView = {
+      id: 101,
+      student_enrollment_id: 601,
+      student: { id: 11, registration_number: 'UGR/1001/19', name: 'Mekdes Alemu' },
+      answer: 'Submitted cleanly before deadline.',
+      attachment: { original_name: 'mekdes-work.pdf', mime_type: 'application/pdf', size_bytes: 512 },
+      status: 'submitted',
+      submitted_at: '2027-12-10T11:30:00Z',
+      score: null,
+      feedback: null,
+      graded_at: null,
+    };
+    const lateGradedSubmission: AssignmentSubmissionView = {
+      id: 102,
+      student_enrollment_id: 602,
+      student: { id: 12, registration_number: 'UGR/1002/19', name: 'Dawit Gebre' },
+      answer: 'Finished late, written explanation only.',
+      attachment: null,
+      status: 'graded',
+      submitted_at: '2027-12-10T13:15:00Z',
+      score: '17.00',
+      feedback: 'Good work despite late submission.',
+      graded_at: '2027-12-11T08:00:00Z',
+    };
+    deadlineAssignment.submissions = [onTimeSubmission, lateGradedSubmission];
+
+    const api = {
+      index: vi.fn(() => of({ data: [emptyAssignment, deadlineAssignment], meta: { total: 2, current_page: 1, last_page: 1 } })),
+      submissions: vi.fn((assignmentId: number) =>
+        of({
+          data: assignmentId === 41 ? [] : [onTimeSubmission, lateGradedSubmission],
+          meta: { total: assignmentId === 41 ? 0 : 2, current_page: 1, last_page: 1 },
+        }),
+      ),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [AssignmentWorkspaceComponent],
+      providers: [
+        { provide: AuthService, useValue: { currentUser: signal({ id: 2, name: 'QA Teacher', email: 't@test', roles: ['teacher'] }) } },
+        { provide: AssessmentApiService, useValue: { options: vi.fn(() => of({ data: { assignments: [] } })) } },
+        { provide: AssignmentApiService, useValue: api },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(AssignmentWorkspaceComponent);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+
+    // Empty submissions assignment shows clear empty state
+    fixture.componentInstance.loadSubmissions(emptyAssignment);
+    fixture.detectChanges();
+    expect(root.textContent).toContain('No submissions have been received for this assignment yet.');
+
+    // Assignment with submissions shows compact clickable cards without creating fake empty rows
+    fixture.componentInstance.loadSubmissions(deadlineAssignment);
+    fixture.detectChanges();
+
+    const cards = Array.from(root.querySelectorAll('.submission-compact-card')) as HTMLButtonElement[];
+    expect(cards.length).toBe(2);
+
+    const onTimeCard = root.querySelector('#submission-card-101') as HTMLButtonElement;
+    expect(onTimeCard.classList.contains('is-late')).toBe(false);
+    expect(onTimeCard.textContent).toContain('Mekdes Alemu');
+    expect(onTimeCard.textContent).toContain('UGR/1001/19');
+    expect(onTimeCard.textContent).toContain('Pending review');
+    expect(onTimeCard.textContent).not.toContain('Late');
+
+    const lateCard = root.querySelector('#submission-card-102') as HTMLButtonElement;
+    expect(lateCard.classList.contains('is-late')).toBe(true);
+    expect(lateCard.textContent).toContain('Dawit Gebre');
+    expect(lateCard.textContent).toContain('UGR/1002/19');
+    expect(lateCard.textContent).toContain('Late');
+    expect(lateCard.textContent).toContain('Graded · 17.00 / 20.00');
+    expect(root.querySelector('#submission-detail-modal')).toBeNull();
+
+    // Clicking the late graded card opens modal with details, existing grade/feedback, no file actions, and clear Close button
+    lateCard.click();
+    fixture.detectChanges();
+
+    const modal = root.querySelector('#submission-detail-modal') as HTMLElement | null;
+    expect(modal).not.toBeNull();
+    expect(modal?.getAttribute('role')).toBe('dialog');
+    expect(modal?.getAttribute('aria-modal')).toBe('true');
+    expect(modal?.textContent).toContain('Dawit Gebre');
+    expect(modal?.textContent).toContain('UGR/1002/19');
+    expect(modal?.textContent).toContain('Submitted late (after deadline)');
+    expect(modal?.textContent).toContain('Finished late, written explanation only.');
+    expect(modal?.textContent).toContain('Grade: 17.00 / 20.00');
+    expect(modal?.textContent).toContain('Good work despite late submission.');
+    expect(Array.from(modal?.querySelectorAll('button') ?? []).some((b) => b.textContent?.trim() === 'Open')).toBe(false);
+    expect(Array.from(modal?.querySelectorAll('button') ?? []).some((b) => b.textContent?.trim() === 'Download')).toBe(false);
+
+    // Close button closes modal and keeps the submission list open
+    const closeBtn = modal?.querySelector('#submission-modal-close') as HTMLButtonElement | null;
+    closeBtn?.click();
+    fixture.detectChanges();
+    expect(root.querySelector('#submission-detail-modal')).toBeNull();
+    expect(root.querySelectorAll('.submission-compact-card').length).toBe(2);
   });
 });

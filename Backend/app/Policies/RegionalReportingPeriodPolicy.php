@@ -11,6 +11,12 @@ class RegionalReportingPeriodPolicy
 {
     public function viewAny(User $user): bool
     {
+        if ($user->hasRole('director')
+            && $user->hasPermissionTo('reports.view_school')
+            && $user->schools()->wherePivot('status', 'active')->exists()) {
+            return true;
+        }
+
         return $user->hasRole('education_officer')
             && $user->hasPermissionTo('reports.view_region')
             && $user->educationOfficerProfile instanceof EducationOfficer;
@@ -40,6 +46,13 @@ class RegionalReportingPeriodPolicy
 
     public function viewRegionalReport(User $user, RegionalReportingPeriod $period): bool
     {
+        if ($user->hasRole('director') && $user->hasPermissionTo('reports.view_school')) {
+            return $user->schools()
+                ->wherePivot('status', 'active')
+                ->where('schools.region_id', $period->region_id)
+                ->exists();
+        }
+
         $officer = $user->educationOfficerProfile;
 
         return $user->hasRole('education_officer')

@@ -169,4 +169,63 @@ class StudentRankingTest extends TestCase
 
         return $assessment;
     }
+
+    public function test_director_can_view_provisional_rankings_for_assigned_school_only_and_excludes_soft_deleted_students(): void
+    {
+        $scenario = $this->createAttendanceScenario();
+        $sameRegionOther = $this->createAttendanceScenario();
+        $sameRegionOther['school']->forceFill(['region_id' => $scenario['school']->region_id])->save();
+
+        $classSubject = $scenario['section']->classSubjects()->firstOrFail();
+        $assessment = $this->createPublishedAssessment($scenario, $classSubject->subject_id, 'Term 1 Assessment');
+        AssessmentMark::query()->create([
+            'assessment_id' => $assessment->id,
+            'student_enrollment_id' => $scenario['enrollment']->id,
+            'entered_by' => $scenario['teacher_user']->id,
+            'marks_obtained' => 84,
+        ]);
+
+        $deletedStudent = Student::factory()->for($scenario['school'])->create();
+        $deletedEnrollment = StudentEnrollment::factory()->for($deletedStudent)
+            ->for($scenario['academic_year'])->for($scenario['section']->schoolClass, 'schoolClass')
+            ->for($scenario['section'])->create();
+        AssessmentMark::query()->create([
+            'assessment_id' => $assessment->id,
+            'student_enrollment_id' => $deletedEnrollment->id,
+            'entered_by' => $scenario['teacher_user']->id,
+            'marks_obtained' => 95,
+        ]);
+        $deletedStudent->delete();
+
+        $director = User::factory()->create();
+        $this->assignRole($director, 'director', 'Director');
+        $director->schools()->attach($scenario['school'], ['position' => 'Director', 'status' => 'active']);
+
+        $this->actingAs($director, 'sanctum')->getJson('/api/rankings?school_id='.$scenario['school']->id
+            .'&academic_year_id='.$scenario['academic_year']->id.'&scope=section&section_id='.$scenario['section']->id)
+            ->assertOk()
+            ->assertJsonPath('policy.status', 'provisional')
+            ->assertJsonPath('policy.published_only', 'true')
+            ->assertJsonCount(1, 'ranked_students')
+            ->assertJsonPath('ranked_students.0.student_id', $scenario['student']->id)
+            ->assertJsonPath('ranked_students.0.percentage', 84)
+            ->assertJsonMissingPath('ranked_students.0.rank')
+            ->assertJsonCount(0, 'unranked_students');
+
+        // Director cannot preview rankings for another school (even in the same region)
+        $this->actingAs($director, 'sanctum')->getJson('/api/rankings?school_id='.$sameRegionOther['school']->id
+            .'&academic_year_id='.$sameRegionOther['academic_year']->id.'&scope=school')
+            ->assertForbidden();
+
+        // Teacher cannot access rankings
+        $this->actingAs($scenario['teacher_user'], 'sanctum')->getJson('/api/rankings?school_id='.$scenario['school']->id
+            .'&academic_year_id='.$scenario['academic_year']->id.'&scope=school')
+            ->assertForbidden();
+
+        // Inactive school director cannot access rankings
+        $director->schools()->updateExistingPivot($scenario['school']->id, ['status' => 'inactive']);
+        $this->actingAs($director->fresh(), 'sanctum')->getJson('/api/rankings?school_id='.$scenario['school']->id
+            .'&academic_year_id='.$scenario['academic_year']->id.'&scope=school')
+            ->assertForbidden();
+    }
 }

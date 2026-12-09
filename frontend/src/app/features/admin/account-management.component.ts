@@ -1,4 +1,4 @@
-import { Component, computed, inject, OnDestroy, signal } from '@angular/core';
+import { Component, computed, HostListener, inject, OnDestroy, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
@@ -36,7 +36,7 @@ import {
       @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="notice success" role="status">{{ notice() }}</p> }
       @if (pendingDelete(); as account) {
-        <div class="dialog-backdrop">
+        <div class="dialog-backdrop" (click)="$event.target === $event.currentTarget && !isBusy() && cancelDelete()">
           <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="account-delete-title" aria-describedby="account-delete-description">
             <p class="eyebrow">Permanent account deletion</p>
             <h2 id="account-delete-title">Delete {{ account.name }}?</h2>
@@ -47,6 +47,7 @@ import {
                 <option value="delete">Permanently delete this account and linked data</option>
               </select>
             </label>
+            @if (deleteError()) { <div class="notice error" role="alert">{{ deleteError() }}</div> }
             <div class="dialog-actions"><button class="secondary" type="button" (click)="cancelDelete()" [disabled]="isBusy()">Cancel</button><button class="danger" type="button" (click)="confirmDelete()" [disabled]="isBusy() || deleteChoice !== 'delete'">{{ loading() ? 'Deleting…' : 'Permanently delete' }}</button></div>
           </section>
         </div>
@@ -90,7 +91,7 @@ import {
         </div>
       </section>
 
-      <section class="panel staff-accounts-panel">
+      <section class="panel staff-accounts-panel" id="staff-accounts-panel" tabindex="-1">
         <div class="panel-heading">
           <div>
             <h2>Staff accounts <small>{{ accounts().length }}</small></h2>
@@ -109,7 +110,7 @@ import {
         }
         @if (accounts().length > 0) {
           <div class="table-wrap staff-accounts-table-wrap"><table class="staff-accounts-table"><colgroup><col class="col-name"><col class="col-email"><col class="col-role"><col class="col-scope"><col class="col-status"><col class="col-signin"><col class="col-actions"></colgroup><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>Status</th><th>First sign-in</th><th>Action</th></tr></thead><tbody>
-            @for (account of accounts(); track account.id) { <tr><td data-label="Name">{{ account.name }}</td><td data-label="Email">{{ account.email }}</td><td data-label="Role">{{ formatRoles(account.roles) }}</td><td data-label="Scope">{{ scopeLabel(account.scope, account.roles[0]) }}</td><td data-label="Status"><span class="badge" [attr.data-tone]="account.is_active ? 'ok' : 'bad'">{{ account.is_active ? 'Active' : 'Inactive' }}</span></td><td data-label="First sign-in"><span class="badge" [attr.data-tone]="account.must_change_password ? 'warn' : 'ok'">{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</span></td><td data-label="Action">@if (account.id !== currentUserId()) { <div class="table-actions"><button type="button" class="secondary" (click)="edit(account)">Change access</button><button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button><button type="button" class="danger" (click)="deleteAccount(account)" [disabled]="isBusy()">Delete</button></div> } @else { <span>You</span> }</td></tr> }
+            @for (account of accounts(); track account.id) { <tr><td data-label="Name">{{ account.name }}</td><td data-label="Email">{{ account.email }}</td><td data-label="Role">{{ formatRoles(account.roles) }}</td><td data-label="Scope">{{ scopeLabel(account.scope, account.roles[0]) }}</td><td data-label="Status"><span class="badge" [attr.data-tone]="account.is_active ? 'ok' : 'bad'">{{ account.is_active ? 'Active' : 'Inactive' }}</span></td><td data-label="First sign-in"><span class="badge" [attr.data-tone]="account.must_change_password ? 'warn' : 'ok'">{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</span></td><td data-label="Action">@if (account.id !== currentUserId()) { <div class="table-actions"><button type="button" class="secondary" (click)="edit(account)">Change access</button><button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button><button type="button" class="danger" (click)="deleteAccount(account, $event.currentTarget)" [disabled]="isBusy()">Delete</button></div> } @else { <span>You</span> }</td></tr> }
           </tbody></table></div>
         }
       </section>
@@ -145,7 +146,9 @@ export class AccountManagementComponent implements OnDestroy {
   readonly options = signal<AccountOptions | null>(null);
   readonly accounts = signal<ManagedAccount[]>([]);
   readonly selected = signal<ManagedAccount | null>(null);
+  private lastDeleteTrigger: HTMLElement | null = null;
   readonly pendingDelete = signal<ManagedAccount | null>(null);
+  readonly deleteError = signal<string | null>(null);
   readonly schoolFilter = signal<number | null>(null);
   readonly roleFilter = signal<StaffRole | ''>('');
   readonly searchFilter = signal('');
@@ -287,30 +290,62 @@ export class AccountManagementComponent implements OnDestroy {
     });
   }
 
-  deleteAccount(account: ManagedAccount): void {
+  @HostListener('document:keydown.escape')
+  handleEscape(): void {
+    if (this.pendingDelete() && !this.isBusy()) {
+      this.cancelDelete();
+    }
+  }
+
+  deleteAccount(account: ManagedAccount, trigger?: EventTarget | null): void {
+    this.lastDeleteTrigger = trigger instanceof HTMLElement
+      ? trigger
+      : (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
     this.pendingDelete.set(account);
     this.deleteChoice = '';
+    this.deleteError.set(null);
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        document.querySelector<HTMLElement>('select[name="account_delete_confirmation"]')?.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
   cancelDelete(): void {
+    const wasOpen = this.pendingDelete() !== null;
     this.pendingDelete.set(null);
     this.deleteChoice = '';
+    this.deleteError.set(null);
+    if (wasOpen && typeof document !== 'undefined') {
+      const trigger = this.lastDeleteTrigger;
+      this.lastDeleteTrigger = null;
+      setTimeout(() => {
+        if (trigger?.isConnected) {
+          trigger.focus({ preventScroll: true });
+        } else {
+          document.getElementById('staff-accounts-panel')?.focus({ preventScroll: true });
+        }
+      }, 0);
+    }
   }
 
   confirmDelete(): void {
     const account = this.pendingDelete();
     if (!account || this.deleteChoice !== 'delete') return;
     this.loading.set(true);
+    this.deleteError.set(null);
     this.error.set(null);
     this.notice.set(null);
     this.api.deleteAccount(account.id).subscribe({
       next: (response) => {
         this.notice.set(response.message);
-        this.pendingDelete.set(null);
-        this.deleteChoice = '';
+        this.cancelDelete();
         this.refresh();
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        this.loading.set(false);
+        this.deleteError.set(extractAccountErrorMessage(error));
+      },
     });
   }
 

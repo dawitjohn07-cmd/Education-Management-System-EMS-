@@ -62,7 +62,7 @@ export const routes: Routes = [
   {
     path: 'assessments',
     canActivate: [authenticatedGuard, roleGuard],
-    data: { roles: ['teacher', 'director', 'record_officer', 'education_officer', 'student', 'parent'] },
+    data: { roles: ['teacher', 'director', 'record_officer', 'student', 'parent'] },
     loadComponent: () => import('./features/assessments/assessment-workspace.component').then((module) => module.AssessmentWorkspaceComponent),
   },
   {
@@ -104,13 +104,13 @@ export const routes: Routes = [
   {
     path: 'attendance',
     canActivate: [authenticatedGuard, roleGuard],
-    data: { roles: ['teacher', 'director', 'education_officer', 'student', 'parent'] },
+    data: { roles: ['teacher', 'director', 'student', 'parent'] },
     loadComponent: () => import('./features/attendance/attendance-workspace.component').then((module) => module.AttendanceWorkspaceComponent),
   },
   {
     path: 'timetable',
     canActivate: [authenticatedGuard, roleGuard],
-    data: { roles: ['teacher', 'record_officer', 'director', 'education_officer', 'student', 'parent'] },
+    data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent'] },
     loadComponent: () => import('./features/timetables/timetable-workspace.component').then((module) => module.TimetableWorkspaceComponent),
   },
   {
@@ -140,7 +140,7 @@ export const routes: Routes = [
   {
     path: 'announcements',
     canActivate: [authenticatedGuard, roleGuard],
-    data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] },
+    data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent'] },
     loadComponent: () => import('./features/communication/announcements-workspace.component').then((module) => module.AnnouncementsWorkspaceComponent),
   },
   {

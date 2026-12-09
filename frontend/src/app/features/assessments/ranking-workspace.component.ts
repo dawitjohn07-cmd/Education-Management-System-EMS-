@@ -17,12 +17,12 @@ import { RankingApiService, RankingResponse, RankingScope } from './ranking-api.
       <section class="panel filters">
         @if (isRecordOfficer() || schools().length === 1) { <p class="school-scope-label">Assigned school: <strong>{{ schools()[0]?.name ?? 'Not assigned' }}</strong></p> } @else { <label>School<select name="school" [(ngModel)]="schoolId" (ngModelChange)="schoolChanged()"><option [ngValue]="null">Choose school</option>@for (school of schools(); track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
         @if (options(); as setup) {
-          <label>Academic year<select name="year" [(ngModel)]="yearId" (ngModelChange)="yearChanged()"><option [ngValue]="null">Choose year</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}</option> }</select></label>
+          <label>Academic year<select name="year" [(ngModel)]="yearId" (ngModelChange)="yearChanged()"><option [ngValue]="null">Choose year</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }</select></label>
           <label>Scope<select name="scope" [(ngModel)]="scope" (ngModelChange)="scopeChanged()"><option value="section">Section</option><option value="class">Class</option><option value="grade_level">Grade level</option><option value="school">Whole school</option></select></label>
-          @if (scope === 'section') { <label>Section<select name="section" [(ngModel)]="sectionId" (ngModelChange)="load()"><option [ngValue]="null">Choose section</option>@for (section of sectionOptions(setup); track section.id) { <option [ngValue]="section.id">{{ className(setup, section.school_class_id) }} · {{ section.name }}</option> }</select></label> }
-          @if (scope === 'class') { <label>Class<select name="class" [(ngModel)]="classId" (ngModelChange)="load()"><option [ngValue]="null">Choose class</option>@for (item of setup.classes; track item.id) { @if (item.academic_year_id === yearId) { <option [ngValue]="item.id">{{ item.grade_level.name }} · {{ item.name }}</option> } }</select></label> }
-          @if (scope === 'grade_level') { <label>Grade level<select name="grade" [(ngModel)]="gradeId" (ngModelChange)="load()"><option [ngValue]="null">Choose grade</option>@for (grade of setup.grade_levels; track grade.id) { <option [ngValue]="grade.id">{{ grade.name }}</option> }</select></label> }
-          <label>Term<select name="term" [(ngModel)]="termId" (ngModelChange)="load()"><option [ngValue]="null">All terms</option>@for (term of selectedYear(setup)?.terms ?? []; track term.id) { <option [ngValue]="term.id">{{ term.name }}</option> }</select></label>
+          @if (scope === 'section') { <label>Section<select name="section" [(ngModel)]="sectionId" (ngModelChange)="load()" [disabled]="!yearId"><option [ngValue]="null">Choose section</option>@for (section of sectionOptions(setup); track section.id) { <option [ngValue]="section.id">{{ className(setup, section.school_class_id) }} · {{ section.name }}</option> }</select></label> }
+          @if (scope === 'class') { <label>Class<select name="class" [(ngModel)]="classId" (ngModelChange)="load()" [disabled]="!yearId"><option [ngValue]="null">Choose class</option>@for (item of setup.classes; track item.id) { @if (item.academic_year_id === yearId) { <option [ngValue]="item.id">{{ item.grade_level.name }} · {{ item.name }}</option> } }</select></label> }
+          @if (scope === 'grade_level') { <label>Grade level<select name="grade" [(ngModel)]="gradeId" (ngModelChange)="load()" [disabled]="!yearId"><option [ngValue]="null">Choose grade</option>@for (grade of setup.grade_levels; track grade.id) { <option [ngValue]="grade.id">{{ grade.name }}</option> }</select></label> }
+          <label>Term<select name="term" [(ngModel)]="termId" (ngModelChange)="load()" [disabled]="!yearId"><option [ngValue]="null">All terms</option>@for (term of selectedYear(setup)?.terms ?? []; track term.id) { <option [ngValue]="term.id">{{ term.name }}</option> }</select></label>
         }
       </section>
       @if (busy()) { <p role="status">Loading published results…</p> }
@@ -100,6 +100,7 @@ export class RankingWorkspaceComponent {
 
   private fail(error: unknown): void {
     this.busy.set(false);
+    this.result.set(null);
     const response = error as HttpErrorResponse;
     const validation = response.error?.errors as Record<string, string[]> | undefined;
     this.error.set(validation ? Object.values(validation).flat().join(' ') : response.error?.message ?? 'The ranking could not be loaded.');

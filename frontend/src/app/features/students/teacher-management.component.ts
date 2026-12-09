@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, HostListener, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import { ManagedTeacherAccount, StudentApiService, TeacherAccountDraft } from './student-api.service';
@@ -38,7 +38,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
       </section>
 
       @if (pendingDelete(); as teacher) {
-        <div class="dialog-backdrop">
+        <div class="dialog-backdrop" (click)="$event.target === $event.currentTarget && !saving() && cancelDelete()">
           <section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="teacher-delete-title" aria-describedby="teacher-delete-description">
             <p class="eyebrow">Confirm deletion</p>
             <h2 id="teacher-delete-title">Delete {{ teacher.name }}?</h2>
@@ -63,7 +63,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
         @if (!loading() && teachers().length === 0) { <p class="empty">No teacher accounts are registered at this school.</p> }
         @if (teachers().length > 0) {
           <div class="table-wrap"><table><thead><tr><th>Teacher</th><th>Email</th><th>Employee number</th><th>Account status</th><th>Actions</th></tr></thead><tbody>
-            @for (teacher of teachers(); track teacher.id) { <tr><td>{{ teacher.first_name }} {{ teacher.last_name }}</td><td>{{ teacher.email }}</td><td>{{ teacher.employee_number }}</td><td><span class="badge" [attr.data-tone]="teacher.is_active ? 'ok' : 'bad'">{{ teacher.is_active ? 'Active' : 'Inactive' }}</span></td><td><div class="table-actions"><button type="button" class="secondary" (click)="editTeacher(teacher)">Edit</button><button type="button" class="danger" (click)="deleteTeacher(teacher)" [disabled]="saving()">Delete</button></div></td></tr> }
+            @for (teacher of teachers(); track teacher.id) { <tr><td>{{ teacher.first_name }} {{ teacher.last_name }}</td><td>{{ teacher.email }}</td><td>{{ teacher.employee_number }}</td><td><span class="badge" [attr.data-tone]="teacher.is_active ? 'ok' : 'bad'">{{ teacher.is_active ? 'Active' : 'Inactive' }}</span></td><td><div class="table-actions"><button type="button" class="secondary" (click)="editTeacher(teacher)">Edit</button><button type="button" class="danger" (click)="deleteTeacher(teacher, $event.currentTarget)" [disabled]="saving()">Delete</button></div></td></tr> }
           </tbody></table></div>
         }
       </section>
@@ -85,6 +85,7 @@ export class TeacherManagementComponent implements OnInit {
   readonly formError = signal<string | null>(null);
   readonly formNotice = signal<string | null>(null);
   readonly editingTeacher = signal<ManagedTeacherAccount | null>(null);
+  private lastDeleteTrigger: HTMLElement | null = null;
   readonly pendingDelete = signal<ManagedTeacherAccount | null>(null);
 
   draft: TeacherAccountDraft = this.emptyDraft();
@@ -155,16 +156,41 @@ export class TeacherManagementComponent implements OnInit {
     this.draft = this.emptyDraft();
   }
 
-  deleteTeacher(teacher: ManagedTeacherAccount): void {
+  @HostListener('document:keydown.escape')
+  handleEscape(): void {
+    if (this.pendingDelete() && !this.saving()) {
+      this.cancelDelete();
+    }
+  }
+
+  deleteTeacher(teacher: ManagedTeacherAccount, trigger?: EventTarget | null): void {
+    this.lastDeleteTrigger = trigger instanceof HTMLElement
+      ? trigger
+      : (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
     this.pendingDelete.set(teacher);
     this.deleteChoice = '';
     this.error.set(null);
     this.notice.set(null);
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        document.querySelector<HTMLElement>('select[name="teacher_delete_confirmation"]')?.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
   cancelDelete(): void {
+    const wasOpen = this.pendingDelete() !== null;
     this.pendingDelete.set(null);
     this.deleteChoice = '';
+    if (wasOpen && typeof document !== 'undefined') {
+      const trigger = this.lastDeleteTrigger;
+      this.lastDeleteTrigger = null;
+      setTimeout(() => {
+        if (trigger?.isConnected) {
+          trigger.focus({ preventScroll: true });
+        }
+      }, 0);
+    }
   }
 
   confirmDelete(): void {

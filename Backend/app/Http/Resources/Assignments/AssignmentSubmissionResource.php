@@ -10,6 +10,13 @@ class AssignmentSubmissionResource extends JsonResource
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
+        $dueAt = $this->resource->relationLoaded('assignment')
+            ? $this->assignment?->due_at
+            : null;
+        $isLate = ($this->submitted_at !== null && $dueAt !== null)
+            ? $this->submitted_at->gt($dueAt)
+            : ($this->status === 'late');
+
         return [
             'id' => $this->id,
             'student_enrollment_id' => $this->student_enrollment_id,
@@ -25,6 +32,7 @@ class AssignmentSubmissionResource extends JsonResource
                 'size_bytes' => $this->attachment_size_bytes === null ? null : (int) $this->attachment_size_bytes,
             ],
             'status' => $this->status,
+            'is_late' => $isLate,
             'submitted_at' => $this->submitted_at?->toIso8601String(),
             'score' => $this->score,
             'feedback' => $this->feedback,

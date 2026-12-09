@@ -167,7 +167,19 @@ describe('AttendanceWorkspaceComponent (Teacher usability & duplicate handling)'
     fixture.detectChanges();
     expect(component.activeDialog()?.title).toContain('Grade 9 · Class 9 / A');
 
-    // Confirming posts records including optional note
+    // Confirming keeps dialog open until POST completes; error keeps dialog open so user can retry
+    component.confirmDialogAction(null);
+    expect(component.activeDialog()).not.toBeNull();
+    const failedPostReq = httpMock.expectOne(`${environment.apiUrl}/attendance/sessions`);
+    failedPostReq.flush(
+      { message: 'Attendance already exists for this section and date.' },
+      { status: 422, statusText: 'Unprocessable Content' },
+    );
+    fixture.detectChanges();
+    expect(component.activeDialog()).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('app-confirm-dialog')?.textContent).toContain('Attendance already exists for this section and date.');
+
+    // Retrying succeeds and closes dialog cleanly with success feedback
     component.confirmDialogAction(null);
     const postReq = httpMock.expectOne(`${environment.apiUrl}/attendance/sessions`);
     expect(postReq.request.body.records).toEqual([
@@ -192,6 +204,7 @@ describe('AttendanceWorkspaceComponent (Teacher usability & duplicate handling)'
     );
     fixture.detectChanges();
 
+    expect(component.activeDialog()).toBeNull();
     expect(component.hasUnsavedChanges()).toBe(false);
     expect(component.recordNotice()).toContain('Attendance saved as a draft');
   });

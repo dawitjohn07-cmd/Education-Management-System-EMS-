@@ -566,6 +566,18 @@
 .admin-notice p { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
 .admin-notice > a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 18px; border-radius: 14px; background: linear-gradient(135deg, var(--brand-2), var(--brand)); color: #fff; font-size: 14px; font-weight: 700; text-decoration: none; white-space: nowrap; }
 
+.analytics-bars { display: grid; gap: 12px; margin-top: 10px; }
+.analytics-bar-row { display: grid; gap: 6px; }
+.analytics-bar-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 13px; }
+.analytics-bar-meta strong { color: var(--ink); font-weight: 700; }
+.analytics-bar-meta span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.analytics-track { position: relative; height: 9px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; }
+.analytics-fill { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--brand-2), var(--brand)); transition: width 0.25s ease; }
+.analytics-fill[data-tone='gold'] { background: var(--gold); }
+.analytics-fill[data-tone='blue'] { background: #3b82f6; }
+.analytics-fill[data-tone='red'] { background: #dc5c54; }
+.analytics-fill[data-tone='green'] { background: #16a07c; }
+
 .dashboard-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12.5px; }
 
 @media (max-width: 960px) {

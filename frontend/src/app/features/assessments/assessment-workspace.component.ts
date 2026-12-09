@@ -11,6 +11,10 @@ import {
   AssessmentMark,
   AssessmentRecord,
   AssessmentRosterEntry,
+  FinalSubjectPreviewRow,
+  FinalSubjectResultPreview,
+  FinalSubjectResultRecord,
+  IncompleteAssignmentRef,
   StudentResults,
   StudentTranscript,
 } from './assessment.models';
@@ -44,8 +48,10 @@ const PRIMARY_TYPES = ['Quiz', 'Test', 'Exam'] as const;
       <app-confirm-dialog
         [dialog]="activeDialog()"
         [busy]="busy()"
+        [error]="dialogError()"
         (confirmed)="confirmDialogAction($event)"
-        (cancelled)="closeDialog()">
+        (cancelled)="closeDialog()"
+        (noteChanged)="dialogError.set(null)">
       </app-confirm-dialog>
 
       @if (busy()) { <p class="loading" role="status">Loading…</p> }
@@ -557,10 +563,362 @@ const PRIMARY_TYPES = ['Quiz', 'Test', 'Exam'] as const;
             }
           </section>
         }
+
+        <section class="panel final-result-panel" id="teacher-final-results-panel">
+          <div class="section-heading final-header-row">
+            <div>
+              <p class="eyebrow">Combined term grading</p>
+              <h2>Final term subject result</h2>
+              <p class="help final-subtitle">
+                Combines term assessments and graded assignments into one official subject result. Publishing an individual assessment alone does not publish this final result.
+              </p>
+            </div>
+            @if (finalPreview(); as preview) {
+              <div class="final-header-badges">
+                <span class="badge" [attr.data-tone]="finalStatusTone(preview.final_result?.status, preview.final_result?.published_revision)">
+                  {{ finalStatusLabel(preview.final_result?.status, preview.final_result?.published_revision) }}
+                </span>
+                <span class="badge" data-tone="neutral">
+                  {{ preview.grading_scale ? 'Scale: ' + preview.grading_scale.name : 'No grading scale' }}
+                </span>
+              </div>
+            }
+          </div>
+
+          <div class="final-controls-bar">
+            <label class="final-control-field final-control-primary">
+              <span>Assigned section &amp; subject</span>
+              <select name="finalAssignment" [(ngModel)]="selectedFinalAssignmentKey" (ngModelChange)="finalAssignmentChanged()" [disabled]="finalLoading() || busy()">
+                @if (assignments().length === 0) {
+                  <option value="">No assigned subjects</option>
+                } @else {
+                  @for (assignment of assignments(); track assignment.section_id + ':' + assignment.subject_id) {
+                    <option [value]="assignment.section_id + ':' + assignment.subject_id">
+                      {{ assignment.grade }} · {{ assignment.school_class }} / {{ assignment.section }} · {{ assignment.subject }} ({{ assignment.academic_year }})
+                    </option>
+                  }
+                }
+              </select>
+            </label>
+            <label class="final-control-field">
+              <span>Term</span>
+              <select name="finalTerm" [(ngModel)]="selectedFinalTermId" (ngModelChange)="finalTermChanged()" [disabled]="finalLoading() || busy() || availableFinalTerms().length === 0">
+                @if (availableFinalTerms().length === 0) {
+                  <option [ngValue]="null">No terms</option>
+                } @else {
+                  @for (term of availableFinalTerms(); track term.id) {
+                    <option [ngValue]="term.id">{{ term.name }}</option>
+                  }
+                }
+              </select>
+            </label>
+            <div class="final-control-action">
+              <button
+                id="load-final-result-btn"
+                type="button"
+                class="secondary"
+                (click)="loadFinalSubjectPreview()"
+                [disabled]="finalLoading() || busy() || !selectedFinalAssignment() || selectedFinalTermId === null">
+                {{ finalLoading() ? 'Loading…' : 'Refresh preview' }}
+              </button>
+            </div>
+          </div>
+
+          @if (finalError()) { <div class="notice error" role="alert">{{ finalError() }}</div> }
+          @if (finalNotice()) { <div class="notice success" role="status">{{ finalNotice() }}</div> }
+          @if (finalLoading()) { <p class="loading" role="status">Calculating final subject result preview…</p> }
+
+          @if (assignments().length > 0 && availableFinalTerms().length === 0 && !finalLoading()) {
+            <p class="empty">Configure academic terms for this class year before reviewing a final term subject result.</p>
+          }
+
+          @if (finalPreview(); as preview) {
+            @if (preview.final_result?.status === 'rejected' && preview.final_result?.review_note) {
+              <div class="review-note-callout" role="status">
+                <strong>Director return comment:</strong> {{ preview.final_result?.review_note }}
+              </div>
+            }
+
+            @if (preview.is_locked) {
+              <div class="notice" role="status">
+                @if (preview.final_result?.status === 'submitted') {
+                  Submitted for Director review. Final subject results are locked unless returned for revision.
+                } @else {
+                  Approved by the Director and awaiting publication. Editing is locked until published.
+                }
+              </div>
+            } @else if (preview.requires_correction_reason) {
+              <div class="notice" role="status">
+                @if (preview.has_source_changes || preview.final_result?.status === 'rejected') {
+                  Published Revision {{ preview.final_result?.published_revision }} remains live to students and parents until the Director approves and publishes this correction revision.
+                } @else {
+                  Published Revision {{ preview.final_result?.published_revision }} is live and matches current assessment marks and assignment grades.
+                }
+              </div>
+            }
+
+            @if (preview.blockers.length > 0) {
+              <div class="notice error final-blocker-card" role="alert">
+                <strong>Resolve missing assessment work before submitting final results</strong>
+                <ul class="blocker-list">
+                  @for (blocker of preview.blockers; track blocker) {
+                    <li>{{ blocker }}</li>
+                  }
+                </ul>
+              </div>
+            }
+
+            @if ((preview.incomplete_warnings?.length ?? 0) > 0) {
+              <div class="notice final-warning-card" role="status">
+                <strong>Incomplete assignments assigned I — Incomplete</strong>
+                <ul class="blocker-list">
+                  @for (warn of preview.incomplete_warnings ?? []; track warn) {
+                    <li>{{ warn }}</li>
+                  }
+                </ul>
+              </div>
+            }
+
+            <div class="final-kpi-grid" role="status" aria-label="Final result completion summary">
+              <div class="final-kpi-card">
+                <span class="final-kpi-label">Eligible students</span>
+                <strong class="final-kpi-value">{{ preview.counts.total_students }}</strong>
+              </div>
+              <div class="final-kpi-card" data-tone="ok">
+                <span class="final-kpi-label">Entered marks</span>
+                <strong class="final-kpi-value">{{ preview.counts.assessment_entered }}</strong>
+              </div>
+              <div class="final-kpi-card" data-tone="warn">
+                <span class="final-kpi-label">Absent</span>
+                <strong class="final-kpi-value">{{ preview.counts.assessment_absent }}</strong>
+              </div>
+              <div class="final-kpi-card" [attr.data-tone]="preview.counts.assessment_missing > 0 ? 'bad' : 'neutral'">
+                <span class="final-kpi-label">Missing marks</span>
+                <strong class="final-kpi-value">{{ preview.counts.assessment_missing }}</strong>
+              </div>
+              <div class="final-kpi-card" data-tone="ok">
+                <span class="final-kpi-label">Assignment grades</span>
+                <strong class="final-kpi-value">{{ preview.counts.assignment_graded }}</strong>
+              </div>
+              <div class="final-kpi-card" [attr.data-tone]="preview.counts.assignment_incomplete > 0 ? 'warn' : 'neutral'">
+                <span class="final-kpi-label">Incomplete assignments</span>
+                <strong class="final-kpi-value">{{ preview.counts.assignment_incomplete }}</strong>
+              </div>
+            </div>
+
+            <div class="final-sources-grid">
+              <div class="final-source-box">
+                <div class="final-source-head">
+                  <h3>Individual assessments</h3>
+                  <span class="count-pill">{{ preview.sources.assessments.length }}</span>
+                </div>
+                @if (preview.sources.assessments.length === 0) {
+                  <p class="help">No assessments found for this term.</p>
+                } @else {
+                  <ul class="source-pill-list">
+                    @for (src of preview.sources.assessments; track src.id) {
+                      <li class="final-source-item">
+                        <div>
+                          <strong>{{ src.title }}</strong>
+                          <span class="final-source-meta">{{ src.type }} · Max {{ src.maximum_marks }} · {{ src.batch_status }}</span>
+                        </div>
+                        @if (src.missing_count > 0) {
+                          <span class="badge" data-tone="danger">{{ src.missing_count }} missing</span>
+                        } @else {
+                          <span class="badge" data-tone="ok">Complete</span>
+                        }
+                      </li>
+                    }
+                  </ul>
+                }
+              </div>
+              <div class="final-source-box">
+                <div class="final-source-head">
+                  <h3>Graded assignments</h3>
+                  <span class="count-pill">{{ preview.sources.assignments.length }}</span>
+                </div>
+                @if (preview.sources.assignments.length === 0) {
+                  <p class="help">No published scored assignments found for this term.</p>
+                } @else {
+                  <ul class="source-pill-list">
+                    @for (src of preview.sources.assignments; track src.id) {
+                      <li class="final-source-item">
+                        <div>
+                          <strong>{{ src.title }}</strong>
+                          <span class="final-source-meta">Assignment · Max {{ src.maximum_score }}</span>
+                        </div>
+                        @if (src.incomplete_count > 0) {
+                          <span class="badge" data-tone="warn">{{ src.incomplete_count }} incomplete (I)</span>
+                        } @else {
+                          <span class="badge" data-tone="ok">Complete</span>
+                        }
+                      </li>
+                    }
+                  </ul>
+                }
+              </div>
+            </div>
+
+            @if (preview.rows.length === 0) {
+              <p class="empty">No active students are enrolled in this section.</p>
+            } @else {
+              <div class="final-table-header">
+                <h3>Student results <span class="count-pill">{{ preview.rows.length }}</span></h3>
+              </div>
+              <div class="table-wrap results-table-wrap">
+                <table class="results-table final-results-table">
+                  <thead>
+                    <tr>
+                      <th>Student</th>
+                      <th>Individual assessments</th>
+                      <th>Assignment grades</th>
+                      <th>Final total</th>
+                      <th>Final %</th>
+                      @if (preview.grading_scale || anyFinalRowHasGrade(preview.rows)) { <th>Grade</th> }
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (row of preview.rows; track row.student_enrollment_id) {
+                      <tr [class.row-changed]="row.changed_since_published">
+                        <td>
+                          <div class="final-student-cell">
+                            <strong class="cell-strong">{{ formatStudentName(row.student) }}</strong>
+                            <span class="cell-muted">{{ row.student.registration_number }}</span>
+                            @if (row.changed_since_published) { <span class="badge" data-tone="warn">Updated</span> }
+                          </div>
+                        </td>
+                        <td>
+                          @if (row.assessments.length === 0) {
+                            <span class="cell-muted">—</span>
+                          } @else {
+                            <div class="breakdown-chips">
+                              @for (a of row.assessments; track a.assessment_id) {
+                                <span class="breakdown-chip" [attr.data-state]="a.missing ? 'missing' : (a.is_absent ? 'absent' : 'ok')">
+                                  {{ a.title }}:
+                                  @if (a.missing) { Missing }
+                                  @else if (a.is_absent) { Absent }
+                                  @else { {{ a.marks_obtained }}/{{ a.maximum_marks }} }
+                                </span>
+                              }
+                            </div>
+                          }
+                        </td>
+                        <td>
+                          @if (row.assignments.length === 0) {
+                            <span class="cell-muted">—</span>
+                          } @else {
+                            <div class="breakdown-chips">
+                              @for (asg of row.assignments; track asg.assignment_id) {
+                                <span class="breakdown-chip" [attr.data-state]="asg.incomplete ? 'missing' : 'ok'">
+                                  {{ asg.title }}:
+                                  @if (asg.incomplete === 'missing_submission') { Missing submission }
+                                  @else if (asg.incomplete === 'ungraded') { Ungraded }
+                                  @else { {{ asg.score }}/{{ asg.maximum_score }} }
+                                </span>
+                              }
+                            </div>
+                          }
+                        </td>
+                        <td class="cell-marks cell-nowrap">
+                          @if (row.has_no_graded_marks) {
+                            <span class="badge" data-tone="warn">No graded marks</span>
+                          } @else {
+                            {{ row.earned_marks }} / {{ row.maximum_marks }}
+                          }
+                        </td>
+                        <td class="cell-marks cell-nowrap">
+                          @if (row.has_no_graded_marks) {
+                            <span class="cell-muted">—</span>
+                          } @else {
+                            {{ formatPercent(row.percentage) }}
+                            @if (isIncompleteRow(row)) {
+                              <span class="badge" data-tone="warn">Provisional</span>
+                            }
+                            @if (row.changed_since_published && row.published_snapshot) {
+                              <small class="prev-snapshot">Prev: {{ row.published_snapshot.has_no_graded_marks ? 'No graded marks' : formatPercent(row.published_snapshot.percentage) }}</small>
+                            }
+                          }
+                        </td>
+                        @if (preview.grading_scale || anyFinalRowHasGrade(preview.rows)) {
+                          <td class="cell-grade">
+                            @if (isIncompleteRow(row)) {
+                              <span class="badge" data-tone="warn" [title]="formatIncompleteList(rowIncompleteAssignments(row))">I — Incomplete</span>
+                            } @else if (row.grade) {
+                              <span class="grade-badge" [attr.data-grade-tone]="gradeTone(row.grade, row.percentage)">{{ row.grade }}</span>
+                            } @else {
+                              <span class="cell-muted">—</span>
+                            }
+                          </td>
+                        }
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+
+            @if (preview.requires_correction_reason && (preview.has_source_changes || preview.final_result?.status === 'rejected') && !preview.is_locked && !preview.counts.blocked) {
+              <div class="final-correction-box">
+                <label class="wide">
+                  Correction reason (required before submitting updated final results, min 10 characters)
+                  <textarea
+                    name="finalCorrectionReason"
+                    rows="2"
+                    maxlength="2000"
+                    [(ngModel)]="finalCorrectionReason"
+                    placeholder="Explain what source assessment marks or assignment grades changed and why this published final result needs a new revision"
+                    [disabled]="busy()"></textarea>
+                </label>
+              </div>
+            }
+
+            <div class="marks-footer">
+              <p class="help">
+                @if (preview.is_locked) {
+                  Locked while pending Director review/publication.
+                } @else if (preview.counts.blocked) {
+                  Submission is blocked until every missing assessment mark or Absent status is entered.
+                } @else if (preview.requires_correction_reason && !preview.has_source_changes && preview.final_result?.status !== 'rejected') {
+                  Official Revision {{ preview.final_result?.published_revision }} is already published.
+                } @else if (preview.counts.assignment_incomplete > 0) {
+                  Ready to submit {{ preview.counts.total_students }} students ({{ preview.counts.incomplete_students }} marked I — Incomplete for Director review).
+                } @else {
+                  All {{ preview.counts.total_students }} eligible students are ready to submit together for Director review.
+                }
+              </p>
+              <div class="actions">
+                <button
+                  id="submit-final-results-btn"
+                  type="button"
+                  (click)="submitFinalSubjectResults(preview)"
+                  [disabled]="busy() || finalLoading() || !preview.can_submit">
+                  {{ preview.requires_correction_reason ? 'Submit revision for approval' : 'Submit final results for review' }}
+                </button>
+              </div>
+            </div>
+
+            @if ((preview.final_result?.workflow_history?.length ?? 0) > 0) {
+              <div class="audit-section">
+                <h3>Final subject result audit history</h3>
+                <ul class="history-list">
+                  @for (event of preview.final_result?.workflow_history ?? []; track event.id) {
+                    <li class="history-item">
+                      <strong>{{ formatEventLabel(event.event) }}</strong>
+                      <span>(Rev {{ event.revision }}) by {{ event.actor }}</span>
+                      <span class="history-date">{{ event.occurred_at | date:'medium' }}</span>
+                      @if (event.note) { <p class="history-note">{{ event.note }}</p> }
+                    </li>
+                  }
+                </ul>
+              </div>
+            }
+          }
+        </section>
       }
 
       @if (isDirector()) {
-        <section class="panel"><div class="section-heading"><div><p class="eyebrow">Director</p><h2>Submitted results</h2></div></div>
+        <section class="panel" id="director-review-section" tabindex="-1"><div class="section-heading"><div><p class="eyebrow">Individual assessments · Director</p><h2>Submitted results</h2></div></div>
+          <p class="help">Publishing an individual assessment makes its quiz/test/exam marks visible in <strong>Assessment marks</strong> without creating or updating the official final subject result.</p>
           @if (reviewError()) { <div class="notice error" role="alert">{{ reviewError() }}</div> }
           @if (reviewNotice()) { <div class="notice success" role="status">{{ reviewNotice() }}</div> }
           @if (reviewQueue().length === 0) { <p class="empty">There are no submitted result batches to review.</p> }
@@ -569,10 +927,109 @@ const PRIMARY_TYPES = ['Quiz', 'Test', 'Exam'] as const;
               <button [id]="'director-review-btn-' + item.id" type="button" class="secondary" (click)="inspectReview(item, $event)">Review marks</button><button type="button" (click)="decide(item, 'approved')">Approve</button><button type="button" class="danger" (click)="decide(item, 'rejected')">Reject</button></div>
           </article> }</div>
         </section>
-        <section class="panel"><div class="section-heading"><div><p class="eyebrow">Approved</p><h2>Ready to publish</h2></div></div>
+        <section class="panel"><div class="section-heading"><div><p class="eyebrow">Individual assessments · Approved</p><h2>Ready to publish</h2></div></div>
           @if (approvedQueue().length === 0) { <p class="empty">No approved results are waiting for publication.</p> }
           <div class="card-list">@for (item of approvedQueue(); track item.id) { <article class="assessment-card"><div><h3>{{ item.title }}</h3><p>{{ item.subject?.name }} · {{ item.school_class?.name }} / {{ item.section?.name }}</p></div><button type="button" (click)="publish(item)">Publish results</button></article> }</div>
         </section>
+
+        <section class="panel" id="director-final-review-queue" tabindex="-1">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Official final term results · Director</p>
+              <h2>Submitted final subject results <span class="count-pill">{{ finalReviewQueue().length }}</span></h2>
+            </div>
+          </div>
+          @if (finalReviewError()) { <div class="notice error" role="alert">{{ finalReviewError() }}</div> }
+          @if (finalReviewNotice()) { <div class="notice success" role="status">{{ finalReviewNotice() }}</div> }
+          @if (finalReviewQueue().length === 0) {
+            <p class="empty">There are no submitted final term subject results awaiting review.</p>
+          } @else {
+            <div class="card-list">
+              @for (item of finalReviewQueue(); track item.id) {
+                <article class="assessment-card">
+                  <div class="card-body">
+                    <div class="card-title-row">
+                      <h3>{{ formatFinalScope(item) }}</h3>
+                      <span class="badge" data-tone="info">{{ item.is_revision ? 'Revision ' + item.current_revision + ' correction' : 'Submitted' }}</span>
+                      @if (countIncompleteEntries(item.entries) > 0) {
+                        <span class="badge" data-tone="warn">{{ countIncompleteEntries(item.entries) }} incomplete (I)</span>
+                      }
+                    </div>
+                    <p>{{ item.term }} · {{ item.academic_year }} · Teacher: {{ item.teacher?.first_name }} {{ item.teacher?.last_name }}</p>
+                    <p>{{ item.entries.length }} students · {{ item.source_summary.assessments.length }} assessment(s) &amp; {{ item.source_summary.assignments.length }} assignment(s)</p>
+                    @if (item.correction_reason) {
+                      <div class="notice" role="status"><strong>Correction reason:</strong> {{ item.correction_reason }}</div>
+                    }
+                  </div>
+                  <div class="card-actions">
+                    <button [id]="'director-final-review-btn-' + item.id" type="button" class="secondary" (click)="inspectFinalResult(item, $event)">Review final results</button>
+                    <button type="button" (click)="decideFinalResult(item, 'approved')" [disabled]="busy()">Approve</button>
+                    <button type="button" class="danger" (click)="decideFinalResult(item, 'rejected')" [disabled]="busy()">Return</button>
+                  </div>
+                </article>
+              }
+            </div>
+          }
+        </section>
+
+        <section class="panel" id="director-final-approved-queue">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Official final term results · Approved</p>
+              <h2>Final results ready to publish <span class="count-pill">{{ finalApprovedQueue().length }}</span></h2>
+            </div>
+          </div>
+          @if (finalApprovedQueue().length === 0) {
+            <p class="empty">No approved final term subject results are waiting for publication.</p>
+          } @else {
+            <div class="card-list">
+              @for (item of finalApprovedQueue(); track item.id) {
+                <article class="assessment-card">
+                  <div class="card-body">
+                    <div class="card-title-row">
+                      <h3>{{ formatFinalScope(item) }}</h3>
+                      <span class="badge" data-tone="ok">{{ item.is_revision ? 'Revision ' + item.current_revision + ' approved' : 'Approved' }}</span>
+                    </div>
+                    <p>{{ item.term }} · {{ item.academic_year }} · {{ item.entries.length }} students</p>
+                  </div>
+                  <div class="card-actions">
+                    <button type="button" class="secondary" (click)="inspectFinalResult(item, $event)">Inspect</button>
+                    <button [id]="'director-final-publish-btn-' + item.id" type="button" (click)="publishFinalResult(item)" [disabled]="busy()">
+                      {{ item.is_revision ? 'Publish revised results' : 'Publish final results' }}
+                    </button>
+                  </div>
+                </article>
+              }
+            </div>
+          }
+        </section>
+
+        @if (finalPublishedList().length > 0) {
+          <section class="panel" id="director-final-published-list">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Official final term results · Published</p>
+                <h2>Published final subject results <span class="count-pill">{{ finalPublishedList().length }}</span></h2>
+              </div>
+            </div>
+            <div class="card-list">
+              @for (item of finalPublishedList(); track item.id) {
+                <article class="assessment-card">
+                  <div class="card-body">
+                    <div class="card-title-row">
+                      <h3>{{ formatFinalScope(item) }}</h3>
+                      <span class="badge" data-tone="ok">Published · Rev {{ item.published_revision }}</span>
+                    </div>
+                    <p>{{ item.term }} · {{ item.academic_year }} · {{ item.entries.length }} students · Published {{ item.published_at | date:'medium' }}</p>
+                  </div>
+                  <div class="card-actions">
+                    <button type="button" class="secondary" (click)="inspectFinalResult(item, $event)">View snapshot &amp; history</button>
+                  </div>
+                </article>
+              }
+            </div>
+          </section>
+        }
         @if (selectedAssessment(); as selected) {
           <div class="dialog-backdrop review-modal-backdrop" (click)="onDirectorModalBackdropClick($event)">
             <section
@@ -655,6 +1112,158 @@ const PRIMARY_TYPES = ['Quiz', 'Test', 'Exam'] as const;
             </section>
           </div>
         }
+
+        @if (selectedFinalResult(); as selectedFinal) {
+          <div class="dialog-backdrop review-modal-backdrop" (click)="onDirectorFinalBackdropClick($event)">
+            <section
+              id="director-final-review-modal"
+              class="confirmation-dialog review-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="director-final-modal-title"
+              aria-describedby="director-final-modal-summary"
+              (keydown)="onDirectorModalKeydown($event)">
+              <div class="section-heading marks-heading">
+                <div>
+                  <p class="eyebrow">Final subject result review</p>
+                  <div class="marks-title-row">
+                    <h2 id="director-final-modal-title">{{ formatFinalScope(selectedFinal) }}</h2>
+                    <span class="badge" [attr.data-tone]="finalStatusTone(selectedFinal.status, selectedFinal.published_revision)">
+                      {{ finalStatusLabel(selectedFinal.status, selectedFinal.published_revision) }}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  id="director-final-close-btn"
+                  class="secondary"
+                  type="button"
+                  aria-label="Close final subject result review dialog"
+                  (click)="closeDirectorFinalModal()">Close</button>
+              </div>
+
+              <div id="director-final-modal-summary" class="review-meta-grid">
+                <div><span>Term &amp; academic year</span><strong>{{ selectedFinal.term }} · {{ selectedFinal.academic_year }}</strong></div>
+                <div><span>Teacher</span><strong>{{ selectedFinal.teacher ? (selectedFinal.teacher.first_name + ' ' + selectedFinal.teacher.last_name) : '—' }}</strong></div>
+                <div><span>Included work</span><strong>{{ selectedFinal.source_summary.assessments.length }} assessment(s), {{ selectedFinal.source_summary.assignments.length }} assignment(s)</strong></div>
+                <div><span>Grading scale</span><strong>{{ selectedFinal.grading_scale?.name || 'No grading scale configured' }}</strong></div>
+              </div>
+
+              <div class="review-modal-body">
+                @if (selectedFinal.correction_reason) {
+                  <div class="notice" role="status"><strong>Correction reason (Rev {{ selectedFinal.current_revision }}):</strong> {{ selectedFinal.correction_reason }}</div>
+                }
+                @if (selectedFinal.review_note) {
+                  <div class="review-note-callout" role="status"><strong>Director review comment:</strong> {{ selectedFinal.review_note }}</div>
+                }
+                @if (countIncompleteEntries(selectedFinal.entries) > 0) {
+                  <div class="notice final-warning-card" role="status">
+                    <strong>Includes incomplete assignment grades (I — Incomplete):</strong>
+                    {{ countIncompleteEntries(selectedFinal.entries) }} student(s) have missing or ungraded counted assignments and carry provisional percentages until resolved.
+                  </div>
+                }
+
+                <div class="table-wrap results-table-wrap">
+                  <table class="results-table">
+                    <thead>
+                      <tr>
+                        <th>Student</th>
+                        <th>Student ID</th>
+                        <th>Assessments &amp; assignments</th>
+                        <th>Final total</th>
+                        <th>Final %</th>
+                        @if (selectedFinal.grading_scale || anyFinalEntryHasGrade(selectedFinal.entries)) { <th>Grade</th> }
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (entry of selectedFinal.entries; track entry.id) {
+                        <tr>
+                          <td class="cell-strong">{{ formatStudentName(entry.student) }}</td>
+                          <td class="cell-muted cell-nowrap">{{ entry.student.registration_number }}</td>
+                          <td>
+                            <div class="breakdown-chips">
+                              @for (a of entry.breakdown.assessments; track a.assessment_id) {
+                                <span class="breakdown-chip" [attr.data-state]="a.is_absent ? 'absent' : 'ok'">
+                                  {{ a.title }}: {{ a.is_absent ? 'Absent' : (a.marks_obtained + '/' + a.maximum_marks) }}
+                                </span>
+                              }
+                              @for (asg of entry.breakdown.assignments; track asg.assignment_id) {
+                                <span class="breakdown-chip" [attr.data-state]="asg.incomplete ? 'missing' : 'ok'">
+                                  {{ asg.title }}:
+                                  @if (asg.incomplete === 'missing_submission') { Missing submission }
+                                  @else if (asg.incomplete === 'ungraded') { Ungraded }
+                                  @else { {{ asg.score }}/{{ asg.maximum_score }} }
+                                </span>
+                              }
+                            </div>
+                          </td>
+                          <td class="cell-marks cell-nowrap">
+                            @if (entry.has_no_graded_marks) {
+                              <span class="badge" data-tone="warn">No graded marks</span>
+                            } @else {
+                              {{ entry.earned_marks }} / {{ entry.maximum_marks }}
+                            }
+                          </td>
+                          <td class="cell-marks cell-nowrap">
+                            @if (entry.has_no_graded_marks) {
+                              <span class="cell-muted">—</span>
+                            } @else {
+                              {{ formatPercent(entry.percentage) }}
+                              @if (isIncompleteEntry(entry)) {
+                                <span class="badge" data-tone="warn">Provisional</span>
+                              }
+                              @if (entry.published_snapshot) {
+                                <small class="prev-snapshot">Prev: {{ entry.published_snapshot.has_no_graded_marks ? 'No graded marks' : formatPercent(entry.published_snapshot.percentage) }}</small>
+                              }
+                            }
+                          </td>
+                          @if (selectedFinal.grading_scale || anyFinalEntryHasGrade(selectedFinal.entries)) {
+                            <td class="cell-grade">
+                              @if (isIncompleteEntry(entry)) {
+                                <span class="badge" data-tone="warn">I — Incomplete</span>
+                              } @else if (entry.grade) {
+                                <span class="grade-badge" [attr.data-grade-tone]="gradeTone(entry.grade, entry.percentage)">{{ entry.grade }}</span>
+                              } @else {
+                                <span class="cell-muted">—</span>
+                              }
+                            </td>
+                          }
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+
+                @if (selectedFinal.workflow_history.length > 0) {
+                  <div class="audit-section">
+                    <h3>Workflow &amp; audit history</h3>
+                    <ul class="history-list">
+                      @for (event of selectedFinal.workflow_history; track event.id) {
+                        <li class="history-item">
+                          <strong>{{ formatEventLabel(event.event) }}</strong>
+                          <span>(Rev {{ event.revision }}) by {{ event.actor }}</span>
+                          <span class="history-date">{{ event.occurred_at | date:'medium' }}</span>
+                          @if (event.note) { <p class="history-note">{{ event.note }}</p> }
+                        </li>
+                      }
+                    </ul>
+                  </div>
+                }
+              </div>
+
+              <div class="dialog-actions review-modal-footer">
+                <button type="button" class="secondary" (click)="closeDirectorFinalModal()">Close</button>
+                @if (selectedFinal.status === 'submitted') {
+                  <button type="button" class="danger" (click)="decideFinalResult(selectedFinal, 'rejected')" [disabled]="busy()">Return for revision</button>
+                  <button type="button" (click)="decideFinalResult(selectedFinal, 'approved')" [disabled]="busy()">Approve</button>
+                } @else if (selectedFinal.status === 'approved') {
+                  <button type="button" (click)="publishFinalResult(selectedFinal)" [disabled]="busy()">
+                    {{ selectedFinal.is_revision ? 'Publish revised results' : 'Publish final results' }}
+                  </button>
+                }
+              </div>
+            </section>
+          </div>
+        }
       }
 
       @if (isStudent() || isParent()) {
@@ -662,9 +1271,14 @@ const PRIMARY_TYPES = ['Quiz', 'Test', 'Exam'] as const;
           @if (resultsError()) { <div class="notice error" role="alert">{{ resultsError() }}</div> }
           @if (isParent()) { <label class="child-select">Choose linked child<select name="child" [ngModel]="selectedChildId()" (ngModelChange)="loadChildResults($event)"><option [ngValue]="null">Select a child</option>@for (child of children(); track child.id) { <option [ngValue]="child.id">{{ child.first_name }} {{ child.last_name }} · {{ child.registration_number }}</option> }</select></label> }
           @if (results(); as result) { <p class="student-name">{{ result.student.first_name }} {{ result.student.last_name }} · {{ result.student.registration_number }}</p>
-            <div class="summary"><strong>{{ formatPercent(asNumber(result.overall['percentage'])) }}</strong><span>Overall published performance@if (hasNumericTotal(result.overall)) { · {{ result.overall['marks_obtained'] }} / {{ result.overall['maximum_marks'] }} }@if (result.overall['grade']) { · Grade {{ result.overall['grade'] }} }</span></div>
+            <div class="summary"><strong>{{ formatPercent(asNumber(result.overall['percentage'])) }}</strong><span>Overall published performance (final subject results only)@if (hasNumericTotal(result.overall)) { · {{ result.overall['marks_obtained'] }} / {{ result.overall['maximum_marks'] }} }@if (result.overall['is_provisional']) { · Provisional }@if (result.overall['grade']) { · Grade {{ result.overall['grade'] }} }</span></div>
             <h3 class="results-section-title">Published results</h3>
-            <div class="table-wrap results-table-wrap"><table class="results-table"><thead><tr><th>School</th><th>Year</th><th>Term</th><th>Subject</th><th>Marks</th><th>Percent</th>@if (hasConfiguredGrade(result)) { <th>Grade</th> }</tr></thead><tbody>@for (subject of result.subject_results; track subject.school_id + ':' + subject.academic_year_id + ':' + subject.term_id + ':' + subject.subject_id) { <tr><td><span class="school-pill">{{ subject.school_name }}</span></td><td class="cell-muted cell-nowrap">{{ subject.academic_year }}</td><td>@if (subject.term) { <span class="term-pill">{{ subject.term }}</span> } @else { <span class="cell-muted">—</span> }</td><td class="cell-subject"><span class="subject-indicator" [attr.data-subject-tone]="subjectTone(subject.subject)" aria-hidden="true"></span><strong>{{ subject.subject }}</strong></td><td class="cell-marks cell-nowrap">{{ subject.marks_obtained }} / {{ subject.maximum_marks }}</td><td class="cell-percent cell-nowrap"><span class="percent-value">{{ formatPercent(subject.percentage) }}</span><span class="percent-track" aria-hidden="true"><span class="percent-fill" [attr.data-grade-tone]="gradeTone(subject.grade, subject.percentage)" [style.width.%]="clampPercent(subject.percentage)"></span></span></td>@if (hasConfiguredGrade(result)) { <td class="cell-grade">@if (subject.grade) { <span class="grade-badge" [attr.data-grade-tone]="gradeTone(subject.grade, subject.percentage)">{{ subject.grade }}</span> } @else { <span class="cell-muted">—</span> }</td> }</tr> }</tbody></table></div>
+            <p class="help">Official term subject results published by the school Director (one row per subject, year, and term). Individual assessment marks appear below and assignment grades appear in Assignments.</p>
+            @if (result.subject_results.length === 0) {
+              <p class="empty">No official final subject results have been published yet.</p>
+            } @else {
+              <div class="table-wrap results-table-wrap"><table class="results-table"><thead><tr><th>School</th><th>Year</th><th>Term</th><th>Subject</th><th>Marks</th><th>Percent</th>@if (hasConfiguredGrade(result)) { <th>Grade</th> }</tr></thead><tbody>@for (subject of result.subject_results; track subject.school_id + ':' + subject.academic_year_id + ':' + subject.term_id + ':' + subject.subject_id) { <tr><td><span class="school-pill">{{ subject.school_name }}</span></td><td class="cell-muted cell-nowrap">{{ subject.academic_year }}</td><td>@if (subject.term) { <span class="term-pill">{{ subject.term }}</span> } @else { <span class="cell-muted">—</span> }</td><td class="cell-subject"><span class="subject-indicator" [attr.data-subject-tone]="subjectTone(subject.subject)" aria-hidden="true"></span><div><strong>{{ subject.subject }}</strong>@if (subject.is_incomplete && (subject.incomplete_assignments?.length ?? 0) > 0) { <small class="prev-snapshot">{{ formatIncompleteList(subject.incomplete_assignments ?? []) }}</small> }</div></td><td class="cell-marks cell-nowrap">@if (subject.has_no_graded_marks || subject.marks_obtained === null || subject.maximum_marks === null) { <span class="badge" data-tone="warn">No graded marks</span> } @else { {{ subject.marks_obtained }} / {{ subject.maximum_marks }} }</td><td class="cell-percent cell-nowrap"><span class="percent-value">{{ formatPercent(subject.percentage) }}@if (!subject.has_no_graded_marks && (subject.is_incomplete || subject.is_provisional)) { <span class="badge" data-tone="warn">Provisional</span> }</span><span class="percent-track" aria-hidden="true"><span class="percent-fill" [attr.data-grade-tone]="gradeTone(subject.grade, subject.percentage)" [style.width.%]="clampPercent(subject.percentage)"></span></span></td>@if (hasConfiguredGrade(result)) { <td class="cell-grade">@if (subject.is_incomplete || subject.grade === 'I') { <span class="badge" data-tone="warn">I — Incomplete</span> } @else if (subject.grade) { <span class="grade-badge" [attr.data-grade-tone]="gradeTone(subject.grade, subject.percentage)">{{ subject.grade }}</span> } @else { <span class="cell-muted">—</span> }</td> }</tr> }</tbody></table></div>
+            }
             <h3 class="results-section-title">Assessment marks</h3>
             <div class="table-wrap results-table-wrap"><table class="results-table"><thead><tr><th>School</th><th>Assessment</th><th>Subject</th><th>Date</th><th>Marks</th><th>Percentage</th><th>Feedback</th></tr></thead><tbody>@for (assessment of result.assessment_results; track assessment.id) { <tr><td><span class="school-pill">{{ assessment.school_name }}</span></td><td class="cell-strong">{{ assessment.title }}</td><td class="cell-subject"><span class="subject-indicator" [attr.data-subject-tone]="subjectTone(assessment.subject.name)" aria-hidden="true"></span><strong>{{ assessment.subject.name }}</strong></td><td class="cell-muted cell-nowrap">{{ assessment.assessment_date || '—' }}</td><td class="cell-marks cell-nowrap">@if (assessment.is_absent) { <span class="badge" data-tone="warn">Absent</span> } @else { {{ assessment.marks_obtained }} / {{ assessment.maximum_marks }} }</td><td class="cell-marks cell-nowrap">@if (assessment.is_absent) { <span class="cell-muted">—</span> } @else { {{ formatMarkPercent(assessment.percentage, assessment.marks_obtained, assessment.maximum_marks, assessment.is_absent) }} }</td><td class="cell-feedback">{{ assessment.feedback || '—' }}</td></tr> }</tbody></table></div>
           } @else if (!busy() && (!isParent() || selectedChildId())) { <p class="empty">No published results are available for this learner.</p> }
@@ -679,9 +1293,9 @@ const PRIMARY_TYPES = ['Quiz', 'Test', 'Exam'] as const;
           <p>{{ document.student.registration_number }} · Generated {{ document.generated_at | date:'medium' }}</p>
           <h3>Published subjects</h3>
           <div class="table-wrap"><table><thead><tr><th>School</th><th>Year</th><th>Term</th><th>Subject</th><th>Marks</th><th>Percent</th>@if (hasConfiguredGrade(document)) { <th>Grade</th> }</tr></thead><tbody>
-            @for (subject of document.subject_results; track subject.school_id + ':' + subject.academic_year_id + ':' + subject.term_id + ':' + subject.subject_id) { <tr><td>{{ subject.school_name }}</td><td>{{ subject.academic_year }}</td><td>{{ subject.term || '—' }}</td><td>{{ subject.subject }}</td><td>{{ subject.marks_obtained }} / {{ subject.maximum_marks }}</td><td>{{ formatPercent(subject.percentage) }}</td>@if (hasConfiguredGrade(document)) { <td>{{ subject.grade ?? '—' }}</td> }</tr> }
+            @for (subject of document.subject_results; track subject.school_id + ':' + subject.academic_year_id + ':' + subject.term_id + ':' + subject.subject_id) { <tr><td>{{ subject.school_name }}</td><td>{{ subject.academic_year }}</td><td>{{ subject.term || '—' }}</td><td>{{ subject.subject }}</td><td>{{ subject.has_no_graded_marks || subject.marks_obtained === null || subject.maximum_marks === null ? 'No graded marks' : (subject.marks_obtained + ' / ' + subject.maximum_marks) }}</td><td>{{ formatPercent(subject.percentage) }}{{ !subject.has_no_graded_marks && (subject.is_incomplete || subject.is_provisional) ? ' (Provisional)' : '' }}</td>@if (hasConfiguredGrade(document)) { <td>{{ (subject.is_incomplete || subject.grade === 'I') ? 'I — Incomplete' : (subject.grade ?? '—') }}</td> }</tr> }
           </tbody></table></div>
-          <p>Overall: @if (hasNumericTotal(document.overall)) { {{ document.overall['marks_obtained'] }} / {{ document.overall['maximum_marks'] }} · }{{ formatPercent(asNumber(document.overall['percentage'])) }}@if (document.overall['grade']) { · Grade {{ document.overall['grade'] }} }</p>
+          <p>Overall: @if (hasNumericTotal(document.overall)) { {{ document.overall['marks_obtained'] }} / {{ document.overall['maximum_marks'] }} · }{{ formatPercent(asNumber(document.overall['percentage'])) }}@if (document.overall['is_provisional']) { (Provisional) }@if (document.overall['grade']) { · Grade {{ document.overall['grade'] }} }</p>
           <p class="help">This transcript includes published assessment results only and is not an official certified record.</p>
         </section>
       }
@@ -737,10 +1351,16 @@ export class AssessmentWorkspaceComponent {
   readonly marksNotice = signal<string | null>(null);
   readonly reviewError = signal<string | null>(null);
   readonly reviewNotice = signal<string | null>(null);
+  readonly finalError = signal<string | null>(null);
+  readonly finalNotice = signal<string | null>(null);
+  readonly finalReviewError = signal<string | null>(null);
+  readonly finalReviewNotice = signal<string | null>(null);
+  readonly finalLoading = signal(false);
   readonly resultsError = signal<string | null>(null);
   readonly exportError = signal<string | null>(null);
   readonly exportNotice = signal<string | null>(null);
   readonly activeDialog = signal<ConfirmDialogState | null>(null);
+  readonly dialogError = signal<string | null>(null);
   private pendingDialogAction: ((note: string | null) => void) | null = null;
 
   readonly showAssessmentForm = signal(false);
@@ -755,6 +1375,14 @@ export class AssessmentWorkspaceComponent {
 
   readonly reviewQueue = signal<AssessmentRecord[]>([]);
   readonly approvedQueue = signal<AssessmentRecord[]>([]);
+  readonly finalReviewQueue = signal<FinalSubjectResultRecord[]>([]);
+  readonly finalApprovedQueue = signal<FinalSubjectResultRecord[]>([]);
+  readonly finalPublishedList = signal<FinalSubjectResultRecord[]>([]);
+  readonly selectedFinalResult = signal<FinalSubjectResultRecord | null>(null);
+  readonly finalPreview = signal<FinalSubjectResultPreview | null>(null);
+  selectedFinalAssignmentKey = '';
+  selectedFinalTermId: number | null = null;
+  finalCorrectionReason = '';
   readonly roster = signal<EditableRosterEntry[]>([]);
   readonly rosterSearch = signal('');
   readonly marksVersion = signal(0);
@@ -942,6 +1570,9 @@ export class AssessmentWorkspaceComponent {
 
   private lastReviewTrigger: HTMLElement | null = null;
   private lastReviewAssessmentId: number | null = null;
+  private lastFinalReviewTrigger: HTMLElement | null = null;
+  private lastFinalReviewId: number | null = null;
+  private pendingDirectorFocusSectionId: 'director-review-section' | 'director-final-review-queue' | null = null;
 
   @HostListener('window:beforeunload', ['$event'])
   handleBeforeUnload(event: BeforeUnloadEvent): void {
@@ -953,8 +1584,14 @@ export class AssessmentWorkspaceComponent {
 
   @HostListener('document:keydown.escape')
   handleEscape(): void {
-    if (this.isDirector() && this.selectedAssessment() !== null && this.activeDialog() === null) {
-      this.closeDirectorReviewModal();
+    if (this.isDirector() && this.activeDialog() === null) {
+      if (this.selectedFinalResult() !== null) {
+        this.closeDirectorFinalModal();
+        return;
+      }
+      if (this.selectedAssessment() !== null) {
+        this.closeDirectorReviewModal();
+      }
     }
   }
 
@@ -1056,15 +1693,42 @@ export class AssessmentWorkspaceComponent {
             this.selectedAssignmentKey = this.key(response.data.assignments[0]);
             this.assignmentChanged();
           }
+          if (!this.selectedFinalAssignmentKey && response.data.assignments[0]) {
+            this.selectedFinalAssignmentKey = this.key(response.data.assignments[0]);
+            this.selectedFinalTermId = response.data.assignments[0].terms[0]?.id ?? null;
+          }
+          if (this.selectedFinalAssignment() && this.selectedFinalTermId !== null && typeof this.api.finalSubjectPreview === 'function') {
+            this.loadFinalSubjectPreview(false);
+          }
           this.loadAssessments();
         },
         error: (error: unknown) => this.fail(error),
       });
     } else if (this.isDirector()) {
-      let pending = 2;
-      const done = (): void => { pending -= 1; if (pending === 0) this.busy.set(false); };
+      const hasFinalQueues = typeof this.api.finalSubjectReviewQueue === 'function';
+      let pending = hasFinalQueues ? 5 : 2;
+      const done = (): void => {
+        pending -= 1;
+        if (pending === 0) {
+          this.busy.set(false);
+          const focusSectionId = this.pendingDirectorFocusSectionId;
+          this.pendingDirectorFocusSectionId = null;
+          if (focusSectionId && typeof document !== 'undefined') {
+            setTimeout(() => {
+              if (!document.activeElement || document.activeElement === document.body) {
+                document.getElementById(focusSectionId)?.focus({ preventScroll: true });
+              }
+            }, 0);
+          }
+        }
+      };
       this.api.reviewQueue().subscribe({ next: (response) => { this.reviewQueue.set(response.data); done(); }, error: (error: unknown) => this.fail(error) });
       this.api.reviewQueue('approved').subscribe({ next: (response) => { this.approvedQueue.set(response.data); done(); }, error: (error: unknown) => this.fail(error) });
+      if (hasFinalQueues) {
+        this.api.finalSubjectReviewQueue('submitted').subscribe({ next: (response) => { this.finalReviewQueue.set(response.data); done(); }, error: (error: unknown) => this.failTarget('finalReview', error) });
+        this.api.finalSubjectReviewQueue('approved').subscribe({ next: (response) => { this.finalApprovedQueue.set(response.data); done(); }, error: (error: unknown) => this.failTarget('finalReview', error) });
+        this.api.finalSubjectReviewQueue('published').subscribe({ next: (response) => { this.finalPublishedList.set(response.data); done(); }, error: (error: unknown) => this.failTarget('finalReview', error) });
+      }
     } else if (this.isParent()) {
       this.api.children().subscribe({
         next: (response) => {
@@ -1196,6 +1860,7 @@ export class AssessmentWorkspaceComponent {
   }
 
   confirmArchiveDraft(item: AssessmentRecord): void {
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: 'Archive draft',
       title: `Archive draft “${item.title}”?`,
@@ -1213,11 +1878,12 @@ export class AssessmentWorkspaceComponent {
           this.closeRoster();
         }
         this.loadAssessments();
-      }, () => this.closeDialog());
+      });
     };
   }
 
   confirmCloseAssessment(item: AssessmentRecord): void {
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: 'Close assessment',
       title: `Close “${item.title}”?`,
@@ -1229,7 +1895,7 @@ export class AssessmentWorkspaceComponent {
       this.runFor('list', this.api.close(item.id), 'Assessment closed.', () => {
         this.closeDialog();
         this.loadAssessments();
-      }, () => this.closeDialog());
+      });
     };
   }
 
@@ -1388,6 +2054,7 @@ export class AssessmentWorkspaceComponent {
       return;
     }
 
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: 'Confirm submission',
       title: `Submit marks for “${selected.title}”?`,
@@ -1401,7 +2068,7 @@ export class AssessmentWorkspaceComponent {
         this.closeRoster();
         this.listNotice.set('Results submitted for Director review.');
         this.loadAssessments();
-      }, () => this.closeDialog());
+      });
     };
   }
 
@@ -1473,7 +2140,7 @@ export class AssessmentWorkspaceComponent {
       next: (response) => {
         this.selectedAssessment.set(response.data);
         setTimeout(() => {
-          document.getElementById('director-review-close-btn')?.focus();
+          document.getElementById('director-review-close-btn')?.focus({ preventScroll: true });
         }, 0);
       },
       error: (error: unknown) => this.failTarget('review', error),
@@ -1500,10 +2167,10 @@ export class AssessmentWorkspaceComponent {
     const last = focusables[focusables.length - 1];
     if (event.shiftKey && document.activeElement === first) {
       event.preventDefault();
-      last.focus();
+      last.focus({ preventScroll: true });
     } else if (!event.shiftKey && document.activeElement === last) {
       event.preventDefault();
-      first.focus();
+      first.focus({ preventScroll: true });
     }
   }
 
@@ -1515,15 +2182,20 @@ export class AssessmentWorkspaceComponent {
     this.closeRoster();
     setTimeout(() => {
       if (trigger?.isConnected) {
-        trigger.focus();
+        trigger.focus({ preventScroll: true });
       } else if (fallbackId !== null) {
-        document.getElementById(`director-review-btn-${fallbackId}`)?.focus();
+        (document.getElementById(`director-review-btn-${fallbackId}`) ?? document.getElementById('director-review-section'))
+          ?.focus({ preventScroll: true });
+      } else {
+        document.getElementById('director-review-section')?.focus({ preventScroll: true });
       }
     }, 0);
   }
 
   decide(item: AssessmentRecord, decision: 'approved' | 'rejected'): void {
     const isReject = decision === 'rejected';
+    const isModalOpen = this.selectedAssessment()?.id === item.id;
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: isReject ? 'Reject results' : 'Approve results',
       title: `${isReject ? 'Reject' : 'Approve'} results for “${item.title}”?`,
@@ -1536,29 +2208,36 @@ export class AssessmentWorkspaceComponent {
       noteLabel: 'Reason for rejection',
       notePlaceholder: 'Explain why these results are being rejected',
       noteRequired: isReject,
+      fallbackFocusSelector: isModalOpen ? undefined : '#director-review-section',
     });
     this.pendingDialogAction = (note) => {
       this.runFor('review', this.api.decide(item.id, decision, note ?? undefined), `Results ${decision}.`, () => {
         this.closeDialog();
-        this.closeDirectorReviewModal();
+        if (this.selectedAssessment()?.id === item.id) {
+          this.closeDirectorReviewModal();
+        }
+        this.pendingDirectorFocusSectionId = 'director-review-section';
         this.refresh();
-      }, () => this.closeDialog());
+      });
     };
   }
 
   publish(item: AssessmentRecord): void {
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: 'Confirm publication',
       title: `Publish results for “${item.title}”?`,
       message: 'Published results become visible to enrolled students, linked parents, and authorized school reports.',
       confirmLabel: 'Publish results',
       tone: 'primary',
+      fallbackFocusSelector: '#director-review-section',
     });
     this.pendingDialogAction = () => {
       this.runFor('review', this.api.publish(item.id), 'Results published.', () => {
         this.closeDialog();
+        this.pendingDirectorFocusSectionId = 'director-review-section';
         this.refresh();
-      }, () => this.closeDialog());
+      });
     };
   }
 
@@ -1570,6 +2249,7 @@ export class AssessmentWorkspaceComponent {
   closeDialog(): void {
     this.activeDialog.set(null);
     this.pendingDialogAction = null;
+    this.dialogError.set(null);
   }
 
   loadChildResults(id: number | null = this.selectedChildId()): void {
@@ -1734,8 +2414,286 @@ export class AssessmentWorkspaceComponent {
       mark_correction_requested: 'Mark correction requested',
       mark_correction_approved: 'Mark correction approved',
       mark_correction_rejected: 'Mark correction rejected',
+      final_results_submitted: 'Final results submitted for review',
+      final_results_approved: 'Final results approved by Director',
+      final_results_rejected: 'Final results returned by Director',
+      final_results_published: 'Final results published to students & parents',
+      final_result_revision_submitted: 'Correction revision submitted for approval',
+      final_result_revision_approved: 'Correction revision approved by Director',
+      final_result_revision_rejected: 'Correction revision returned by Director',
+      final_result_revision_published: 'Corrected final result revision published',
     };
     return labels[event] ?? event.replace(/_/g, ' ');
+  }
+
+  selectedFinalAssignment(): AssessmentAssignment | undefined {
+    return this.assignments().find((item) => this.key(item) === this.selectedFinalAssignmentKey);
+  }
+
+  availableFinalTerms(): Array<{ id: number; name: string; sequence: number }> {
+    return this.selectedFinalAssignment()?.terms ?? [];
+  }
+
+  finalAssignmentChanged(): void {
+    this.selectedFinalTermId = this.selectedFinalAssignment()?.terms[0]?.id ?? null;
+    this.finalPreview.set(null);
+    this.finalError.set(null);
+    this.finalNotice.set(null);
+    this.finalCorrectionReason = '';
+    if (this.selectedFinalAssignment() && this.selectedFinalTermId !== null && typeof this.api.finalSubjectPreview === 'function') {
+      this.loadFinalSubjectPreview(false);
+    }
+  }
+
+  finalTermChanged(): void {
+    this.finalPreview.set(null);
+    this.finalError.set(null);
+    this.finalNotice.set(null);
+    this.finalCorrectionReason = '';
+    if (this.selectedFinalAssignment() && this.selectedFinalTermId !== null && typeof this.api.finalSubjectPreview === 'function') {
+      this.loadFinalSubjectPreview(false);
+    }
+  }
+
+  loadFinalSubjectPreview(clearNotice = true): void {
+    const assignment = this.selectedFinalAssignment();
+    const termId = this.selectedFinalTermId;
+    if (!assignment || termId === null) {
+      this.finalError.set('Choose an assigned section, subject, and term first.');
+      return;
+    }
+    this.finalLoading.set(true);
+    this.finalError.set(null);
+    if (clearNotice) {
+      this.finalNotice.set(null);
+    }
+    this.api.finalSubjectPreview(assignment.section_id, assignment.subject_id, termId).subscribe({
+      next: (response) => {
+        this.finalLoading.set(false);
+        this.finalPreview.set(response.data);
+      },
+      error: (error: unknown) => {
+        this.finalLoading.set(false);
+        this.failTarget('final', error);
+      },
+    });
+  }
+
+  submitFinalSubjectResults(preview: FinalSubjectResultPreview): void {
+    if (preview.counts.blocked) {
+      this.finalError.set(preview.blockers[0] ?? 'Resolve incomplete marks or assignments before submitting.');
+      return;
+    }
+    const reason = this.finalCorrectionReason.trim();
+    if (preview.requires_correction_reason && reason.length < 10) {
+      this.finalError.set('Enter a correction reason of at least 10 characters before submitting a revision of published final results.');
+      return;
+    }
+
+    const scopeLabel = `${preview.scope.grade} · ${preview.scope.school_class} / ${preview.scope.section} · ${preview.scope.subject} (${preview.scope.term})`;
+    this.dialogError.set(null);
+    this.activeDialog.set({
+      eyebrow: preview.requires_correction_reason ? 'Submit final result revision' : 'Submit final subject results',
+      title: preview.requires_correction_reason
+        ? `Submit revised final results for ${scopeLabel}?`
+        : `Submit final results for ${scopeLabel}?`,
+      message: preview.requires_correction_reason
+        ? 'Previously published results stay visible to students and parents until the Director approves and publishes this revision.'
+        : 'All active students in this section will be submitted together for Director review. Final results become locked after submission.',
+      confirmLabel: preview.requires_correction_reason ? 'Submit revision' : 'Submit for review',
+      tone: 'primary',
+    });
+    this.pendingDialogAction = () => {
+      this.runFor(
+        'final',
+        this.api.submitFinalSubjectResult({
+          section_id: preview.scope.section_id,
+          subject_id: preview.scope.subject_id,
+          term_id: preview.scope.term_id,
+          correction_reason: preview.requires_correction_reason ? reason : null,
+        }),
+        preview.requires_correction_reason
+          ? 'Final subject result revision submitted for Director approval.'
+          : 'Final subject results submitted for Director review.',
+        () => {
+          this.closeDialog();
+          this.finalCorrectionReason = '';
+          this.loadFinalSubjectPreview(false);
+        },
+      );
+    };
+  }
+
+  inspectFinalResult(item: FinalSubjectResultRecord, event?: Event): void {
+    this.lastFinalReviewTrigger = (event?.currentTarget as HTMLElement | null) ?? null;
+    this.lastFinalReviewId = item.id;
+    this.finalReviewError.set(null);
+    this.api.finalSubjectResult(item.id).subscribe({
+      next: (response) => {
+        this.selectedFinalResult.set(response.data);
+        setTimeout(() => {
+          document.getElementById('director-final-close-btn')?.focus({ preventScroll: true });
+        }, 0);
+      },
+      error: (error: unknown) => this.failTarget('finalReview', error),
+    });
+  }
+
+  onDirectorFinalBackdropClick(event: MouseEvent): void {
+    if (event.target === event.currentTarget && this.activeDialog() === null) {
+      this.closeDirectorFinalModal();
+    }
+  }
+
+  closeDirectorFinalModal(): void {
+    const trigger = this.lastFinalReviewTrigger;
+    const fallbackId = this.lastFinalReviewId;
+    this.lastFinalReviewTrigger = null;
+    this.lastFinalReviewId = null;
+    this.selectedFinalResult.set(null);
+    setTimeout(() => {
+      if (trigger?.isConnected) {
+        trigger.focus({ preventScroll: true });
+      } else if (fallbackId !== null) {
+        (document.getElementById(`director-final-review-btn-${fallbackId}`) ?? document.getElementById('director-final-review-queue'))
+          ?.focus({ preventScroll: true });
+      } else {
+        document.getElementById('director-final-review-queue')?.focus({ preventScroll: true });
+      }
+    }, 0);
+  }
+
+  decideFinalResult(item: FinalSubjectResultRecord, decision: 'approved' | 'rejected'): void {
+    const isReject = decision === 'rejected';
+    const isModalOpen = this.selectedFinalResult()?.id === item.id;
+    const label = this.formatFinalScope(item);
+    this.dialogError.set(null);
+    this.activeDialog.set({
+      eyebrow: isReject ? 'Return final subject results' : 'Approve final subject results',
+      title: `${isReject ? 'Return' : 'Approve'} final results for ${label}?`,
+      message: isReject
+        ? 'Enter a required comment explaining what needs correction before the teacher can resubmit.'
+        : 'Approved final subject results will move to the Ready to publish queue.',
+      confirmLabel: isReject ? 'Return for revision' : 'Approve final results',
+      tone: isReject ? 'danger' : 'primary',
+      showNote: isReject,
+      noteLabel: 'Return comment',
+      notePlaceholder: 'Explain why these final subject results are being returned',
+      noteRequired: isReject,
+      fallbackFocusSelector: isModalOpen ? undefined : '#director-final-review-queue',
+    });
+    this.pendingDialogAction = (note) => {
+      this.runFor(
+        'finalReview',
+        this.api.decideFinalSubjectResult(item.id, decision, note ?? undefined),
+        isReject ? 'Final subject results returned for revision.' : 'Final subject results approved.',
+        () => {
+          this.closeDialog();
+          if (this.selectedFinalResult()?.id === item.id) {
+            this.closeDirectorFinalModal();
+          }
+          this.pendingDirectorFocusSectionId = 'director-final-review-queue';
+          this.refresh();
+        },
+      );
+    };
+  }
+
+  publishFinalResult(item: FinalSubjectResultRecord): void {
+    const isModalOpen = this.selectedFinalResult()?.id === item.id;
+    const label = this.formatFinalScope(item);
+    this.dialogError.set(null);
+    this.activeDialog.set({
+      eyebrow: 'Confirm publication',
+      title: item.is_revision ? `Publish revised final results for ${label}?` : `Publish final results for ${label}?`,
+      message: item.is_revision
+        ? 'The updated final subject result revision will replace the previously published revision and notify affected students and parents.'
+        : 'Published final subject results become visible in student and linked parent Published results tables.',
+      confirmLabel: item.is_revision ? 'Publish revised results' : 'Publish final results',
+      tone: 'primary',
+      fallbackFocusSelector: isModalOpen ? undefined : '#director-final-review-queue',
+    });
+    this.pendingDialogAction = () => {
+      this.runFor(
+        'finalReview',
+        this.api.publishFinalSubjectResult(item.id),
+        item.is_revision ? 'Revised final subject results published.' : 'Final subject results published.',
+        () => {
+          this.closeDialog();
+          if (this.selectedFinalResult()?.id === item.id) {
+            this.closeDirectorFinalModal();
+          }
+          this.pendingDirectorFocusSectionId = 'director-final-review-queue';
+          this.refresh();
+        },
+      );
+    };
+  }
+
+  formatFinalScope(item: FinalSubjectResultRecord): string {
+    return [item.grade, [item.school_class, item.section].filter(Boolean).join(' / '), item.subject]
+      .filter(Boolean)
+      .join(' · ') || 'Final subject result';
+  }
+
+  finalStatusLabel(status?: string | null, publishedRevision?: number): string {
+    if ((publishedRevision ?? 0) > 0 && status === 'published') {
+      return `Published · Rev ${publishedRevision}`;
+    }
+    switch (status) {
+      case 'submitted': return (publishedRevision ?? 0) > 0 ? 'Revision submitted' : 'Submitted for review';
+      case 'approved': return (publishedRevision ?? 0) > 0 ? 'Revision approved' : 'Approved';
+      case 'rejected': return 'Returned for revision';
+      case 'published': return 'Published';
+      default: return 'Not submitted';
+    }
+  }
+
+  finalStatusTone(status?: string | null, publishedRevision?: number): string {
+    if (status === 'published' || status === 'approved' || ((publishedRevision ?? 0) > 0 && status !== 'rejected')) {
+      return status === 'rejected' ? 'danger' : (status === 'submitted' ? 'info' : 'ok');
+    }
+    if (status === 'submitted') return 'info';
+    if (status === 'rejected') return 'danger';
+    return 'neutral';
+  }
+
+  anyFinalRowHasGrade(rows: FinalSubjectPreviewRow[]): boolean {
+    return rows.some((row) => Boolean(row.grade) || this.isIncompleteRow(row));
+  }
+
+  anyFinalEntryHasGrade(entries: FinalSubjectResultRecord['entries']): boolean {
+    return entries.some((entry) => Boolean(entry.grade) || this.isIncompleteEntry(entry));
+  }
+
+  isIncompleteRow(row: FinalSubjectPreviewRow): boolean {
+    return Boolean(row.is_incomplete) || row.grade === 'I' || row.incomplete_assignment_count > 0;
+  }
+
+  rowIncompleteAssignments(row: FinalSubjectPreviewRow): IncompleteAssignmentRef[] {
+    if (row.incomplete_assignments && row.incomplete_assignments.length > 0) {
+      return row.incomplete_assignments;
+    }
+
+    return row.assignments
+      .filter((item): item is typeof item & { incomplete: 'missing_submission' | 'ungraded' } => item.incomplete !== null)
+      .map((item) => ({ assignment_id: item.assignment_id, title: item.title, submission_status: item.submission_status, incomplete: item.incomplete }));
+  }
+
+  isIncompleteEntry(entry: FinalSubjectResultRecord['entries'][number]): boolean {
+    return Boolean(entry.is_incomplete)
+      || entry.grade === 'I'
+      || entry.breakdown.assignments.some((item) => item.incomplete !== null);
+  }
+
+  countIncompleteEntries(entries: FinalSubjectResultRecord['entries']): number {
+    return entries.filter((entry) => this.isIncompleteEntry(entry)).length;
+  }
+
+  formatIncompleteList(items: IncompleteAssignmentRef[]): string {
+    return items
+      .map((item) => `${item.title} (${item.incomplete === 'ungraded' ? 'Ungraded' : 'Missing submission'})`)
+      .join(', ');
   }
 
   progressPercent(graded: number, total: number): number {
@@ -1748,6 +2706,7 @@ export class AssessmentWorkspaceComponent {
       onProceed();
       return;
     }
+    this.dialogError.set(null);
     this.activeDialog.set({
       eyebrow: 'Unsaved marks',
       title: 'Discard unsaved mark changes?',
@@ -1843,13 +2802,14 @@ export class AssessmentWorkspaceComponent {
   }
 
   private runFor<T>(
-    target: 'create' | 'list' | 'marks' | 'review',
+    target: 'create' | 'list' | 'marks' | 'review' | 'final' | 'finalReview',
     request: import('rxjs').Observable<T>,
     message: string,
     after: () => void,
     onError?: () => void,
   ): void {
     this.busy.set(true);
+    this.dialogError.set(null);
     this.setFeedback(target, null, null);
     request.subscribe({
       next: () => {
@@ -1864,18 +2824,23 @@ export class AssessmentWorkspaceComponent {
     });
   }
 
-  private setFeedback(target: 'create' | 'list' | 'marks' | 'review' | 'results' | 'export', err: string | null, ok: string | null): void {
+  private setFeedback(target: 'create' | 'list' | 'marks' | 'review' | 'final' | 'finalReview' | 'results' | 'export', err: string | null, ok: string | null): void {
     this.error.set(err);
     this.notice.set(ok);
+    if (err !== null && this.activeDialog() !== null) {
+      this.dialogError.set(err);
+    }
     if (target === 'create') { this.createError.set(err); this.createNotice.set(ok); }
     else if (target === 'list') { this.listError.set(err); this.listNotice.set(ok); }
     else if (target === 'marks') { this.marksError.set(err); this.marksNotice.set(ok); }
     else if (target === 'review') { this.reviewError.set(err); this.reviewNotice.set(ok); }
+    else if (target === 'final') { this.finalError.set(err); this.finalNotice.set(ok); }
+    else if (target === 'finalReview') { this.finalReviewError.set(err); this.finalReviewNotice.set(ok); }
     else if (target === 'results') { this.resultsError.set(err); }
     else if (target === 'export') { this.exportError.set(err); this.exportNotice.set(ok); }
   }
 
-  private failTarget(target: 'create' | 'list' | 'marks' | 'review' | 'results' | 'export', error: unknown): void {
+  private failTarget(target: 'create' | 'list' | 'marks' | 'review' | 'final' | 'finalReview' | 'results' | 'export', error: unknown): void {
     this.busy.set(false);
     const response = error as HttpErrorResponse;
     if (typeof Blob !== 'undefined' && response?.error instanceof Blob) {
@@ -1934,6 +2899,7 @@ export class AssessmentWorkspaceComponent {
 
   gradeTone(grade: string | null | undefined, percentage: number | null | undefined): 'a' | 'b' | 'c' | 'low' | 'neutral' {
     const normalized = (grade ?? '').trim().toUpperCase();
+    if (normalized === 'I' || normalized.startsWith('I ')) return 'neutral';
     if (normalized.startsWith('A')) return 'a';
     if (normalized.startsWith('B')) return 'b';
     if (normalized.startsWith('C')) return 'c';
@@ -1967,7 +2933,7 @@ export class AssessmentWorkspaceComponent {
   }
 
   hasConfiguredGrade(result: StudentResults): boolean {
-    return result.grading_scale !== null || result.subject_results.some((item) => Boolean(item.grade));
+    return result.grading_scale !== null || result.subject_results.some((item) => Boolean(item.grade) || Boolean(item.is_incomplete));
   }
 
   readonlyCounts(assessment: AssessmentRecord): { entered: number; absent: number; missing: number; total: number } {
