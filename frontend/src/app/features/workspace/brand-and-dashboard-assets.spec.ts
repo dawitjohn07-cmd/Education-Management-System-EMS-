@@ -59,7 +59,7 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
     expect(sidebarLogo?.getAttribute('src')).toBe('images/ems-logo.svg');
     expect(appFixture.nativeElement.querySelector('.drawer-brand-mark')?.textContent?.trim()).toBe('');
 
-    // 2. Landing page (header, hero preview, footer)
+    // 2. Landing page (header, footer)
     TestBed.resetTestingModule();
     await TestBed.configureTestingModule({
       imports: [LandingPageComponent],
@@ -71,7 +71,10 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
     const landingLogos = Array.from(
       landingFixture.nativeElement.querySelectorAll('img[src="images/ems-logo.svg"]') as NodeListOf<HTMLImageElement>,
     );
-    expect(landingLogos.length).toBe(3);
+    expect(landingLogos.length).toBe(2);
+    expect(landingFixture.nativeElement.querySelector('.scene svg')).not.toBeNull();
+    expect(landingFixture.nativeElement.querySelectorAll('.feats .fc').length).toBe(4);
+    expect(landingFixture.nativeElement.querySelectorAll('.roles li').length).toBe(7);
 
     // 3. Sign-in page
     TestBed.resetTestingModule();
@@ -295,5 +298,70 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
     expect(fixture.componentInstance.dashboardMetrics()).toEqual([]);
     expect(fixture.componentInstance.officerAnalytics()).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('Some dashboard data could not be loaded.');
+  });
+
+  it('preserves real login validation, password toggle, and AuthService sign-in on the redesigned login page', async () => {
+    const loginMock = vi.fn(() =>
+      of({
+        id: 7,
+        name: 'Teacher QA',
+        email: 'qa.teacher@ems-demo.test',
+        email_verified: true,
+        must_change_password: false,
+        roles: ['teacher'],
+        schools: [{ id: 1, name: 'Menelik' }],
+      }),
+    );
+
+    await TestBed.configureTestingModule({
+      imports: [LoginPageComponent],
+      providers: [
+        provideRouter([{ path: 'workspace', component: LandingPageComponent }]),
+        { provide: AuthService, useValue: { login: loginMock } },
+      ],
+    }).compileComponents();
+
+    const router = TestBed.inject(Router);
+    const navSpy = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+
+    const fixture = TestBed.createComponent(LoginPageComponent);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('aside.side .book')).not.toBeNull();
+    expect(el.querySelectorAll('aside.side s').length).toBe(16);
+
+    const passwordInput = el.querySelector('#password') as HTMLInputElement;
+    const eyeBtn = el.querySelector('button.eye') as HTMLButtonElement;
+    expect(passwordInput.type).toBe('password');
+    expect(eyeBtn.textContent?.trim()).toBe('Show');
+
+    eyeBtn.click();
+    fixture.detectChanges();
+    expect(passwordInput.type).toBe('text');
+    expect(eyeBtn.textContent?.trim()).toBe('Hide');
+
+    const submitBtn = el.querySelector('button[type="submit"]') as HTMLButtonElement;
+    submitBtn.click();
+    fixture.detectChanges();
+    expect(loginMock).not.toHaveBeenCalled();
+    expect(el.querySelector('#email-err')?.classList.contains('show')).toBe(true);
+    expect(el.querySelector('#pw-err')?.classList.contains('show')).toBe(true);
+
+    fixture.componentInstance.form.setValue({
+      email: 'qa.teacher@ems-demo.test',
+      password: 'Password#123',
+      remember: true,
+    });
+    fixture.detectChanges();
+
+    submitBtn.click();
+    fixture.detectChanges();
+    expect(loginMock).toHaveBeenCalledWith({
+      email: 'qa.teacher@ems-demo.test',
+      password: 'Password#123',
+      remember: true,
+    });
+    expect(navSpy).toHaveBeenCalledWith('/workspace');
   });
 });
