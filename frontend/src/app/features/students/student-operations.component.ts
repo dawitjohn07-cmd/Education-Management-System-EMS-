@@ -70,39 +70,52 @@ function isRecord(value: unknown): value is Record<string, unknown> {
       }
 
       @if (editingStudent(); as student) {
-        <section class="panel" id="student-edit-panel" tabindex="-1">
-          <div class="panel-heading"><div><p class="eyebrow">Record officer</p><h2>Edit {{ student.first_name }} {{ student.last_name }}</h2></div></div>
-          @if (editError()) { <div class="notice error" role="alert">{{ editError() }}</div> }
-          @if (editNotice()) { <div class="notice success" role="status">{{ editNotice() }}</div> }
-          <form class="form-grid" (ngSubmit)="saveStudentEdit()">
-            <label>First name<input name="edit_student_first_name" [(ngModel)]="studentEditDraft.first_name" maxlength="120" required></label>
-            <label>Middle name<input name="edit_student_middle_name" [(ngModel)]="studentEditDraft.middle_name" maxlength="120"></label>
-            <label>Last name<input name="edit_student_last_name" [(ngModel)]="studentEditDraft.last_name" maxlength="120" required></label>
-            <label>Date of birth<input name="edit_student_date_of_birth" type="date" [(ngModel)]="studentEditDraft.date_of_birth"></label>
-            <label>Gender<select name="edit_student_gender" [(ngModel)]="studentEditDraft.gender"><option value="">Not specified</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label>
-            <label>Status<select name="edit_student_status" [(ngModel)]="studentEditDraft.status" required><option value="active">Active</option><option value="inactive">Inactive</option><option value="graduated">Graduated</option><option value="transferred">Transferred</option></select></label>
-            <div class="wide form-actions"><button type="submit" [disabled]="busy()">Save student</button><button type="button" class="secondary" (click)="cancelStudentEdit()" [disabled]="busy()">Cancel</button></div>
-          </form>
-        </section>
+        <div class="dialog-backdrop" (click)="$event.target === $event.currentTarget && !busy() && cancelStudentEdit()">
+          <section class="confirmation-dialog form-modal" id="student-edit-panel" role="dialog" aria-modal="true" aria-labelledby="student-edit-title" tabindex="-1">
+            <div class="form-modal-header">
+              <div><p class="eyebrow">Record officer</p><h2 id="student-edit-title">Edit {{ student.first_name }} {{ student.last_name }}</h2></div>
+              <button type="button" class="secondary" (click)="cancelStudentEdit()" [disabled]="busy()" aria-label="Close edit student dialog">Close</button>
+            </div>
+            <div class="form-modal-body">
+              @if (editError()) { <div class="notice error" role="alert">{{ editError() }}</div> }
+              @if (editNotice()) { <div class="notice success" role="status">{{ editNotice() }}</div> }
+              <form class="form-grid" (ngSubmit)="saveStudentEdit()">
+                <label>First name<input name="edit_student_first_name" [(ngModel)]="studentEditDraft.first_name" maxlength="120" required></label>
+                <label>Middle name<input name="edit_student_middle_name" [(ngModel)]="studentEditDraft.middle_name" maxlength="120"></label>
+                <label>Last name<input name="edit_student_last_name" [(ngModel)]="studentEditDraft.last_name" maxlength="120" required></label>
+                <label>Date of birth<input name="edit_student_date_of_birth" type="date" [(ngModel)]="studentEditDraft.date_of_birth"></label>
+                <label>Gender<select name="edit_student_gender" [(ngModel)]="studentEditDraft.gender"><option value="">Not specified</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label>
+                <label>Status<select name="edit_student_status" [(ngModel)]="studentEditDraft.status" required><option value="active">Active</option><option value="inactive">Inactive</option><option value="graduated">Graduated</option><option value="transferred">Transferred</option></select></label>
+                <div class="wide form-modal-actions"><button type="button" class="secondary" (click)="cancelStudentEdit()" [disabled]="busy()">Cancel</button><button type="submit" [disabled]="busy()">{{ busy() ? 'Saving…' : 'Save student' }}</button></div>
+              </form>
+            </div>
+          </section>
+        </div>
       }
 
       @if (canRegister()) {
         @if (enrollmentStudent(); as student) {
           @if (options(); as setup) {
-            <section class="panel">
-              <p class="eyebrow">Record officer</p>
-              <h2>Enroll {{ student.first_name }} {{ student.last_name }} for another academic year</h2>
-              @if (enrollmentError()) { <div class="notice error" role="alert">{{ enrollmentError() }}</div> }
-              @if (enrollmentNotice()) { <div class="notice success" role="status">{{ enrollmentNotice() }}</div> }
-              <form class="form-grid" (ngSubmit)="enrollStudent()">
-                <label>Academic year<select name="enrollment_year" [(ngModel)]="enrollmentDraft.academic_year_id" (ngModelChange)="enrollmentYearChanged()" required><option [ngValue]="null">Choose year</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }</select></label>
-                <label>Grade Level<select name="enrollment_class" [(ngModel)]="enrollmentDraft.school_class_id" (ngModelChange)="enrollmentClassChanged()" required><option [ngValue]="null">Choose grade level</option>@for (item of enrollmentClasses(); track item.id) { <option [ngValue]="item.id">{{ item.grade_level.name }}</option> }</select></label>
-                <label>Section<select name="enrollment_section" [(ngModel)]="enrollmentDraft.section_id" required><option [ngValue]="null">Choose section</option>@for (section of enrollmentClass()?.sections ?? []; track section.id) { <option [ngValue]="section.id">{{ section.name }}</option> }</select></label>
-                <label>Enrolled on<input name="enrollment_date" type="date" [(ngModel)]="enrollmentDraft.enrolled_on" required></label>
-                <div class="wide form-actions"><button type="submit" [disabled]="busy() || !enrollmentDraft.academic_year_id || !enrollmentDraft.school_class_id || !enrollmentDraft.section_id">Enroll student</button><button class="secondary" type="button" (click)="cancelEnrollment()" [disabled]="busy()">Cancel</button></div>
-              </form>
-              <p class="help">The selected year, class, and section must belong to this student's school. A student can have only one enrollment per academic year.</p>
-            </section>
+            <div class="dialog-backdrop" (click)="$event.target === $event.currentTarget && !busy() && cancelEnrollment()">
+              <section class="confirmation-dialog form-modal" id="student-enroll-modal" role="dialog" aria-modal="true" aria-labelledby="student-enroll-title" tabindex="-1">
+                <div class="form-modal-header">
+                  <div><p class="eyebrow">Record officer</p><h2 id="student-enroll-title">Enroll {{ student.first_name }} {{ student.last_name }} for another academic year</h2></div>
+                  <button type="button" class="secondary" (click)="cancelEnrollment()" [disabled]="busy()" aria-label="Close enrollment dialog">Close</button>
+                </div>
+                <div class="form-modal-body">
+                  @if (enrollmentError()) { <div class="notice error" role="alert">{{ enrollmentError() }}</div> }
+                  @if (enrollmentNotice()) { <div class="notice success" role="status">{{ enrollmentNotice() }}</div> }
+                  <form class="form-grid" (ngSubmit)="enrollStudent()">
+                    <label>Academic year<select name="enrollment_year" [(ngModel)]="enrollmentDraft.academic_year_id" (ngModelChange)="enrollmentYearChanged()" required><option [ngValue]="null">Choose year</option>@for (year of setup.academic_years; track year.id) { <option [ngValue]="year.id">{{ year.name }}{{ year.is_current ? ' (current)' : '' }}</option> }</select></label>
+                    <label>Grade Level<select name="enrollment_class" [(ngModel)]="enrollmentDraft.school_class_id" (ngModelChange)="enrollmentClassChanged()" required><option [ngValue]="null">Choose grade level</option>@for (item of enrollmentClasses(); track item.id) { <option [ngValue]="item.id">{{ item.grade_level.name }}</option> }</select></label>
+                    <label>Section<select name="enrollment_section" [(ngModel)]="enrollmentDraft.section_id" required><option [ngValue]="null">Choose section</option>@for (section of enrollmentClass()?.sections ?? []; track section.id) { <option [ngValue]="section.id">{{ section.name }}</option> }</select></label>
+                    <label>Enrolled on<input name="enrollment_date" type="date" [(ngModel)]="enrollmentDraft.enrolled_on" required></label>
+                    <div class="wide form-modal-actions"><button class="secondary" type="button" (click)="cancelEnrollment()" [disabled]="busy()">Cancel</button><button type="submit" [disabled]="busy() || !enrollmentDraft.academic_year_id || !enrollmentDraft.school_class_id || !enrollmentDraft.section_id">{{ busy() ? 'Enrolling…' : 'Enroll student' }}</button></div>
+                  </form>
+                  <p class="help">The selected year, class, and section must belong to this student's school. A student can have only one enrollment per academic year.</p>
+                </div>
+              </section>
+            </div>
           }
         }
       }
@@ -130,7 +143,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
         @if (canManageAcademics() && filters.academic_year_id && !isSelectedYearCurrent()) { <p class="help">Choose the school's active current academic year to export its roster.</p> }
         @if (canManageAcademics() && !filters.academic_year_id) { <p class="help">Select the school's active current academic year to export its roster.</p> }
         @if (students().length === 0 && !busy()) { <p class="empty">No students matched these filters.</p> }
-        <div class="table-wrap"><table><thead><tr><th>Registration</th><th>Student</th><th>Class</th><th>Status</th>@if (canRegister()) { <th>Actions</th> }</tr></thead><tbody>@for (student of students(); track student.id) { <tr><td>{{ student.registration_number }}</td><td>{{ student.first_name }} {{ student.middle_name || '' }} {{ student.last_name }}</td><td>{{ student.enrollments[0]?.class || 'Not enrolled' }}</td><td><span class="badge" [attr.data-tone]="student.status === 'active' ? 'ok' : student.status === 'inactive' ? 'bad' : 'info'">{{ student.status }}</span></td>@if (canRegister()) { <td><div class="table-actions"><button class="secondary" type="button" (click)="editStudent(student)">Edit</button><button class="secondary" type="button" (click)="openEnrollment(student)">Enroll for another year</button><button class="danger" type="button" (click)="deleteStudent(student, $event.currentTarget)" [disabled]="busy()">Delete</button></div></td> }</tr> }</tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Registration</th><th>Student</th><th>Class</th><th>Status</th>@if (canRegister()) { <th>Actions</th> }</tr></thead><tbody>@for (student of students(); track student.id) { <tr><td>{{ student.registration_number }}</td><td>{{ student.first_name }} {{ student.middle_name || '' }} {{ student.last_name }}</td><td>{{ student.enrollments[0]?.class || 'Not enrolled' }}</td><td><span class="badge" [attr.data-tone]="student.status === 'active' ? 'ok' : student.status === 'inactive' ? 'bad' : 'info'">{{ student.status }}</span></td>@if (canRegister()) { <td><div class="table-actions"><button class="secondary" type="button" (click)="editStudent(student, $event.currentTarget)">Edit</button><button class="secondary" type="button" (click)="openEnrollment(student, $event.currentTarget)">Enroll for another year</button><button class="danger" type="button" (click)="deleteStudent(student, $event.currentTarget)" [disabled]="busy()">Delete</button></div></td> }</tr> }</tbody></table></div>
         @if (studentCount() > 0) {
           <nav class="pagination-bar" aria-label="Students pagination">
             <p class="pagination-summary">Showing {{ rangeFrom() ?? 0 }}–{{ rangeTo() ?? students().length }} of {{ studentCount() }} students</p>
@@ -188,6 +201,8 @@ export class StudentOperationsComponent {
   readonly optionsError = signal<string | null>(null);
   readonly enrollmentStudent = signal<StudentView | null>(null);
   readonly editingStudent = signal<StudentView | null>(null);
+  private lastEnrollmentTrigger: HTMLElement | null = null;
+  private lastEditTrigger: HTMLElement | null = null;
   private lastStudentDeleteTrigger: HTMLElement | null = null;
   readonly studentPendingDelete = signal<StudentView | null>(null);
 
@@ -283,7 +298,10 @@ export class StudentOperationsComponent {
     return this.enrollmentClasses().find((schoolClass) => schoolClass.id === this.enrollmentDraft.school_class_id);
   }
 
-  openEnrollment(student: StudentView): void {
+  openEnrollment(student: StudentView, trigger?: EventTarget | null): void {
+    this.lastEnrollmentTrigger = trigger instanceof HTMLElement
+      ? trigger
+      : (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
     this.enrollmentStudent.set(student);
     this.enrollmentDraft = {
       academic_year_id: null,
@@ -291,8 +309,15 @@ export class StudentOperationsComponent {
       section_id: null,
       enrolled_on: new Date().toISOString().slice(0, 10),
     };
+    this.enrollmentError.set(null);
+    this.enrollmentNotice.set(null);
     this.error.set(null);
     this.notice.set(null);
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        document.querySelector<HTMLElement>('#student-enroll-modal select[name="enrollment_year"]')?.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
   enrollmentYearChanged(): void {
@@ -305,11 +330,26 @@ export class StudentOperationsComponent {
   }
 
   cancelEnrollment(): void {
+    const wasOpen = this.enrollmentStudent() !== null;
     this.enrollmentStudent.set(null);
+    this.enrollmentError.set(null);
+    this.enrollmentNotice.set(null);
+    if (wasOpen && typeof document !== 'undefined') {
+      const trigger = this.lastEnrollmentTrigger;
+      this.lastEnrollmentTrigger = null;
+      setTimeout(() => {
+        if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
-  editStudent(student: StudentView): void {
+  editStudent(student: StudentView, trigger?: EventTarget | null): void {
+    this.lastEditTrigger = trigger instanceof HTMLElement
+      ? trigger
+      : (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
     this.editingStudent.set(student);
+    this.editError.set(null);
+    this.editNotice.set(null);
     this.studentEditDraft = {
       first_name: student.first_name,
       middle_name: student.middle_name ?? '',
@@ -318,11 +358,25 @@ export class StudentOperationsComponent {
       gender: student.gender === 'female' || student.gender === 'male' || student.gender === 'other' ? student.gender : '',
       status: student.status === 'inactive' || student.status === 'graduated' || student.status === 'transferred' ? student.status : 'active',
     };
-    this.scrollToEditor('student-edit-panel');
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        document.querySelector<HTMLElement>('#student-edit-panel input[name="edit_student_first_name"]')?.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
   cancelStudentEdit(): void {
+    const wasOpen = this.editingStudent() !== null;
     this.editingStudent.set(null);
+    this.editError.set(null);
+    this.editNotice.set(null);
+    if (wasOpen && typeof document !== 'undefined') {
+      const trigger = this.lastEditTrigger;
+      this.lastEditTrigger = null;
+      setTimeout(() => {
+        if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
   saveStudentEdit(): void {
@@ -344,7 +398,7 @@ export class StudentOperationsComponent {
     }).subscribe({
       next: () => {
         this.busy.set(false);
-        this.editingStudent.set(null);
+        this.cancelStudentEdit();
         this.rosterNotice.set('Student details updated.');
         this.notice.set('Student details updated.');
         this.loadStudents();
@@ -360,8 +414,13 @@ export class StudentOperationsComponent {
 
   @HostListener('document:keydown.escape')
   handleEscape(): void {
-    if (this.studentPendingDelete() && !this.busy()) {
+    if (this.busy()) return;
+    if (this.studentPendingDelete()) {
       this.cancelStudentDelete();
+    } else if (this.editingStudent()) {
+      this.cancelStudentEdit();
+    } else if (this.enrollmentStudent()) {
+      this.cancelEnrollment();
     }
   }
 
@@ -435,7 +494,7 @@ export class StudentOperationsComponent {
     this.api.enroll(student.id, this.enrollmentDraft).subscribe({
       next: () => {
         this.busy.set(false);
-        this.enrollmentStudent.set(null);
+        this.cancelEnrollment();
         this.rosterNotice.set('Student enrolled for the selected academic year.');
         this.notice.set('Student enrolled for the selected academic year.');
         this.loadStudents();

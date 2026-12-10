@@ -134,7 +134,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
                 <td>{{ account.email }}</td>
                 <td>{{ parentStudentSummary(account) }}</td>
                 <td><span class="badge" [attr.data-tone]="account.is_active ? 'ok' : 'bad'">{{ account.is_active ? 'Active' : 'Inactive' }}</span></td>
-                <td><div class="table-actions"><button type="button" class="secondary" (click)="editParent(account)">Edit</button><button type="button" class="secondary" (click)="startLinkingStudent(account)" [disabled]="parentSaving() || !account.is_active">Link student</button><button type="button" class="danger" (click)="deleteParent(account, $event.currentTarget)" [disabled]="parentSaving()">Delete</button></div></td>
+                <td><div class="table-actions"><button type="button" class="secondary" (click)="editParent(account, $event.currentTarget)">Edit</button><button type="button" class="secondary" (click)="startLinkingStudent(account)" [disabled]="parentSaving() || !account.is_active">Link student</button><button type="button" class="danger" (click)="deleteParent(account, $event.currentTarget)" [disabled]="parentSaving()">Delete</button></div></td>
               </tr>
               @if (linkingStudentToParent()?.id === account.id) {
                 <tr class="parent-link-row">
@@ -160,17 +160,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
           </tbody></table></div>
         }
         @if (editingParent(); as account) {
-          <section class="panel" id="parent-edit-panel" tabindex="-1">
-          <h3>Edit {{ account.first_name }} {{ account.last_name }}</h3>
-          <form class="form-grid" (ngSubmit)="saveParent()">
-            <label>First name<input name="edit_parent_first_name" [(ngModel)]="parentEditDraft.first_name" maxlength="120" required></label>
-            <label>Last name<input name="edit_parent_last_name" [(ngModel)]="parentEditDraft.last_name" maxlength="120" required></label>
-            <label>Email<input name="edit_parent_email" type="email" [(ngModel)]="parentEditDraft.email" maxlength="255" required></label>
-            <label>Phone (optional)<input name="edit_parent_phone" [(ngModel)]="parentEditDraft.phone" maxlength="40"></label>
-            <div class="wide form-actions"><button type="submit" [disabled]="parentSaving()">Save parent changes</button><button type="button" class="secondary" (click)="cancelParentEdit()" [disabled]="parentSaving()">Cancel</button></div>
-          </form>
-          </section>
-      }
+          <div class="dialog-backdrop" (click)="$event.target === $event.currentTarget && !parentSaving() && cancelParentEdit()">
+            <section class="confirmation-dialog form-modal" id="parent-edit-panel" role="dialog" aria-modal="true" aria-labelledby="parent-edit-title" tabindex="-1">
+              <div class="form-modal-header">
+                <div><p class="eyebrow">Parent account</p><h2 id="parent-edit-title">Edit {{ account.first_name }} {{ account.last_name }}</h2></div>
+                <button type="button" class="secondary" (click)="cancelParentEdit()" [disabled]="parentSaving()" aria-label="Close edit parent dialog">Close</button>
+              </div>
+              <div class="form-modal-body">
+                @if (parentEditError()) { <div class="notice error" role="alert">{{ parentEditError() }}</div> }
+                <form class="form-grid" (ngSubmit)="saveParent()">
+                  <label>First name<input name="edit_parent_first_name" [(ngModel)]="parentEditDraft.first_name" maxlength="120" required></label>
+                  <label>Last name<input name="edit_parent_last_name" [(ngModel)]="parentEditDraft.last_name" maxlength="120" required></label>
+                  <label>Email<input name="edit_parent_email" type="email" [(ngModel)]="parentEditDraft.email" maxlength="255" required></label>
+                  <label>Phone (optional)<input name="edit_parent_phone" [(ngModel)]="parentEditDraft.phone" maxlength="40"></label>
+                  <div class="wide form-modal-actions"><button type="button" class="secondary" (click)="cancelParentEdit()" [disabled]="parentSaving()">Cancel</button><button type="submit" [disabled]="parentSaving()">{{ parentSaving() ? 'Saving…' : 'Save parent changes' }}</button></div>
+                </form>
+              </div>
+            </section>
+          </div>
+        }
       </section>
     </main>
   `,
@@ -193,7 +201,9 @@ export class StudentParentRegistrationComponent implements OnInit {
   readonly parentSaving = signal(false);
   readonly parentManagementError = signal<string | null>(null);
   readonly parentManagementNotice = signal<string | null>(null);
+  readonly parentEditError = signal<string | null>(null);
   readonly editingParent = signal<ManagedParentAccount | null>(null);
+  private lastParentEditTrigger: HTMLElement | null = null;
   readonly linkingStudentToParent = signal<ManagedParentAccount | null>(null);
   readonly pendingParentDelete = signal<ManagedParentAccount | null>(null);
   readonly studentComboOpen = signal(false);
@@ -326,7 +336,10 @@ export class StudentParentRegistrationComponent implements OnInit {
     });
   }
 
-  editParent(account: ManagedParentAccount): void {
+  editParent(account: ManagedParentAccount, trigger?: EventTarget | null): void {
+    this.lastParentEditTrigger = trigger instanceof HTMLElement
+      ? trigger
+      : (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
     this.editingParent.set(account);
     this.parentEditDraft = {
       first_name: account.first_name,
@@ -334,18 +347,28 @@ export class StudentParentRegistrationComponent implements OnInit {
       email: account.email ?? '',
       phone: account.phone ?? '',
     };
+    this.parentEditError.set(null);
     this.parentManagementError.set(null);
     this.parentManagementNotice.set(null);
-    window.setTimeout(() => {
-      const editor = document.getElementById('parent-edit-panel');
-      editor?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-      editor?.focus();
-    }, 0);
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        document.querySelector<HTMLElement>('#parent-edit-panel input[name="edit_parent_first_name"]')?.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
   cancelParentEdit(): void {
+    const wasOpen = this.editingParent() !== null;
     this.editingParent.set(null);
+    this.parentEditError.set(null);
     this.parentEditDraft = { first_name: '', last_name: '', email: '', phone: '' };
+    if (wasOpen && typeof document !== 'undefined') {
+      const trigger = this.lastParentEditTrigger;
+      this.lastParentEditTrigger = null;
+      setTimeout(() => {
+        if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
   saveParent(): void {
@@ -359,18 +382,19 @@ export class StudentParentRegistrationComponent implements OnInit {
       phone: (this.parentEditDraft.phone ?? '').trim() || null,
     };
     this.parentSaving.set(true);
+    this.parentEditError.set(null);
     this.parentManagementError.set(null);
     this.parentManagementNotice.set(null);
     this.api.updateSchoolParent(account.id, payload).subscribe({
       next: (response) => {
         this.parentSaving.set(false);
-        this.parentManagementNotice.set(response.message);
         this.cancelParentEdit();
+        this.parentManagementNotice.set(response.message);
         this.loadParentAccounts();
       },
       error: (error: unknown) => {
         this.parentSaving.set(false);
-        this.parentManagementError.set(this.requestErrorMessage(error));
+        this.parentEditError.set(this.requestErrorMessage(error));
       },
     });
   }
@@ -418,8 +442,11 @@ export class StudentParentRegistrationComponent implements OnInit {
 
   @HostListener('document:keydown.escape')
   handleEscape(): void {
-    if (this.pendingParentDelete() && !this.parentSaving()) {
+    if (this.parentSaving()) return;
+    if (this.pendingParentDelete()) {
       this.cancelParentDelete();
+    } else if (this.editingParent()) {
+      this.cancelParentEdit();
     }
   }
 

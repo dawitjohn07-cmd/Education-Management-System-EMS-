@@ -86,7 +86,7 @@ export const routes: Routes = [
   {
     path: 'classes',
     canActivate: [authenticatedGuard, roleGuard],
-    data: { roles: ['record_officer', 'director'] },
+    data: { roles: ['record_officer'] },
     loadComponent: () => import('./features/students/class-management.component').then((module) => module.ClassManagementComponent),
   },
   {
@@ -128,13 +128,13 @@ export const routes: Routes = [
   {
     path: 'assignments',
     canActivate: [authenticatedGuard, roleGuard],
-    data: { roles: ['teacher', 'director', 'student', 'parent'] },
+    data: { roles: ['teacher', 'student', 'parent'] },
     loadComponent: () => import('./features/assignments/assignment-workspace.component').then((module) => module.AssignmentWorkspaceComponent),
   },
   {
     path: 'communication',
     canActivate: [authenticatedGuard, roleGuard],
-    data: { roles: ['teacher', 'record_officer', 'director', 'student', 'parent', 'education_officer'] },
+    data: { roles: ['teacher', 'director', 'student', 'parent', 'education_officer'] },
     loadComponent: () => import('./features/communication/communication-workspace.component').then((module) => module.CommunicationWorkspaceComponent),
   },
   {

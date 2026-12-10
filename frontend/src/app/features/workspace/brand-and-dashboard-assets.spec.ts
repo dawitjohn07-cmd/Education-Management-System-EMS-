@@ -364,4 +364,156 @@ describe('EMS brand logo and dashboard welcome illustration', () => {
     });
     expect(navSpy).toHaveBeenCalledWith('/workspace');
   });
+
+  it('renders a continuous sidebar menu with zero category headings and exact authorized items/routes for every EMS role', async () => {
+    const expectedByRole: Record<string, Array<{ title: string; path: string }>> = {
+      system_admin: [
+        { title: 'Overview', path: '/workspace' },
+        { title: 'Accounts & Access', path: '/admin/accounts' },
+        { title: 'Create Account', path: '/admin/accounts/create' },
+        { title: 'Audit Log', path: '/admin/audit-log' },
+        { title: 'My profile', path: '/account/profile' },
+      ],
+      director: [
+        { title: 'Overview', path: '/workspace' },
+        { title: 'Regional reporting', path: '/regional-reporting' },
+        { title: 'Provisional rankings', path: '/rankings' },
+        { title: 'Assessments & results', path: '/assessments' },
+        { title: 'Attendance', path: '/attendance' },
+        { title: 'Timetable', path: '/timetable' },
+        { title: 'Exam schedules', path: '/exam-schedules' },
+        { title: 'Students', path: '/students' },
+        { title: 'Promotions & transfers', path: '/student-mobility' },
+        { title: 'Documents & ID cards', path: '/student-records' },
+        { title: 'Messages', path: '/communication' },
+        { title: 'Announcements', path: '/announcements' },
+        { title: 'Notifications', path: '/notifications' },
+        { title: 'My profile', path: '/account/profile' },
+      ],
+      education_officer: [
+        { title: 'Overview', path: '/workspace' },
+        { title: 'Regional reporting', path: '/regional-reporting' },
+        { title: 'Messages', path: '/communication' },
+        { title: 'Notifications', path: '/notifications' },
+        { title: 'My profile', path: '/account/profile' },
+      ],
+      record_officer: [
+        { title: 'Overview', path: '/workspace' },
+        { title: 'Assessments & results', path: '/assessments' },
+        { title: 'Timetable', path: '/timetable' },
+        { title: 'Exam schedules', path: '/exam-schedules' },
+        { title: 'Students', path: '/students' },
+        { title: 'Parent accounts', path: '/parent-registration' },
+        { title: 'Teachers', path: '/teachers' },
+        { title: 'Classes', path: '/classes' },
+        { title: 'Promotions & transfers', path: '/student-mobility' },
+        { title: 'Documents & ID cards', path: '/student-records' },
+        { title: 'Provisional rankings', path: '/rankings' },
+        { title: 'Announcements', path: '/announcements' },
+        { title: 'Notifications', path: '/notifications' },
+        { title: 'My profile', path: '/account/profile' },
+      ],
+      teacher: [
+        { title: 'Overview', path: '/workspace' },
+        { title: 'Assessments & results', path: '/assessments' },
+        { title: 'Attendance', path: '/attendance' },
+        { title: 'Assignments', path: '/assignments' },
+        { title: 'Timetable', path: '/timetable' },
+        { title: 'Exam schedules', path: '/exam-schedules' },
+        { title: 'Students', path: '/students' },
+        { title: 'Messages', path: '/communication' },
+        { title: 'Announcements', path: '/announcements' },
+        { title: 'Notifications', path: '/notifications' },
+        { title: 'My profile', path: '/account/profile' },
+      ],
+      student: [
+        { title: 'Overview', path: '/workspace' },
+        { title: 'Assessments & results', path: '/assessments' },
+        { title: 'Attendance', path: '/attendance' },
+        { title: 'Assignments', path: '/assignments' },
+        { title: 'Timetable', path: '/timetable' },
+        { title: 'Exam schedules', path: '/exam-schedules' },
+        { title: 'Documents & ID cards', path: '/student-records' },
+        { title: 'Messages', path: '/communication' },
+        { title: 'Announcements', path: '/announcements' },
+        { title: 'Notifications', path: '/notifications' },
+        { title: 'My profile', path: '/account/profile' },
+      ],
+      parent: [
+        { title: 'Overview', path: '/workspace' },
+        { title: 'Assessments & results', path: '/assessments' },
+        { title: 'Attendance', path: '/attendance' },
+        { title: 'Assignments', path: '/assignments' },
+        { title: 'Timetable', path: '/timetable' },
+        { title: 'Exam schedules', path: '/exam-schedules' },
+        { title: 'Documents & ID cards', path: '/student-records' },
+        { title: 'Messages', path: '/communication' },
+        { title: 'Announcements', path: '/announcements' },
+        { title: 'Notifications', path: '/notifications' },
+        { title: 'My profile', path: '/account/profile' },
+      ],
+    };
+
+    const allPaths = Array.from(new Set(Object.values(expectedByRole).flat().map((entry) => entry.path)));
+
+    for (const [role, expected] of Object.entries(expectedByRole)) {
+      TestBed.resetTestingModule();
+      await TestBed.configureTestingModule({
+        imports: [App],
+        providers: [
+          provideRouter(allPaths.map((p) => ({ path: p.slice(1), component: LandingPageComponent }))),
+          {
+            provide: AuthService,
+            useValue: {
+              currentUser: signal({
+                id: 500,
+                name: `Test ${role}`,
+                email: `${role}@example.test`,
+                email_verified: true,
+                must_change_password: false,
+                roles: [role],
+                schools: [{ id: 5, name: 'Menelik' }],
+              }),
+              logout: vi.fn(() => of(void 0)),
+            },
+          },
+          {
+            provide: CommunicationApiService,
+            useValue: {
+              unreadMessagesCount: signal(0),
+              unreadNotificationsCount: signal(0),
+              resetUnreadCounts: vi.fn(),
+              refreshUnreadCounts: vi.fn(() => of(void 0)),
+            },
+          },
+        ],
+      }).compileComponents();
+
+      const router = TestBed.inject(Router);
+      await router.navigateByUrl('/workspace');
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+
+      const nav = fixture.nativeElement.querySelector('#ems-main-navigation') as HTMLElement;
+      expect(nav, `nav missing for ${role}`).not.toBeNull();
+      expect(nav.querySelectorAll('h1, h2, h3, .drawer-group').length, `unexpected sidebar headings/groups for ${role}`).toBe(0);
+
+      const links = Array.from(nav.querySelectorAll('a.drawer-link') as NodeListOf<HTMLAnchorElement>);
+      const rendered = links.map((a) => ({
+        title: a.querySelector('.drawer-link-label')?.textContent?.trim() ?? '',
+        path: a.getAttribute('href') ?? '',
+      }));
+      expect(rendered, `menu mismatch for ${role}`).toEqual(expected);
+
+      // Verify every item keeps its icon SVG and navigating to the second item updates router URL
+      for (const link of links) {
+        expect(link.querySelector('.drawer-link-tile svg path')?.getAttribute('d')).toBeTruthy();
+      }
+      const secondLink = links[1];
+      secondLink.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(router.url, `navigation failed for ${role}`).toBe(expected[1].path);
+    }
+  });
 });

@@ -110,28 +110,37 @@ import {
         }
         @if (accounts().length > 0) {
           <div class="table-wrap staff-accounts-table-wrap"><table class="staff-accounts-table"><colgroup><col class="col-name"><col class="col-email"><col class="col-role"><col class="col-scope"><col class="col-status"><col class="col-signin"><col class="col-actions"></colgroup><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>Status</th><th>First sign-in</th><th>Action</th></tr></thead><tbody>
-            @for (account of accounts(); track account.id) { <tr><td data-label="Name">{{ account.name }}</td><td data-label="Email">{{ account.email }}</td><td data-label="Role">{{ formatRoles(account.roles) }}</td><td data-label="Scope">{{ scopeLabel(account.scope, account.roles[0]) }}</td><td data-label="Status"><span class="badge" [attr.data-tone]="account.is_active ? 'ok' : 'bad'">{{ account.is_active ? 'Active' : 'Inactive' }}</span></td><td data-label="First sign-in"><span class="badge" [attr.data-tone]="account.must_change_password ? 'warn' : 'ok'">{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</span></td><td data-label="Action">@if (account.id !== currentUserId()) { <div class="table-actions"><button type="button" class="secondary" (click)="edit(account)">Change access</button><button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button><button type="button" class="danger" (click)="deleteAccount(account, $event.currentTarget)" [disabled]="isBusy()">Delete</button></div> } @else { <span>You</span> }</td></tr> }
+            @for (account of accounts(); track account.id) { <tr><td data-label="Name">{{ account.name }}</td><td data-label="Email">{{ account.email }}</td><td data-label="Role">{{ formatRoles(account.roles) }}</td><td data-label="Scope">{{ scopeLabel(account.scope, account.roles[0]) }}</td><td data-label="Status"><span class="badge" [attr.data-tone]="account.is_active ? 'ok' : 'bad'">{{ account.is_active ? 'Active' : 'Inactive' }}</span></td><td data-label="First sign-in"><span class="badge" [attr.data-tone]="account.must_change_password ? 'warn' : 'ok'">{{ account.must_change_password ? 'Password setup required' : 'Ready' }}</span></td><td data-label="Action">@if (account.id !== currentUserId()) { <div class="table-actions"><button type="button" class="secondary" (click)="edit(account, $event.currentTarget)">Change access</button><button type="button" class="secondary" (click)="toggleStatus(account)">{{ account.is_active ? 'Deactivate' : 'Activate' }}</button><button type="button" class="danger" (click)="deleteAccount(account, $event.currentTarget)" [disabled]="isBusy()">Delete</button></div> } @else { <span>You</span> }</td></tr> }
           </tbody></table></div>
         }
       </section>
 
       @if (selected(); as account) {
         @if (options(); as setup) {
-          <section class="panel"><div class="panel-heading"><div><p class="eyebrow">Access update</p><h2>{{ account.name }}</h2><p>{{ account.email }}</p></div><button type="button" class="secondary" (click)="selected.set(null)">Close</button></div>
-            <form class="form-grid" (ngSubmit)="saveAccess()">
-              <label>Role<select name="editRole" [(ngModel)]="editDraft.role" (ngModelChange)="roleChanged(editDraft)" required>@for (role of editableRoles(); track role.name) { <option [value]="role.name">{{ role.label }}</option> }</select></label>
-              @if (editDraft.role === 'education_officer') {
-                <label>Employee number<input name="editEmployeeNumber" [(ngModel)]="editDraft.employee_number" maxlength="80" required></label>
-              }
-              @if (needsSchool(editDraft.role)) { <label>School<select name="editSchool" [(ngModel)]="editDraft.school_id" required><option [ngValue]="null">Choose school</option>@for (school of setup.schools; track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
-              @if (editDraft.role === 'education_officer') {
-                <label>Access level<select name="editAccessLevel" [(ngModel)]="editDraft.access_level" (ngModelChange)="accessLevelChanged(editDraft)" required><option value="global">Global</option><option value="regional">Regional</option><option value="school">School</option></select></label>
-                @if (editDraft.access_level === 'regional') { <label>Region<select name="editRegion" [(ngModel)]="editDraft.region_id" required><option [ngValue]="null">Choose region</option>@for (region of setup.regions; track region.id) { <option [ngValue]="region.id">{{ region.name }}</option> }</select></label> }
-                @if (editDraft.access_level === 'school') { <label>School<select name="editOfficerSchool" [(ngModel)]="editDraft.school_id" required><option [ngValue]="null">Choose school</option>@for (school of setup.schools; track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
-              }
-              <div class="wide"><button type="submit" [disabled]="isBusy()">Save access changes</button></div>
-            </form>
-          </section>
+          <div class="dialog-backdrop" (click)="$event.target === $event.currentTarget && !isBusy() && cancelEdit()">
+            <section class="confirmation-dialog form-modal" id="account-edit-modal" role="dialog" aria-modal="true" aria-labelledby="account-edit-title" tabindex="-1">
+              <div class="form-modal-header">
+                <div><p class="eyebrow">Access update</p><h2 id="account-edit-title">{{ account.name }}</h2><p class="form-modal-subtitle">{{ account.email }}</p></div>
+                <button type="button" class="secondary" (click)="cancelEdit()" [disabled]="isBusy()" aria-label="Close access update dialog">Close</button>
+              </div>
+              <div class="form-modal-body">
+                @if (editError()) { <div class="notice error" role="alert">{{ editError() }}</div> }
+                <form class="form-grid" (ngSubmit)="saveAccess()">
+                  <label>Role<select name="editRole" [(ngModel)]="editDraft.role" (ngModelChange)="roleChanged(editDraft)" required>@for (role of editableRoles(); track role.name) { <option [value]="role.name">{{ role.label }}</option> }</select></label>
+                  @if (editDraft.role === 'education_officer') {
+                    <label>Employee number<input name="editEmployeeNumber" [(ngModel)]="editDraft.employee_number" maxlength="80" required></label>
+                  }
+                  @if (needsSchool(editDraft.role)) { <label>School<select name="editSchool" [(ngModel)]="editDraft.school_id" required><option [ngValue]="null">Choose school</option>@for (school of setup.schools; track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
+                  @if (editDraft.role === 'education_officer') {
+                    <label>Access level<select name="editAccessLevel" [(ngModel)]="editDraft.access_level" (ngModelChange)="accessLevelChanged(editDraft)" required><option value="global">Global</option><option value="regional">Regional</option><option value="school">School</option></select></label>
+                    @if (editDraft.access_level === 'regional') { <label>Region<select name="editRegion" [(ngModel)]="editDraft.region_id" required><option [ngValue]="null">Choose region</option>@for (region of setup.regions; track region.id) { <option [ngValue]="region.id">{{ region.name }}</option> }</select></label> }
+                    @if (editDraft.access_level === 'school') { <label>School<select name="editOfficerSchool" [(ngModel)]="editDraft.school_id" required><option [ngValue]="null">Choose school</option>@for (school of setup.schools; track school.id) { <option [ngValue]="school.id">{{ school.name }}</option> }</select></label> }
+                  }
+                  <div class="wide form-modal-actions"><button type="button" class="secondary" (click)="cancelEdit()" [disabled]="isBusy()">Cancel</button><button type="submit" [disabled]="isBusy()">{{ loading() ? 'Saving…' : 'Save access changes' }}</button></div>
+                </form>
+              </div>
+            </section>
+          </div>
         }
       }
     </main>
@@ -146,6 +155,8 @@ export class AccountManagementComponent implements OnDestroy {
   readonly options = signal<AccountOptions | null>(null);
   readonly accounts = signal<ManagedAccount[]>([]);
   readonly selected = signal<ManagedAccount | null>(null);
+  private lastEditTrigger: HTMLElement | null = null;
+  readonly editError = signal<string | null>(null);
   private lastDeleteTrigger: HTMLElement | null = null;
   readonly pendingDelete = signal<ManagedAccount | null>(null);
   readonly deleteError = signal<string | null>(null);
@@ -246,8 +257,12 @@ export class AccountManagementComponent implements OnDestroy {
     return roleNeedsSchool(role);
   }
 
-  edit(account: ManagedAccount): void {
+  edit(account: ManagedAccount, trigger?: EventTarget | null): void {
+    this.lastEditTrigger = trigger instanceof HTMLElement
+      ? trigger
+      : (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
     this.selected.set(account);
+    this.editError.set(null);
     const scope = account.scope;
     this.editDraft = {
       name: account.name,
@@ -260,20 +275,43 @@ export class AccountManagementComponent implements OnDestroy {
       access_level: scope.education_access_level,
       region_id: scope.region_id,
     };
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        document.querySelector<HTMLElement>('#account-edit-modal select[name="editRole"]')?.focus({ preventScroll: true });
+      }, 0);
+    }
+  }
+
+  cancelEdit(): void {
+    const wasOpen = this.selected() !== null;
+    this.selected.set(null);
+    this.editError.set(null);
+    if (wasOpen && typeof document !== 'undefined') {
+      const trigger = this.lastEditTrigger;
+      this.lastEditTrigger = null;
+      setTimeout(() => {
+        if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
   saveAccess(): void {
     const account = this.selected();
     if (!account) return;
     this.loading.set(true);
+    this.editError.set(null);
     this.error.set(null);
     this.api.updateAccess(account.id, this.editDraft).subscribe({
       next: () => {
+        this.loading.set(false);
+        this.cancelEdit();
         this.notice.set('Account access updated and recorded.');
-        this.selected.set(null);
         this.refresh();
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        this.loading.set(false);
+        this.editError.set(extractAccountErrorMessage(error));
+      },
     });
   }
 
@@ -292,8 +330,11 @@ export class AccountManagementComponent implements OnDestroy {
 
   @HostListener('document:keydown.escape')
   handleEscape(): void {
-    if (this.pendingDelete() && !this.isBusy()) {
+    if (this.isBusy()) return;
+    if (this.pendingDelete()) {
       this.cancelDelete();
+    } else if (this.selected()) {
+      this.cancelEdit();
     }
   }
 

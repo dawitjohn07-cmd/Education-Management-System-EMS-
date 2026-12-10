@@ -248,4 +248,85 @@ describe('AccountManagementComponent (Staff accounts table layout)', () => {
     fixture.detectChanges();
     expect(component.accountsError()).toContain('could not be completed');
   });
+
+  it('opens staff account access edit in a modal, keeps it open on save error, and closes on cancel or success', async () => {
+    const targetAccount: ManagedAccount = {
+      id: 101,
+      name: 'Dawit Record Officer',
+      email: 'dawit.officer@ems-demo.test',
+      is_active: true,
+      roles: ['record_officer'],
+      schools: [{ id: 5, name: 'Menelik' }],
+      must_change_password: false,
+      scope: { school_ids: [5], education_access_level: null, region_id: null, school_id: 5 },
+      profile: { first_name: null, last_name: null, employee_number: null },
+    };
+
+    const api = {
+      options: vi.fn(() => of({
+        data: {
+          roles: [
+            { name: 'system_admin', label: 'System Admin' },
+            { name: 'director', label: 'Director' },
+            { name: 'record_officer', label: 'Record Officer' },
+          ],
+          create_roles: [
+            { name: 'director', label: 'Director' },
+            { name: 'record_officer', label: 'Record Officer' },
+          ],
+          schools: [{ id: 5, name: 'Menelik' }],
+          regions: [],
+        },
+      })),
+      accounts: vi.fn(() => of({ data: [targetAccount] })),
+      updateAccess: vi.fn()
+        .mockReturnValueOnce(throwError(() => ({ error: { message: 'School scope is required.' } })))
+        .mockReturnValueOnce(of({ data: targetAccount })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [AccountManagementComponent],
+      providers: [
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: signal({
+              id: 1,
+              name: 'System Admin',
+              email: 'admin@ems-demo.test',
+              email_verified: true,
+              must_change_password: false,
+              roles: ['system_admin'],
+              schools: [],
+            }),
+          },
+        },
+        { provide: AccountManagementService, useValue: api },
+        provideRouter([]),
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(AccountManagementComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+
+    expect(fixture.nativeElement.querySelector('#account-edit-modal')).toBeNull();
+    component.edit(targetAccount);
+    fixture.detectChanges();
+
+    const modal = fixture.nativeElement.querySelector('#account-edit-modal') as HTMLElement | null;
+    expect(modal).not.toBeNull();
+    expect(modal?.getAttribute('role')).toBe('dialog');
+    expect(modal?.getAttribute('aria-modal')).toBe('true');
+
+    component.saveAccess();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#account-edit-modal')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('#account-edit-modal')?.textContent).toContain('School scope is required.');
+
+    component.saveAccess();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#account-edit-modal')).toBeNull();
+    expect(component.notice()).toContain('Account access updated and recorded.');
+  });
 });

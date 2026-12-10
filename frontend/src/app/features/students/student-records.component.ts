@@ -1,6 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse, HttpEventType } from '@angular/common/http';
-import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { forkJoin } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
@@ -96,45 +96,57 @@ const STAFF_ONLY_CATEGORY_OPTIONS: StudentDocumentCategoryOption[] = [
             @if (!bulkCards().length && !bulkCardLoading()) { <p class="empty">No active, unexpired ID cards are available for this school.</p> }
             @if (bulkCards().length) {
               <div class="bulk-id-card-grid">@for (card of bulkCards(); track card.id) {
-                <article class="school-id-card" aria-label="Student ID card">
-                  <header class="id-card-header">
-                    <div class="id-card-school">
-                      <span class="id-card-emblem" aria-hidden="true">{{ schoolMonogram(card) }}</span>
-                      <div class="id-card-school-copy">
-                        <span class="id-card-school-name">{{ card.student.school || 'Education Management System' }}</span>
-                        <span class="id-card-subtitle">Student Identity Card</span>
+                <div class="bulk-id-card-item" [class.is-print-target]="printingCardId() === card.id">
+                  <article class="school-id-card" aria-label="Student ID card">
+                    <header class="id-card-header">
+                      <div class="id-card-school">
+                        <span class="id-card-emblem" aria-hidden="true">{{ schoolMonogram(card) }}</span>
+                        <div class="id-card-school-copy">
+                          <span class="id-card-school-name">{{ card.student.school || 'Education Management System' }}</span>
+                          <span class="id-card-subtitle">Student Identity Card</span>
+                        </div>
+                      </div>
+                      <span class="id-card-status" [attr.data-state]="validityState(card)">{{ validityLabel(card) }}</span>
+                    </header>
+                    <div class="id-card-body">
+                      <div class="id-card-photo" [class.has-photo]="photoUrlFor(card.student.id) !== null" role="img" [attr.aria-label]="photoUrlFor(card.student.id) ? ('Photo of ' + fullName(card)) : ('Photo placeholder for ' + fullName(card))">
+                        @if (photoUrlFor(card.student.id); as photoUrl) {
+                          <img class="id-card-photo-img" [src]="photoUrl" [alt]="'Photo of ' + fullName(card)">
+                        } @else {
+                          <span class="id-card-photo-initials" aria-hidden="true">{{ studentInitials(card) }}</span>
+                          <span class="id-card-photo-caption" aria-hidden="true">Photo</span>
+                        }
+                      </div>
+                      <div class="id-card-identity">
+                        <h3 class="id-card-name">{{ fullName(card) }}</h3>
+                        <div class="id-card-placement">
+                          @if (gradeSection(card); as placement) { <span class="id-card-pill">{{ placement }}</span> }
+                          @if (card.student.academic_year) { <span class="id-card-pill year">{{ card.student.academic_year }}</span> }
+                        </div>
                       </div>
                     </div>
-                    <span class="id-card-status" [attr.data-state]="validityState(card)">{{ validityLabel(card) }}</span>
-                  </header>
-                  <div class="id-card-body">
-                    <div class="id-card-photo" [class.has-photo]="photoUrlFor(card.student.id) !== null" role="img" [attr.aria-label]="photoUrlFor(card.student.id) ? ('Photo of ' + fullName(card)) : ('Photo placeholder for ' + fullName(card))">
-                      @if (photoUrlFor(card.student.id); as photoUrl) {
-                        <img class="id-card-photo-img" [src]="photoUrl" [alt]="'Photo of ' + fullName(card)">
-                      } @else {
-                        <span class="id-card-photo-initials" aria-hidden="true">{{ studentInitials(card) }}</span>
-                        <span class="id-card-photo-caption" aria-hidden="true">Photo</span>
-                      }
-                    </div>
-                    <div class="id-card-identity">
-                      <h3 class="id-card-name">{{ fullName(card) }}</h3>
-                      <div class="id-card-placement">
-                        @if (gradeSection(card); as placement) { <span class="id-card-pill">{{ placement }}</span> }
-                        @if (card.student.academic_year) { <span class="id-card-pill year">{{ card.student.academic_year }}</span> }
-                      </div>
-                    </div>
+                    <dl class="id-card-details">
+                      <div><dt>Registration No.</dt><dd>{{ card.student.registration_number }}</dd></div>
+                      <div><dt>Card Number</dt><dd class="id-card-code">{{ card.card_number }}</dd></div>
+                      <div><dt>Issued</dt><dd>{{ card.issued_on | date:'mediumDate' }}</dd></div>
+                      <div><dt>Expires</dt><dd>{{ card.expires_on ? (card.expires_on | date:'mediumDate') : 'No expiry' }}</dd></div>
+                    </dl>
+                    <footer class="id-card-footer">
+                      <span>School Student ID</span>
+                      @if (card.issued_by?.name) { <span>Issued by {{ card.issued_by.name }}</span> }
+                    </footer>
+                  </article>
+                  <div class="id-card-item-actions">
+                    <button
+                      type="button"
+                      class="secondary id-card-print-btn"
+                      [attr.aria-label]="'Print ID card for ' + fullName(card)"
+                      (click)="printSingleCard(card)"
+                      [disabled]="bulkCardLoading()">
+                      Print
+                    </button>
                   </div>
-                  <dl class="id-card-details">
-                    <div><dt>Registration No.</dt><dd>{{ card.student.registration_number }}</dd></div>
-                    <div><dt>Card Number</dt><dd class="id-card-code">{{ card.card_number }}</dd></div>
-                    <div><dt>Issued</dt><dd>{{ card.issued_on | date:'mediumDate' }}</dd></div>
-                    <div><dt>Expires</dt><dd>{{ card.expires_on ? (card.expires_on | date:'mediumDate') : 'No expiry' }}</dd></div>
-                  </dl>
-                  <footer class="id-card-footer">
-                    <span>School Student ID</span>
-                    @if (card.issued_by?.name) { <span>Issued by {{ card.issued_by.name }}</span> }
-                  </footer>
-                </article>
+                </div>
               }</div>
               <p class="help">Page {{ bulkCardPage() }} of {{ bulkCardLastPage() }} · {{ bulkCardTotal() }} active cards. Only issued cards are printed; this action does not issue or replace cards.</p>
               @if (bulkCardLastPage() > 1) { <div class="wide form-actions"><button type="button" class="secondary" (click)="loadBulkCards(bulkCardPage() - 1)" [disabled]="bulkCardPage() <= 1 || bulkCardLoading()">Previous</button><button type="button" class="secondary" (click)="loadBulkCards(bulkCardPage() + 1)" [disabled]="bulkCardPage() >= bulkCardLastPage() || bulkCardLoading()">Next</button></div> }
@@ -308,6 +320,18 @@ const STAFF_ONLY_CATEGORY_OPTIONS: StudentDocumentCategoryOption[] = [
                 @if (card.issued_by?.name) { <span>Issued by {{ card.issued_by.name }}</span> }
               </footer>
             </article>
+            @if (isRecordOfficer()) {
+              <div class="id-card-item-actions single-card-actions">
+                <button
+                  type="button"
+                  class="secondary id-card-print-btn"
+                  [attr.aria-label]="'Print ID card for ' + fullName(card)"
+                  (click)="printSelectedStudentCard()"
+                  [disabled]="busy() || bulkIssueLoading()">
+                  Print
+                </button>
+              </div>
+            }
           } @else if (!busy()) { <p class="empty">No current ID card has been issued.</p> }
           @if (canIssue()) {
             <form class="form-grid issue-form" (ngSubmit)="issueIdCard()">
@@ -328,6 +352,7 @@ export class StudentRecordsComponent {
   private readonly assessmentApi = inject(AssessmentApiService);
   private readonly studentApi = inject(StudentApiService);
   private readonly recordsApi = inject(StudentRecordsApiService);
+  private readonly cdr = inject(ChangeDetectorRef);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly user = computed(() => this.auth.currentUser());
@@ -372,6 +397,8 @@ export class StudentRecordsComponent {
   readonly bulkCardLastPage = signal(1);
   readonly bulkCardTotal = signal(0);
   readonly bulkCardLoading = signal(false);
+  readonly printingCardId = signal<number | null>(null);
+  readonly printingSelectedCard = signal(false);
   readonly selectedBulkStudentIds = signal<number[]>([]);
   readonly bulkIssueLoading = signal(false);
   readonly busy = signal(false);
@@ -399,7 +426,10 @@ export class StudentRecordsComponent {
   expiresOn = '';
 
   constructor() {
-    this.destroyRef.onDestroy(() => this.revokeAllPhotos());
+    this.destroyRef.onDestroy(() => {
+      this.clearPrintState();
+      this.revokeAllPhotos();
+    });
     if (this.isSchoolStaff()) {
       this.selectedSchoolId = this.schools()[0]?.id ?? null;
       this.loadStudents();
@@ -845,9 +875,42 @@ export class StudentRecordsComponent {
 
   printBulkCards(): void {
     if (this.bulkCards().length === 0) return;
-    window.document.body.classList.add('ems-id-card-printing');
-    window.addEventListener('afterprint', () => window.document.body.classList.remove('ems-id-card-printing'), { once: true });
+    this.printingCardId.set(null);
+    this.printingSelectedCard.set(false);
+    this.cdr.detectChanges();
+    this.triggerPrint(['ems-id-card-printing']);
+  }
+
+  printSingleCard(card: StudentIdCardView): void {
+    this.printingSelectedCard.set(false);
+    this.printingCardId.set(card.id);
+    this.cdr.detectChanges();
+    this.triggerPrint(['ems-id-card-printing', 'ems-id-card-single']);
+  }
+
+  printSelectedStudentCard(): void {
+    if (!this.idCard() || !this.isRecordOfficer()) return;
+    this.printingCardId.set(null);
+    this.printingSelectedCard.set(true);
+    this.cdr.detectChanges();
+    this.triggerPrint(['ems-id-card-printing', 'ems-id-card-selected']);
+  }
+
+  private triggerPrint(classes: string[]): void {
+    this.clearPrintClasses();
+    window.document.body.classList.add(...classes);
+    window.addEventListener('afterprint', () => this.clearPrintState(), { once: true });
     window.print();
+  }
+
+  private clearPrintClasses(): void {
+    window.document.body.classList.remove('ems-id-card-printing', 'ems-id-card-single', 'ems-id-card-selected');
+  }
+
+  private clearPrintState(): void {
+    this.clearPrintClasses();
+    this.printingCardId.set(null);
+    this.printingSelectedCard.set(false);
   }
 
   fullName(card: StudentIdCardView): string {

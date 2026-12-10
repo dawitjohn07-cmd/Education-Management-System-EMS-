@@ -753,13 +753,74 @@ app-root .app-content .dialog-backdrop {
   backdrop-filter: blur(6px);
 }
 
-app-root .app-content .confirmation-dialog:not(.review-modal) {
+app-root .app-content .confirmation-dialog:not(.review-modal):not(.form-modal) {
   width: min(100%, 33rem);
   padding: 1.75rem;
   border: 1px solid var(--line);
   border-radius: 24px;
   background: var(--surface);
   box-shadow: var(--shadow-pop);
+}
+
+app-root .app-content .confirmation-dialog.form-modal {
+  width: min(94vw, 56rem);
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(1.35rem, 2.5vw, 1.85rem);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+app-root .app-content .form-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-shrink: 0;
+  margin-bottom: 1.15rem;
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+
+app-root .app-content .form-modal-header h2 {
+  margin: 0;
+}
+
+app-root .app-content .form-modal-subtitle {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+app-root .app-content .form-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.15rem 0.25rem 0.25rem 0;
+}
+
+app-root .app-content .form-modal .form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem 1.15rem;
+  align-items: end;
+}
+
+app-root .app-content .form-modal .form-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.7rem;
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+app-root .app-content .form-modal .help {
+  margin: 0.9rem 0 0;
 }
 
 app-root .app-content .dialog-actions {
@@ -787,6 +848,21 @@ app-root .app-content :is(.account-id, .student-id, .registration-number, .metri
     border-radius: var(--r);
   }
 
+  app-root .app-content .dialog-backdrop {
+    padding: 0.75rem;
+  }
+
+  app-root .app-content .confirmation-dialog.form-modal {
+    width: 100%;
+    max-height: 94dvh;
+    padding: 1.1rem;
+    border-radius: 18px;
+  }
+
+  app-root .app-content .form-modal .form-grid {
+    grid-template-columns: 1fr;
+  }
+
   app-root .app-content th,
   app-root .app-content td {
     padding: 0.62rem 0.7rem;
@@ -803,37 +879,99 @@ app-root .app-content :is(.account-id, .student-id, .registration-number, .metri
 }
 
 @media print {
-  body.ems-id-card-printing * {
-    visibility: hidden !important;
+  body.ems-id-card-printing {
+    background: #ffffff !important;
   }
+
+  body.ems-id-card-printing .app-drawer,
+  body.ems-id-card-printing .workspace-topbar,
+  body.ems-id-card-printing app-confirm-dialog,
+  body.ems-id-card-printing app-student-records .page > header,
+  body.ems-id-card-printing app-student-records .page > .notice,
+  body.ems-id-card-printing app-student-records .page > p[role='status'],
+  body.ems-id-card-printing app-student-records .filters,
+  body.ems-id-card-printing app-student-records #bulk-id-issue-panel,
+  body.ems-id-card-printing app-student-records #student-documents-panel {
+    display: none !important;
+  }
+
+  body.ems-id-card-printing .app-layout {
+    padding-left: 0 !important;
+    min-height: auto !important;
+    background: #ffffff !important;
+  }
+
+  body.ems-id-card-printing app-student-records .page {
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  /* Bulk printing & single-from-bulk printing: hide individual student panel */
+  body.ems-id-card-printing:not(.ems-id-card-selected) app-student-records #student-id-card-panel {
+    display: none !important;
+  }
+
+  /* Selected student panel printing: hide bulk panel and non-card elements */
+  body.ems-id-card-printing.ems-id-card-selected app-student-records .bulk-id-card-print,
+  body.ems-id-card-printing.ems-id-card-selected app-student-records #student-id-card-panel > .panel-heading,
+  body.ems-id-card-printing.ems-id-card-selected app-student-records #student-id-card-panel > .notice,
+  body.ems-id-card-printing.ems-id-card-selected app-student-records #student-id-card-panel > .photo-progress,
+  body.ems-id-card-printing.ems-id-card-selected app-student-records #student-id-card-panel .id-card-item-actions,
+  body.ems-id-card-printing.ems-id-card-selected app-student-records #student-id-card-panel .issue-form,
+  body.ems-id-card-printing.ems-id-card-selected app-student-records #student-id-card-panel button {
+    display: none !important;
+  }
+
   body.ems-id-card-printing .bulk-id-card-print,
-  body.ems-id-card-printing .bulk-id-card-print * {
-    visibility: visible !important;
+  body.ems-id-card-printing.ems-id-card-selected #student-id-card-panel {
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
   }
-  body.ems-id-card-printing .bulk-id-card-print {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    border: 0;
-    box-shadow: none;
-  }
+
   body.ems-id-card-printing .bulk-id-card-print > .panel-heading,
+  body.ems-id-card-printing .bulk-id-card-print .id-card-item-actions,
   body.ems-id-card-printing .bulk-id-card-print button,
   body.ems-id-card-printing .bulk-id-card-print > .help,
   body.ems-id-card-printing .bulk-id-card-print .form-actions {
     display: none !important;
   }
+
+  /* Bulk print layout: clear separation between each student's complete ID card */
   body.ems-id-card-printing .bulk-id-card-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.75rem;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 1.5rem !important;
+    margin: 0 !important;
   }
-  body.ems-id-card-printing .bulk-id-card-grid .school-id-card {
-    max-width: none;
-    break-inside: avoid;
-    page-break-inside: avoid;
+
+  body.ems-id-card-printing .bulk-id-card-item {
+    width: 100% !important;
+    max-width: 26.5rem !important;
+    margin: 0 auto !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Single-card print from bulk grid: hide all non-selected cards */
+  body.ems-id-card-printing.ems-id-card-single .bulk-id-card-item:not(.is-print-target) {
+    display: none !important;
+  }
+
+  body.ems-id-card-printing .school-id-card {
+    width: 100% !important;
+    max-width: 26.5rem !important;
+    margin: 0 auto !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
     box-shadow: none !important;
     border: 1.5px solid #1f3a35 !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 }

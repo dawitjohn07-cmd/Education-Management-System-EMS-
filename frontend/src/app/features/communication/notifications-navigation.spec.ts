@@ -40,8 +40,8 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
     vi.restoreAllMocks();
   });
 
-  it('shows Messages and Notifications with red unread badges for all authorized roles and hides Announcements for Education Officer and System Admin', async () => {
-    const authorizedRoles = ['teacher', 'record_officer', 'director', 'student', 'parent'];
+  it('shows Messages and Notifications with red unread badges for all authorized roles and enforces Record Officer, Education Officer, and System Admin restrictions', async () => {
+    const authorizedRoles = ['teacher', 'director', 'student', 'parent'];
 
     for (const role of authorizedRoles) {
       TestBed.resetTestingModule();
@@ -102,6 +102,71 @@ describe('Separated Messages & Notifications navigation, badges, and pages', () 
 
       httpMock.verify();
     }
+
+    // Record Officer keeps Announcements and Notifications (with badge) while Messages link and /communication route access are blocked
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [App, CommunicationWorkspaceComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter(routes),
+        { provide: AuthService, useValue: authForRole('record_officer') },
+        { provide: AssessmentApiService, useValue: {} },
+        { provide: StudentApiService, useValue: {} },
+      ],
+    }).compileComponents();
+
+    const roRouter = TestBed.inject(Router);
+    const roHttpMock = TestBed.inject(HttpTestingController);
+    const roFixture = TestBed.createComponent(App);
+    roFixture.detectChanges();
+
+    roHttpMock.expectOne(`${environment.apiUrl}/communication/unread-counts`).flush({ data: { unread_messages: 4, unread_notifications: 2 } });
+    roFixture.detectChanges();
+
+    const roLinks = Array.from(roFixture.nativeElement.querySelectorAll('.drawer-link') as NodeListOf<HTMLAnchorElement>);
+    const roHrefs = roLinks.map((a) => a.getAttribute('href'));
+    expect(roHrefs).not.toContain('/communication');
+    expect(roHrefs).toContain('/announcements');
+    expect(roHrefs).toContain('/notifications');
+    const roNotificationsLink = roLinks.find((a) => a.getAttribute('href') === '/notifications');
+    expect(roNotificationsLink?.querySelector('.nav-unread-badge')?.textContent?.trim()).toBe('2');
+
+    const communicationRoute = routes.find((r) => r.path === 'communication');
+    expect(communicationRoute?.data?.['roles']).not.toContain('record_officer');
+    expect(communicationRoute?.data?.['roles']).toEqual(
+      expect.arrayContaining(['teacher', 'director', 'student', 'parent', 'education_officer']),
+    );
+    const roMsgGuardResult = await firstValueFrom(
+      TestBed.runInInjectionContext(() =>
+        roleGuard(
+          { data: communicationRoute?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+          { url: '/communication' } as RouterStateSnapshot,
+        ),
+      ) as Observable<boolean | UrlTree>,
+    );
+    expect(roMsgGuardResult).toBeInstanceOf(UrlTree);
+    expect(roRouter.serializeUrl(roMsgGuardResult as UrlTree)).toBe('/workspace');
+
+    for (const allowedPath of ['announcements', 'notifications']) {
+      const route = routes.find((r) => r.path === allowedPath);
+      const allowedResult = await firstValueFrom(
+        TestBed.runInInjectionContext(() =>
+          roleGuard(
+            { data: route?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+            { url: `/${allowedPath}` } as RouterStateSnapshot,
+          ),
+        ) as Observable<boolean | UrlTree>,
+      );
+      expect(allowedResult).toBe(true);
+    }
+
+    const roMsgFixture = TestBed.createComponent(CommunicationWorkspaceComponent);
+    roMsgFixture.detectChanges();
+    roHttpMock.expectNone(`${environment.apiUrl}/communication/messages`);
+    expect(roMsgFixture.nativeElement.textContent).toContain('Messages are not available for the Record Officer role.');
+    roHttpMock.verify();
 
     // Education Officer keeps Messages and Notifications (with badges) while Announcements link and route access are blocked
     TestBed.resetTestingModule();

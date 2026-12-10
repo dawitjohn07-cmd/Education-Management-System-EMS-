@@ -217,21 +217,6 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
                 <p class="help">The due date has passed, so your submitted work is locked while awaiting grading.</p>
               }
             }
-            @if (isDirector() && item.submissions?.length) {
-              <div class="director-submissions">
-                <p class="help"><strong>Submissions ({{ item.submissions?.length }})</strong></p>
-                @for (submission of item.submissions ?? []; track submission.id) {
-                  <div class="submission-attachment-row">
-                    <span>{{ submission.student.name }} ({{ submission.student.registration_number }}) · {{ statusLabel(submission.status) }}@if (submission.attachment) { · {{ submission.attachment.original_name }} }</span>
-                    @if (submission.attachment) {
-                      <button type="button" class="secondary" (click)="downloadAttachment(item, submission, 'page')" [disabled]="downloadingSubmissionId() === submission.id">
-                        {{ downloadingSubmissionId() === submission.id ? 'Downloading…' : 'Download attachment' }}
-                      </button>
-                    }
-                  </div>
-                }
-              </div>
-            }
             @if (isParent()) {
               @if (item.submissions?.length) {
                 @for (submission of item.submissions ?? []; track submission.id) {
@@ -485,7 +470,6 @@ export class AssignmentWorkspaceComponent {
   private readonly api = inject(AssignmentApiService);
   private readonly user = computed(() => this.auth.currentUser());
   readonly isTeacher = computed(() => this.hasRole('teacher'));
-  readonly isDirector = computed(() => this.hasRole('director'));
   readonly isStudent = computed(() => this.hasRole('student'));
   readonly isParent = computed(() => this.hasRole('parent'));
   readonly acceptedFileTypes = '.pdf,.doc,.docx,.txt,.jpg,.jpeg,.png';
@@ -535,6 +519,10 @@ export class AssignmentWorkspaceComponent {
       this.error.set('Assignments are not available for the Record Officer role.');
       return;
     }
+    if (this.isDeniedDirector()) {
+      this.error.set('Assignments are not available for the Director role.');
+      return;
+    }
     this.load();
     if (this.isTeacher()) {
       this.assessmentsApi.options().subscribe({
@@ -547,6 +535,10 @@ export class AssignmentWorkspaceComponent {
   load(): void {
     if (this.isDeniedRecordOfficer()) {
       this.error.set('Assignments are not available for the Record Officer role.');
+      return;
+    }
+    if (this.isDeniedDirector()) {
+      this.error.set('Assignments are not available for the Director role.');
       return;
     }
     this.busy.set(true);
@@ -1191,7 +1183,13 @@ export class AssignmentWorkspaceComponent {
   private isDeniedRecordOfficer(): boolean {
     return this.hasRole('record_officer')
       && !this.isTeacher()
-      && !this.hasRole('director')
+      && !this.isStudent()
+      && !this.isParent();
+  }
+
+  private isDeniedDirector(): boolean {
+    return this.hasRole('director')
+      && !this.isTeacher()
       && !this.isStudent()
       && !this.isParent();
   }

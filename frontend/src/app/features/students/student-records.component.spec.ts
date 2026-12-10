@@ -595,4 +595,135 @@ describe('StudentRecordsComponent (ID card design & scoped views)', () => {
       .map((cell) => (cell as HTMLElement).getAttribute('data-label'));
     expect(firstRowLabels).toEqual(['Category', 'File', 'Status', 'Review note', 'Uploaded', 'Actions']);
   });
+
+  it('adds a Print button beneath each Record Officer issued ID card for individual printing while preserving bulk Print this page', async () => {
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+    const recordsApi = {
+      bulkIdCards: vi.fn(() => of({
+        data: [
+          {
+            id: 101,
+            card_number: 'EMS-5-2026-001',
+            issued_on: '2026-10-01',
+            expires_on: '2030-10-01',
+            status: 'active',
+            student: {
+              id: 257,
+              registration_number: 'UGR/4343/19',
+              first_name: 'Dawit',
+              middle_name: 'Yohans',
+              last_name: 'Gebre',
+              school_id: 5,
+              school: 'Menelik',
+              academic_year: '2027-2028',
+              grade: 'Grade 9',
+              school_class: 'Grade 9',
+              section: 'A',
+              has_photo: false,
+            },
+            issued_by: { id: 101, name: 'Dave' },
+          },
+          {
+            id: 102,
+            card_number: 'EMS-5-2026-002',
+            issued_on: '2026-10-01',
+            expires_on: '2030-10-01',
+            status: 'active',
+            student: {
+              id: 260,
+              registration_number: 'DEMO-ST-002',
+              first_name: 'Hana',
+              middle_name: 'Tsegaye',
+              last_name: 'Bekele',
+              school_id: 5,
+              school: 'Menelik',
+              academic_year: '2026-2027',
+              grade: 'Grade 7',
+              school_class: 'Grade 7',
+              section: 'A',
+              has_photo: false,
+            },
+            issued_by: { id: 101, name: 'Dave' },
+          },
+        ],
+        meta: { current_page: 1, last_page: 1, per_page: 25, total: 2 },
+      })),
+      documents: vi.fn(() => of({ data: [] })),
+      currentIdCard: vi.fn(() => of({ data: null })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [StudentRecordsComponent],
+      providers: [
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: signal({
+              id: 101,
+              name: 'Dave',
+              email: 'dave@example.test',
+              email_verified: true,
+              must_change_password: false,
+              roles: ['record_officer'],
+              schools: [{ id: 5, name: 'Menelik' }],
+            }),
+          },
+        },
+        { provide: StudentRecordsApiService, useValue: recordsApi },
+        { provide: StudentApiService, useValue: { list: vi.fn(() => of({ data: [], meta: { total: 0 } })) } },
+        { provide: AssessmentApiService, useValue: { children: vi.fn(() => of({ data: [] })) } },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(StudentRecordsComponent);
+    fixture.detectChanges();
+
+    const items = Array.from(fixture.nativeElement.querySelectorAll('.bulk-id-card-item')) as HTMLElement[];
+    expect(items.length).toBe(2);
+
+    const individualPrintBtns = Array.from(fixture.nativeElement.querySelectorAll('.bulk-id-card-item .id-card-print-btn')) as HTMLButtonElement[];
+    expect(individualPrintBtns.length).toBe(2);
+    expect(individualPrintBtns[0].getAttribute('aria-label')).toBe('Print ID card for Dawit Yohans Gebre');
+    expect(individualPrintBtns[1].getAttribute('aria-label')).toBe('Print ID card for Hana Tsegaye Bekele');
+
+    // Individual print marks only the selected student's card and triggers window.print()
+    let classesDuringIndividualPrint: string[] = [];
+    let targetsDuringIndividualPrint = 0;
+    printSpy.mockImplementationOnce(() => {
+      classesDuringIndividualPrint = [...document.body.classList];
+      targetsDuringIndividualPrint = fixture.nativeElement.querySelectorAll('.bulk-id-card-item.is-print-target').length;
+    });
+    individualPrintBtns[1].click();
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    expect(classesDuringIndividualPrint).toContain('ems-id-card-printing');
+    expect(classesDuringIndividualPrint).toContain('ems-id-card-single');
+    expect(targetsDuringIndividualPrint).toBe(1);
+    expect(items[0].classList.contains('is-print-target')).toBe(false);
+    expect(items[1].classList.contains('is-print-target')).toBe(true);
+
+    // afterprint cleans up body classes and target state
+    window.dispatchEvent(new Event('afterprint'));
+    fixture.detectChanges();
+    expect(document.body.classList.contains('ems-id-card-printing')).toBe(false);
+    expect(document.body.classList.contains('ems-id-card-single')).toBe(false);
+    expect(fixture.componentInstance.printingCardId()).toBeNull();
+
+    // Bulk Print this page prints all displayed cards (no single-card restriction class)
+    const bulkBtn = Array.from(fixture.nativeElement.querySelectorAll('.bulk-id-card-print > .panel-heading button') as NodeListOf<HTMLButtonElement>)
+      .find((btn) => btn.textContent?.trim() === 'Print this page');
+    expect(bulkBtn).not.toBeUndefined();
+
+    let classesDuringBulkPrint: string[] = [];
+    printSpy.mockImplementationOnce(() => {
+      classesDuringBulkPrint = [...document.body.classList];
+    });
+    bulkBtn?.click();
+    expect(printSpy).toHaveBeenCalledTimes(2);
+    expect(classesDuringBulkPrint).toContain('ems-id-card-printing');
+    expect(classesDuringBulkPrint).not.toContain('ems-id-card-single');
+
+    window.dispatchEvent(new Event('afterprint'));
+    fixture.detectChanges();
+    expect(document.body.classList.contains('ems-id-card-printing')).toBe(false);
+  });
 });

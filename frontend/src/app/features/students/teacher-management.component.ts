@@ -20,7 +20,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
       </header>
 
       <section class="panel">
-        <h2>{{ editingTeacher() ? 'Edit teacher account' : 'Create teacher account' }}</h2>
+        <h2>Create teacher account</h2>
         @if (formError()) { <div class="notice error" role="alert">{{ formError() }}</div> }
         @if (formNotice()) { <div class="notice success" role="status">{{ formNotice() }}</div> }
         <form class="form-grid" id="teacher-account-form" #teacherForm="ngForm" (ngSubmit)="saveTeacher()">
@@ -30,12 +30,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
           <label>Last name<input name="teacher_last_name" [(ngModel)]="draft.last_name" maxlength="120" required></label>
           <label>Employee number<input name="teacher_employee_number" [(ngModel)]="draft.employee_number" maxlength="80" required></label>
           <label>Phone (optional)<input name="teacher_phone" [(ngModel)]="draft.phone" maxlength="40"></label>
-          <div class="wide form-actions"><button type="submit" [disabled]="saving() || !assignedSchool() || teacherForm.invalid">{{ saving() ? 'Saving…' : editingTeacher() ? 'Save teacher changes' : 'Create teacher account' }}</button>@if (editingTeacher()) { <button type="button" class="secondary" (click)="cancelEdit()" [disabled]="saving()">Cancel</button> }</div>
+          <div class="wide form-actions"><button type="submit" [disabled]="saving() || !assignedSchool() || teacherForm.invalid">{{ saving() ? 'Saving…' : 'Create teacher account' }}</button></div>
         </form>
         @if (!assignedSchool()) { <p class="notice error" role="alert">No active school is assigned to your account. Contact your administrator.</p> }
         @if (teacherForm.invalid) { <p class="help">Complete the required name, email, first name, last name, and employee number fields to enable the button.</p> }
         <p class="help">Your assigned school is set automatically. The teacher's initial password is emailed directly to them and is not shown to you.</p>
       </section>
+
+      @if (editingTeacher(); as teacher) {
+        <div class="dialog-backdrop" (click)="$event.target === $event.currentTarget && !saving() && cancelEdit()">
+          <section class="confirmation-dialog form-modal" id="teacher-edit-modal" role="dialog" aria-modal="true" aria-labelledby="teacher-edit-title" tabindex="-1">
+            <div class="form-modal-header">
+              <div><p class="eyebrow">School staff</p><h2 id="teacher-edit-title">Edit teacher account</h2></div>
+              <button type="button" class="secondary" (click)="cancelEdit()" [disabled]="saving()" aria-label="Close edit teacher dialog">Close</button>
+            </div>
+            <div class="form-modal-body">
+              @if (editError()) { <div class="notice error" role="alert">{{ editError() }}</div> }
+              <form class="form-grid" id="teacher-edit-form" #teacherEditForm="ngForm" (ngSubmit)="saveEditedTeacher()">
+                <label>Full name<input name="edit_teacher_name" [(ngModel)]="editDraft.name" maxlength="255" required></label>
+                <label>Email<input name="edit_teacher_email" type="email" [(ngModel)]="editDraft.email" maxlength="255" required></label>
+                <label>First name<input name="edit_teacher_first_name" [(ngModel)]="editDraft.first_name" maxlength="120" required></label>
+                <label>Last name<input name="edit_teacher_last_name" [(ngModel)]="editDraft.last_name" maxlength="120" required></label>
+                <label>Employee number<input name="edit_teacher_employee_number" [(ngModel)]="editDraft.employee_number" maxlength="80" required></label>
+                <label>Phone (optional)<input name="edit_teacher_phone" [(ngModel)]="editDraft.phone" maxlength="40"></label>
+                <div class="wide form-modal-actions">
+                  <button type="button" class="secondary" (click)="cancelEdit()" [disabled]="saving()">Cancel</button>
+                  <button type="submit" [disabled]="saving() || !assignedSchool() || teacherEditForm.invalid">{{ saving() ? 'Saving…' : 'Save teacher changes' }}</button>
+                </div>
+              </form>
+              @if (teacherEditForm.invalid) { <p class="help">Complete the required name, email, first name, last name, and employee number fields to enable saving.</p> }
+            </div>
+          </section>
+        </div>
+      }
 
       @if (pendingDelete(); as teacher) {
         <div class="dialog-backdrop" (click)="$event.target === $event.currentTarget && !saving() && cancelDelete()">
@@ -63,7 +90,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
         @if (!loading() && teachers().length === 0) { <p class="empty">No teacher accounts are registered at this school.</p> }
         @if (teachers().length > 0) {
           <div class="table-wrap"><table><thead><tr><th>Teacher</th><th>Email</th><th>Employee number</th><th>Account status</th><th>Actions</th></tr></thead><tbody>
-            @for (teacher of teachers(); track teacher.id) { <tr><td>{{ teacher.first_name }} {{ teacher.last_name }}</td><td>{{ teacher.email }}</td><td>{{ teacher.employee_number }}</td><td><span class="badge" [attr.data-tone]="teacher.is_active ? 'ok' : 'bad'">{{ teacher.is_active ? 'Active' : 'Inactive' }}</span></td><td><div class="table-actions"><button type="button" class="secondary" (click)="editTeacher(teacher)">Edit</button><button type="button" class="danger" (click)="deleteTeacher(teacher, $event.currentTarget)" [disabled]="saving()">Delete</button></div></td></tr> }
+            @for (teacher of teachers(); track teacher.id) { <tr><td>{{ teacher.first_name }} {{ teacher.last_name }}</td><td>{{ teacher.email }}</td><td>{{ teacher.employee_number }}</td><td><span class="badge" [attr.data-tone]="teacher.is_active ? 'ok' : 'bad'">{{ teacher.is_active ? 'Active' : 'Inactive' }}</span></td><td><div class="table-actions"><button type="button" class="secondary" (click)="editTeacher(teacher, $event.currentTarget)">Edit</button><button type="button" class="danger" (click)="deleteTeacher(teacher, $event.currentTarget)" [disabled]="saving()">Delete</button></div></td></tr> }
           </tbody></table></div>
         }
       </section>
@@ -84,11 +111,14 @@ export class TeacherManagementComponent implements OnInit {
   readonly notice = signal<string | null>(null);
   readonly formError = signal<string | null>(null);
   readonly formNotice = signal<string | null>(null);
+  readonly editError = signal<string | null>(null);
   readonly editingTeacher = signal<ManagedTeacherAccount | null>(null);
+  private lastEditTrigger: HTMLElement | null = null;
   private lastDeleteTrigger: HTMLElement | null = null;
   readonly pendingDelete = signal<ManagedTeacherAccount | null>(null);
 
   draft: TeacherAccountDraft = this.emptyDraft();
+  editDraft: TeacherAccountDraft = this.emptyDraft();
   deleteChoice = '';
 
   ngOnInit(): void {
@@ -112,54 +142,85 @@ export class TeacherManagementComponent implements OnInit {
 
   saveTeacher(): void {
     if (!this.assignedSchool()) return;
-    const editing = this.editingTeacher();
     this.saving.set(true);
     this.formError.set(null);
     this.formNotice.set(null);
     this.error.set(null);
     this.notice.set(null);
-    const payload = this.draft;
-    const saved = (message: string): void => {
-      this.saving.set(false);
-      this.formNotice.set(message);
-      this.notice.set(message);
-      this.cancelEdit();
-      this.loadTeachers();
-    };
-    const failed = (error: unknown): void => {
-      const msg = this.requestErrorMessage(error);
-      this.saving.set(false);
-      this.formError.set(msg);
-      this.error.set(msg);
-    };
-    if (editing) {
-      this.api.updateTeacherAccount(editing.id, payload).subscribe({
-        next: (response) => saved(response.message),
-        error: failed,
-      });
-    } else {
-      this.api.createTeacherAccount(payload).subscribe({
-        next: (response) => saved(response.message),
-        error: failed,
-      });
+    this.api.createTeacherAccount(this.draft).subscribe({
+      next: (response) => {
+        this.saving.set(false);
+        this.formNotice.set(response.message);
+        this.notice.set(response.message);
+        this.draft = this.emptyDraft();
+        this.loadTeachers();
+      },
+      error: (error: unknown) => {
+        const msg = this.requestErrorMessage(error);
+        this.saving.set(false);
+        this.formError.set(msg);
+        this.error.set(msg);
+      },
+    });
+  }
+
+  saveEditedTeacher(): void {
+    const editing = this.editingTeacher();
+    if (!this.assignedSchool() || !editing) return;
+    this.saving.set(true);
+    this.editError.set(null);
+    this.error.set(null);
+    this.notice.set(null);
+    this.api.updateTeacherAccount(editing.id, this.editDraft).subscribe({
+      next: (response) => {
+        this.saving.set(false);
+        this.cancelEdit();
+        this.notice.set(response.message);
+        this.loadTeachers();
+      },
+      error: (error: unknown) => {
+        const msg = this.requestErrorMessage(error);
+        this.saving.set(false);
+        this.editError.set(msg);
+      },
+    });
+  }
+
+  editTeacher(teacher: ManagedTeacherAccount, trigger?: EventTarget | null): void {
+    this.lastEditTrigger = trigger instanceof HTMLElement
+      ? trigger
+      : (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    this.editingTeacher.set(teacher);
+    this.editError.set(null);
+    this.editDraft = { name: teacher.name, email: teacher.email ?? '', first_name: teacher.first_name, last_name: teacher.last_name, employee_number: teacher.employee_number, phone: teacher.phone ?? '' };
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        document.querySelector<HTMLElement>('#teacher-edit-modal input[name="edit_teacher_name"]')?.focus({ preventScroll: true });
+      }, 0);
     }
   }
 
-  editTeacher(teacher: ManagedTeacherAccount): void {
-    this.editingTeacher.set(teacher);
-    this.draft = { name: teacher.name, email: teacher.email ?? '', first_name: teacher.first_name, last_name: teacher.last_name, employee_number: teacher.employee_number, phone: teacher.phone ?? '' };
-    window.setTimeout(() => document.getElementById('teacher-account-form')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' }), 0);
-  }
-
   cancelEdit(): void {
+    const wasOpen = this.editingTeacher() !== null;
     this.editingTeacher.set(null);
-    this.draft = this.emptyDraft();
+    this.editError.set(null);
+    this.editDraft = this.emptyDraft();
+    if (wasOpen && typeof document !== 'undefined') {
+      const trigger = this.lastEditTrigger;
+      this.lastEditTrigger = null;
+      setTimeout(() => {
+        if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      }, 0);
+    }
   }
 
   @HostListener('document:keydown.escape')
   handleEscape(): void {
-    if (this.pendingDelete() && !this.saving()) {
+    if (this.saving()) return;
+    if (this.pendingDelete()) {
       this.cancelDelete();
+    } else if (this.editingTeacher()) {
+      this.cancelEdit();
     }
   }
 

@@ -256,7 +256,7 @@ describe('Record Officer school-scoped workspaces', () => {
     expect(assignmentsRoute).toBeDefined();
     expect(assignmentsRoute?.data?.['roles']).not.toContain('record_officer');
     expect(assignmentsRoute?.data?.['roles']).toEqual(
-      expect.arrayContaining(['teacher', 'director', 'student', 'parent']),
+      expect.arrayContaining(['teacher', 'student', 'parent']),
     );
 
     const guardResult = await new Promise<boolean | UrlTree>((resolve) => {
@@ -277,7 +277,7 @@ describe('Record Officer school-scoped workspaces', () => {
     expect(assignmentApi.index).not.toHaveBeenCalled();
     expect(assignmentFixture.componentInstance.error()).toContain('not available for the Record Officer role');
 
-    for (const allowedRole of ['teacher', 'director', 'student', 'parent']) {
+    for (const allowedRole of ['teacher', 'student', 'parent']) {
       authMock.loadCurrentUser.mockReturnValueOnce(of({
         ...recordOfficerAuth().currentUser(),
         roles: [allowedRole],
@@ -293,6 +293,141 @@ describe('Record Officer school-scoped workspaces', () => {
       });
       expect(allowedResult).toBe(true);
     }
+  });
+
+  it('removes Assignments and Classes from Director navigation and route access while preserving authorized roles', async () => {
+    const directorUser = {
+      id: 81,
+      name: 'School Director',
+      email: 'director@example.test',
+      email_verified: true,
+      must_change_password: false,
+      roles: ['director'],
+      schools: [{ id: 1, name: 'Menelik' }],
+      regions: [{ id: 1, name: 'Addis Ababa' }],
+    };
+    const authMock = {
+      currentUser: signal(directorUser),
+      loadCurrentUser: vi.fn(() => of(directorUser)),
+      isAuthenticated: vi.fn(() => true),
+      hasRole: vi.fn((role: string) => directorUser.roles.includes(role)),
+    };
+    const assignmentApi = { index: vi.fn(() => of({ data: [], meta: { total: 0, current_page: 1, last_page: 1 } })) };
+    const studentApi = {
+      academicOptions: vi.fn(() => of({
+        data: {
+          school: { id: 1, name: 'Menelik' },
+          academic_years: [],
+          grade_levels: [],
+          subjects: [],
+          class_subjects: [],
+          teachers: [],
+          classes: [],
+        } as AcademicOptions,
+      })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [App, AssignmentWorkspaceComponent, ClassManagementComponent],
+      providers: [
+        { provide: AuthService, useValue: authMock },
+        { provide: AssessmentApiService, useValue: { options: vi.fn(() => of({ data: { assignments: [] } })) } },
+        { provide: AssignmentApiService, useValue: assignmentApi },
+        { provide: StudentApiService, useValue: studentApi },
+        {
+          provide: CommunicationApiService,
+          useValue: {
+            unreadMessagesCount: signal(0),
+            unreadNotificationsCount: signal(0),
+            refreshUnreadCounts: vi.fn(() => of({ unread_messages: 0, unread_notifications: 0 })),
+            resetUnreadCounts: vi.fn(),
+          },
+        },
+        provideRouter(routes),
+      ],
+    }).compileComponents();
+
+    const appFixture = TestBed.createComponent(App);
+    appFixture.detectChanges();
+    const directorMenuPaths = appFixture.componentInstance.menuItems().map((item) => item.path);
+    expect(directorMenuPaths).not.toContain('/assignments');
+    expect(directorMenuPaths).not.toContain('/classes');
+    expect(directorMenuPaths).toEqual(expect.arrayContaining([
+      '/regional-reporting',
+      '/assessments',
+      '/attendance',
+      '/timetable',
+      '/exam-schedules',
+      '/students',
+      '/student-mobility',
+      '/student-records',
+      '/rankings',
+      '/communication',
+      '/announcements',
+      '/notifications',
+      '/account/profile',
+    ]));
+
+    const assignmentsRoute = routes.find((route) => route.path === 'assignments');
+    const classesRoute = routes.find((route) => route.path === 'classes');
+    expect(assignmentsRoute?.data?.['roles']).not.toContain('director');
+    expect(classesRoute?.data?.['roles']).not.toContain('director');
+    expect(assignmentsRoute?.data?.['roles']).toEqual(expect.arrayContaining(['teacher', 'student', 'parent']));
+    expect(classesRoute?.data?.['roles']).toEqual(['record_officer']);
+
+    const router = TestBed.inject(Router);
+    for (const [routeConfig, url] of [
+      [assignmentsRoute, '/assignments'],
+      [classesRoute, '/classes'],
+    ] as const) {
+      const guardResult = await new Promise<boolean | UrlTree>((resolve) => {
+        const obs = TestBed.runInInjectionContext(() =>
+          roleGuard(
+            { data: routeConfig?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+            { url } as RouterStateSnapshot,
+          ),
+        ) as Observable<boolean | UrlTree>;
+        obs.subscribe((result) => resolve(result));
+      });
+      expect(guardResult).toBeInstanceOf(UrlTree);
+      expect(router.serializeUrl(guardResult as UrlTree)).toBe('/workspace');
+    }
+
+    const assignmentFixture = TestBed.createComponent(AssignmentWorkspaceComponent);
+    assignmentFixture.detectChanges();
+    expect(assignmentApi.index).not.toHaveBeenCalled();
+    expect(assignmentFixture.componentInstance.error()).toContain('not available for the Director role');
+
+    const classFixture = TestBed.createComponent(ClassManagementComponent);
+    classFixture.detectChanges();
+    expect(studentApi.academicOptions).not.toHaveBeenCalled();
+    expect(classFixture.componentInstance.optionsError()).toContain('not available for the Director role');
+
+    for (const allowedRole of ['teacher', 'student', 'parent']) {
+      authMock.loadCurrentUser.mockReturnValueOnce(of({ ...directorUser, roles: [allowedRole] }));
+      const allowedResult = await new Promise<boolean | UrlTree>((resolve) => {
+        const obs = TestBed.runInInjectionContext(() =>
+          roleGuard(
+            { data: assignmentsRoute?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+            { url: '/assignments' } as RouterStateSnapshot,
+          ),
+        ) as Observable<boolean | UrlTree>;
+        obs.subscribe((result) => resolve(result));
+      });
+      expect(allowedResult).toBe(true);
+    }
+
+    authMock.loadCurrentUser.mockReturnValueOnce(of({ ...directorUser, roles: ['record_officer'] }));
+    const recordOfficerClassResult = await new Promise<boolean | UrlTree>((resolve) => {
+      const obs = TestBed.runInInjectionContext(() =>
+        roleGuard(
+          { data: classesRoute?.data ?? {} } as unknown as ActivatedRouteSnapshot,
+          { url: '/classes' } as RouterStateSnapshot,
+        ),
+      ) as Observable<boolean | UrlTree>;
+      obs.subscribe((result) => resolve(result));
+    });
+    expect(recordOfficerClassResult).toBe(true);
   });
 
   it('removes Assessments & results, Attendance, and Timetable from Education Officer navigation and route access while keeping authorized roles', async () => {
@@ -1315,5 +1450,211 @@ describe('separate student and parent registration workflows', () => {
       page: 1,
       per_page: 25,
     }));
+  });
+
+  it('opens Enroll for another year and Edit student in centered modals, keeps open on error, and closes on cancel or success', async () => {
+    const student = {
+      id: 41,
+      user_id: 90,
+      school_id: 5,
+      registration_number: 'STD-041',
+      first_name: 'Elias',
+      middle_name: null,
+      last_name: 'Assefa',
+      date_of_birth: '2012-03-04',
+      gender: 'male',
+      status: 'active',
+      enrollments: [{
+        id: 11,
+        academic_year_id: 1,
+        academic_year: '2026-2027',
+        school_class_id: 10,
+        school_class: 'Class 9',
+        class: 'Class 9 / A',
+        grade: 'Grade 9',
+        section_id: 100,
+        section: 'A',
+        enrolled_on: '2026-09-01',
+        status: 'active',
+      }],
+    };
+    const enrollOptions = {
+      school: { id: 5, name: 'Menelik' },
+      academic_years: [{ id: 2, name: '2027-2028', is_current: false, status: 'active' }],
+      classes: [{
+        id: 20,
+        academic_year_id: 2,
+        name: 'Class 10',
+        grade_level: { id: 10, name: 'Grade 10', sequence: 10 },
+        sections: [{ id: 200, name: 'A' }],
+      }],
+    };
+    const api = {
+      academicOptions: vi.fn(() => of({ data: enrollOptions })),
+      list: vi.fn(() => of({ data: [student], meta: { current_page: 1, last_page: 1, per_page: 25, total: 1, from: 1, to: 1 } })),
+      enroll: vi.fn()
+        .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 422, error: { message: 'Already enrolled in that year.' } })))
+        .mockReturnValueOnce(of({ data: {} })),
+      update: vi.fn()
+        .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 422, error: { message: 'Invalid student name.' } })))
+        .mockReturnValueOnce(of({ data: student })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [StudentOperationsComponent],
+      providers: [
+        { provide: StudentApiService, useValue: api },
+        { provide: AssessmentApiService, useValue: { options: vi.fn(() => of({ data: { assignments: [], assessment_types: [] } })) } },
+        { provide: AuthService, useValue: recordOfficerAuth() },
+        provideRouter([]),
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(StudentOperationsComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+
+    // 1. Enroll for another year modal
+    component.openEnrollment(student);
+    fixture.detectChanges();
+    const enrollModal = fixture.nativeElement.querySelector('#student-enroll-modal') as HTMLElement | null;
+    expect(enrollModal).not.toBeNull();
+    expect(enrollModal?.getAttribute('role')).toBe('dialog');
+    expect(enrollModal?.getAttribute('aria-modal')).toBe('true');
+
+    component.enrollmentDraft.academic_year_id = enrollOptions.academic_years[0].id;
+    component.enrollmentDraft.school_class_id = enrollOptions.classes[0].id;
+    component.enrollmentDraft.section_id = enrollOptions.classes[0].sections[0].id;
+    component.enrollStudent();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#student-enroll-modal')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('#student-enroll-modal')?.textContent).toContain('Already enrolled in that year.');
+
+    component.enrollStudent();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#student-enroll-modal')).toBeNull();
+    expect(component.rosterNotice()).toContain('Student enrolled');
+
+    // 2. Edit student modal
+    component.editStudent(student);
+    fixture.detectChanges();
+    const editModal = fixture.nativeElement.querySelector('#student-edit-panel') as HTMLElement | null;
+    expect(editModal).not.toBeNull();
+    expect(editModal?.getAttribute('role')).toBe('dialog');
+    expect(editModal?.getAttribute('aria-modal')).toBe('true');
+
+    component.saveStudentEdit();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#student-edit-panel')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('#student-edit-panel')?.textContent).toContain('Invalid student name.');
+
+    component.saveStudentEdit();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#student-edit-panel')).toBeNull();
+    expect(component.rosterNotice()).toContain('Student details updated.');
+  });
+
+  it('opens Teacher and Parent Edit forms in modals, keeps open on error, and closes on cancel or success without altering creation forms', async () => {
+    const teacher = {
+      id: 7,
+      user_id: 70,
+      name: 'Selam Teacher',
+      email: 'selam@example.test',
+      first_name: 'Selam',
+      last_name: 'Teacher',
+      employee_number: 'T-007',
+      phone: '0911000000',
+      is_active: true,
+      must_change_password: false,
+      status: 'active',
+    };
+    const teacherApi = {
+      schoolTeachers: vi.fn(() => of({ data: [teacher] })),
+      updateTeacherAccount: vi.fn()
+        .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 422, error: { message: 'Employee number already exists.' } })))
+        .mockReturnValueOnce(of({ data: teacher, message: 'Teacher updated.' })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [TeacherManagementComponent],
+      providers: [
+        { provide: StudentApiService, useValue: teacherApi },
+        { provide: AuthService, useValue: recordOfficerAuth() },
+      ],
+    }).compileComponents();
+
+    const tFixture = TestBed.createComponent(TeacherManagementComponent);
+    tFixture.detectChanges();
+    const tComp = tFixture.componentInstance;
+
+    expect(tFixture.nativeElement.querySelector('#teacher-edit-modal')).toBeNull();
+    tComp.editTeacher(teacher);
+    tFixture.detectChanges();
+    const teacherModal = tFixture.nativeElement.querySelector('#teacher-edit-modal') as HTMLElement | null;
+    expect(teacherModal).not.toBeNull();
+    expect(teacherModal?.getAttribute('role')).toBe('dialog');
+    expect(teacherModal?.getAttribute('aria-modal')).toBe('true');
+    // Inline create form remains dedicated to creation
+    expect(tFixture.nativeElement.querySelector('#teacher-account-form')).not.toBeNull();
+
+    tComp.saveEditedTeacher();
+    tFixture.detectChanges();
+    expect(tFixture.nativeElement.querySelector('#teacher-edit-modal')).not.toBeNull();
+    expect(tFixture.nativeElement.querySelector('#teacher-edit-modal')?.textContent).toContain('Employee number already exists.');
+
+    tComp.saveEditedTeacher();
+    tFixture.detectChanges();
+    expect(tFixture.nativeElement.querySelector('#teacher-edit-modal')).toBeNull();
+    expect(tComp.notice()).toContain('Teacher updated.');
+
+    // Parent edit modal
+    TestBed.resetTestingModule();
+    const parentFixture = {
+      id: 30,
+      user_id: 300,
+      first_name: 'Hanna',
+      last_name: 'Tesfaye',
+      email: 'hanna.parent@example.test',
+      phone: '0911223344',
+      is_active: true,
+      must_change_password: false,
+      students: [],
+    };
+    const parentApi = {
+      parentRegistrationStudents: vi.fn(() => of({ data: [eligibleStudent] })),
+      schoolParents: vi.fn(() => of({ data: [parentFixture] })),
+      updateSchoolParent: vi.fn()
+        .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 422, error: { message: 'Parent email is already used.' } })))
+        .mockReturnValueOnce(of({ data: parentFixture, message: 'Parent updated.' })),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [StudentParentRegistrationComponent],
+      providers: [
+        { provide: StudentApiService, useValue: parentApi },
+        { provide: AuthService, useValue: recordOfficerAuth() },
+      ],
+    }).compileComponents();
+
+    const pFixture = TestBed.createComponent(StudentParentRegistrationComponent);
+    pFixture.detectChanges();
+    const pComp = pFixture.componentInstance;
+
+    pComp.editParent(parentFixture);
+    pFixture.detectChanges();
+    const parentModal = pFixture.nativeElement.querySelector('#parent-edit-panel') as HTMLElement | null;
+    expect(parentModal).not.toBeNull();
+    expect(parentModal?.getAttribute('role')).toBe('dialog');
+    expect(parentModal?.getAttribute('aria-modal')).toBe('true');
+
+    pComp.saveParent();
+    pFixture.detectChanges();
+    expect(pFixture.nativeElement.querySelector('#parent-edit-panel')).not.toBeNull();
+    expect(pFixture.nativeElement.querySelector('#parent-edit-panel')?.textContent).toContain('Parent email is already used.');
+
+    pComp.saveParent();
+    pFixture.detectChanges();
+    expect(pFixture.nativeElement.querySelector('#parent-edit-panel')).toBeNull();
+    expect(pComp.parentManagementNotice()).toContain('Parent updated.');
   });
 });

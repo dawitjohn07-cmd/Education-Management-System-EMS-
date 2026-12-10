@@ -11,25 +11,18 @@
         </button>
       </div>
       <nav id="ems-main-navigation" class="drawer-navigation" [class.mobile-open]="mobileNavigationOpen()" aria-label="Main navigation">
-        <section class="drawer-group">
-          <a class="drawer-link" routerLink="/workspace" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="mobileNavigationOpen.set(false)" aria-label="Overview: Workspace summary">
-            <span class="drawer-link-tile" data-tone="emerald" aria-hidden="true"><svg class="drawer-link-icon" viewBox="0 0 24 24"><path [attr.d]="homeIconPath" /></svg></span>
-            <span class="drawer-link-label">Overview</span>
-          </a>
-        </section>
-        @for (group of menuGroups(); track group.label) {
-          <section class="drawer-group">
-            <h2>{{ group.label }}</h2>
-            @for (item of group.items; track item.path) {
-              <a class="drawer-link" [routerLink]="item.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="mobileNavigationOpen.set(false)" [attr.aria-label]="item.title + ': ' + item.hint + (badgeCount(item.badgeKey) > 0 ? ' (' + badgeCount(item.badgeKey) + ' unread)' : '')">
-                <span class="drawer-link-tile" [attr.data-tone]="item.tone" aria-hidden="true"><svg class="drawer-link-icon" viewBox="0 0 24 24"><path [attr.d]="item.icon" /></svg></span>
-                <span class="drawer-link-label">{{ item.title }}</span>
-                @if (badgeCount(item.badgeKey) > 0) {
-                  <span class="nav-unread-badge" aria-hidden="true">{{ badgeCount(item.badgeKey) > 99 ? '99+' : badgeCount(item.badgeKey) }}</span>
-                }
-              </a>
+        <a class="drawer-link" routerLink="/workspace" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="mobileNavigationOpen.set(false)" aria-label="Overview: Workspace summary">
+          <span class="drawer-link-tile" data-tone="emerald" aria-hidden="true"><svg class="drawer-link-icon" viewBox="0 0 24 24"><path [attr.d]="homeIconPath" /></svg></span>
+          <span class="drawer-link-label">Overview</span>
+        </a>
+        @for (item of menuItems(); track item.path) {
+          <a class="drawer-link" [routerLink]="item.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="mobileNavigationOpen.set(false)" [attr.aria-label]="item.title + ': ' + item.hint + (badgeCount(item.badgeKey) > 0 ? ' (' + badgeCount(item.badgeKey) + ' unread)' : '')">
+            <span class="drawer-link-tile" [attr.data-tone]="item.tone" aria-hidden="true"><svg class="drawer-link-icon" viewBox="0 0 24 24"><path [attr.d]="item.icon" /></svg></span>
+            <span class="drawer-link-label">{{ item.title }}</span>
+            @if (badgeCount(item.badgeKey) > 0) {
+              <span class="nav-unread-badge" aria-hidden="true">{{ badgeCount(item.badgeKey) > 99 ? '99+' : badgeCount(item.badgeKey) }}</span>
             }
-          </section>
+          </a>
         }
       </nav>
       <div class="drawer-account">

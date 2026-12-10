@@ -65,7 +65,7 @@ export class ClassManagementComponent {
   readonly user = computed(() => this.auth.currentUser());
   readonly schools = computed(() => this.user()?.schools ?? []);
   readonly isRecordOfficer = computed(() => this.hasRole('record_officer'));
-  readonly canManageClasses = computed(() => this.hasRole('record_officer') || this.hasRole('director'));
+  readonly canManageClasses = computed(() => this.hasRole('record_officer'));
   readonly assignedSchoolName = computed(() => this.schools()[0]?.name ?? 'Not assigned');
   readonly options = signal<AcademicOptions | null>(null);
   readonly optionsLoading = signal(false);
@@ -86,11 +86,20 @@ export class ClassManagementComponent {
   subjectDraft = { section_id: null as number | null, subject_id: null as number | null, teacher_id: null as number | null };
 
   constructor() {
+    if (this.isDeniedDirector()) {
+      this.optionsError.set('Classes are not available for the Director role.');
+      return;
+    }
     this.selectedSchoolId = this.schools()[0]?.id ?? null;
     this.loadSchoolOptions();
   }
 
   loadSchoolOptions(): void {
+    if (this.isDeniedDirector()) {
+      this.options.set(null);
+      this.optionsError.set('Classes are not available for the Director role.');
+      return;
+    }
     if (!this.selectedSchoolId) {
       this.options.set(null);
       return;
@@ -110,7 +119,7 @@ export class ClassManagementComponent {
   }
 
   createClass(): void {
-    if (!this.selectedSchoolId) return;
+    if (!this.canManageClasses() || !this.selectedSchoolId) return;
     this.runFor('class', this.api.createClass(this.selectedSchoolId, { ...this.classDraft }), 'Class created.', () => {
       this.classDraft.name = '';
       this.loadSchoolOptions();
@@ -118,7 +127,7 @@ export class ClassManagementComponent {
   }
 
   createSection(): void {
-    if (!this.sectionDraft.school_class_id) return;
+    if (!this.canManageClasses() || !this.sectionDraft.school_class_id) return;
     this.runFor('section', this.api.createSection(this.sectionDraft.school_class_id, { ...this.sectionDraft }), 'Section created.', () => {
       this.sectionDraft.name = '';
       this.loadSchoolOptions();
@@ -126,8 +135,12 @@ export class ClassManagementComponent {
   }
 
   assignSubject(): void {
-    if (!this.subjectDraft.section_id || !this.subjectDraft.subject_id) return;
+    if (!this.canManageClasses() || !this.subjectDraft.section_id || !this.subjectDraft.subject_id) return;
     this.runFor('subject', this.api.assignSubject(this.subjectDraft.section_id, { ...this.subjectDraft }), 'Subject assignment saved.', () => this.loadSchoolOptions());
+  }
+
+  private isDeniedDirector(): boolean {
+    return this.hasRole('director') && !this.hasRole('record_officer');
   }
 
   private hasRole(role: string): boolean {

@@ -82,52 +82,54 @@ export interface MessageThread {
         </div></section>
       }
 
-      <section class="panel messages-panel">
-        <div class="messages-header">
-          <h2>Messages <small>{{ conversations().length }} {{ conversations().length === 1 ? 'conversation' : 'conversations' }}</small></h2>
-        </div>
-        @if (!conversations().length && !busy()) {
-          <div class="messages-empty-state">
-            <p>No conversations yet.@if (canMessage()) { Use the compose form above to start a message with an authorized teacher, director, student, or parent. }</p>
-            @if (canMessage()) {
-              <button type="button" class="secondary" (click)="focusComposeSection()">Start a message</button>
-            }
+      @if (!isDeniedRecordOfficer()) {
+        <section class="panel messages-panel">
+          <div class="messages-header">
+            <h2>Messages <small>{{ conversations().length }} {{ conversations().length === 1 ? 'conversation' : 'conversations' }}</small></h2>
           </div>
-        }
-        @if (conversations().length) {
-          <div class="conversation-list" role="list" aria-label="Conversations">
-            @for (thread of conversations(); track thread.key) {
-              <button
-                type="button"
-                role="listitem"
-                class="ghost conversation-row"
-                [attr.data-conversation-key]="thread.key"
-                [class.active]="isConversationOpen(thread)"
-                [class.unread]="thread.unreadCount > 0"
-                [attr.aria-expanded]="isConversationOpen(thread)"
-                (click)="openConversation(thread, $event)"
-              >
-                <span class="chat-avatar" aria-hidden="true">{{ initials(thread.otherPartyName) }}</span>
-                <span class="conversation-main">
-                  <span class="conversation-head">
-                    <span class="conversation-name">{{ thread.otherPartyName }}</span>
-                    <span class="conversation-context">{{ thread.studentName }}@if (thread.schoolName) { · {{ thread.schoolName }} }</span>
+          @if (!conversations().length && !busy()) {
+            <div class="messages-empty-state">
+              <p>No conversations yet.@if (canMessage()) { Use the compose form above to start a message with an authorized teacher, director, student, or parent. }</p>
+              @if (canMessage()) {
+                <button type="button" class="secondary" (click)="focusComposeSection()">Start a message</button>
+              }
+            </div>
+          }
+          @if (conversations().length) {
+            <div class="conversation-list" role="list" aria-label="Conversations">
+              @for (thread of conversations(); track thread.key) {
+                <button
+                  type="button"
+                  role="listitem"
+                  class="ghost conversation-row"
+                  [attr.data-conversation-key]="thread.key"
+                  [class.active]="isConversationOpen(thread)"
+                  [class.unread]="thread.unreadCount > 0"
+                  [attr.aria-expanded]="isConversationOpen(thread)"
+                  (click)="openConversation(thread, $event)"
+                >
+                  <span class="chat-avatar" aria-hidden="true">{{ initials(thread.otherPartyName) }}</span>
+                  <span class="conversation-main">
+                    <span class="conversation-head">
+                      <span class="conversation-name">{{ thread.otherPartyName }}</span>
+                      <span class="conversation-context">{{ thread.studentName }}@if (thread.schoolName) { · {{ thread.schoolName }} }</span>
+                    </span>
+                    <p class="conversation-preview">{{ previewSenderPrefix(thread.lastMessage) }}{{ thread.lastMessage.body }}</p>
                   </span>
-                  <p class="conversation-preview">{{ previewSenderPrefix(thread.lastMessage) }}{{ thread.lastMessage.body }}</p>
-                </span>
-                <span class="conversation-aside">
-                  <time class="conversation-time" [attr.datetime]="thread.lastMessage.created_at">{{ thread.lastMessage.created_at | date:'short' }}</time>
-                  @if (thread.unreadCount > 0) {
-                    <span class="thread-unread-pill">{{ thread.unreadCount }} unread</span>
-                  } @else {
-                    <span class="thread-read-pill">Read</span>
-                  }
-                </span>
-              </button>
-            }
-          </div>
-        }
-      </section>
+                  <span class="conversation-aside">
+                    <time class="conversation-time" [attr.datetime]="thread.lastMessage.created_at">{{ thread.lastMessage.created_at | date:'short' }}</time>
+                    @if (thread.unreadCount > 0) {
+                      <span class="thread-unread-pill">{{ thread.unreadCount }} unread</span>
+                    } @else {
+                      <span class="thread-read-pill">Read</span>
+                    }
+                  </span>
+                </button>
+              }
+            </div>
+          }
+        </section>
+      }
 
       @if (activeConversation(); as thread) {
         <div class="chat-modal-backdrop" (click)="onChatModalBackdropClick($event)">
@@ -238,6 +240,7 @@ export class CommunicationWorkspaceComponent {
   readonly isParent = computed(() => this.hasRole('parent'));
   readonly isEducationOfficer = computed(() => this.hasRole('education_officer'));
   readonly canMessage = computed(() => this.isTeacher() || this.isDirector() || this.isStudent() || this.isParent() || this.isEducationOfficer());
+  readonly isDeniedRecordOfficer = computed(() => this.isRecordOfficer() && !this.canMessage());
   readonly directorComposeMode = signal<'student' | 'officer'>('student');
   readonly isOversightCompose = computed(() => this.isEducationOfficer() || (this.isDirector() && this.directorComposeMode() === 'officer'));
   readonly messages = signal<EmsMessage[]>([]);
@@ -285,6 +288,10 @@ export class CommunicationWorkspaceComponent {
   readonly replyBody = signal('');
 
   constructor() {
+    if (this.isDeniedRecordOfficer()) {
+      this.error.set('Messages are not available for the Record Officer role.');
+      return;
+    }
     this.refresh();
     if (this.isTeacher()) {
       this.assessmentApi.options().subscribe({
@@ -319,6 +326,10 @@ export class CommunicationWorkspaceComponent {
   }
 
   refresh(): void {
+    if (this.isDeniedRecordOfficer()) {
+      this.error.set('Messages are not available for the Record Officer role.');
+      return;
+    }
     this.api.messages(this.userId()).subscribe({
       next: (response) => this.messages.set(response.data),
       error: (error: unknown) => this.fail(error),
