@@ -111,13 +111,46 @@ class ActiveEnrollmentTimetableSeeder extends Seeder
                 $assignments['EXTRA'] = $existingExtra->teacherAssignments->first();
             }
 
+            // Remove only the four conflicting seeder-created Physics slots if previously inserted
+            // (Whole year, Grade 9/A, Teacher Physics on Mon P1, Tue P2, Thu P1, Sat P2) while
+            // keeping the 2026-2027 Term 1 Grade 6/B Physics entries and all other schedules intact.
+            $removedPhysicsSlots = [
+                [1, 1, '08:00:00', '08:45:00'],
+                [2, 2, '08:50:00', '09:35:00'],
+                [4, 1, '08:00:00', '08:45:00'],
+                [6, 2, '08:50:00', '09:35:00'],
+            ];
+
+            $removed = 0;
+            if (isset($classSubjects['PHY'], $assignments['PHY'])) {
+                foreach ($removedPhysicsSlots as [$day, $period, $start, $end]) {
+                    $removed += Timetable::query()
+                        ->where('school_id', $school->id)
+                        ->where('academic_year_id', $enrollment->academic_year_id)
+                        ->where('section_id', $enrollment->section_id)
+                        ->whereNull('term_id')
+                        ->where('class_subject_id', $classSubjects['PHY']->id)
+                        ->where('teacher_assignment_id', $assignments['PHY']->id)
+                        ->where('weekday', $day)
+                        ->where('period_number', $period)
+                        ->where('starts_at', $start)
+                        ->where('ends_at', $end)
+                        ->where('status', 'approved')
+                        ->where('created_by', $recordOfficer->id)
+                        ->where('submitted_by', $recordOfficer->id)
+                        ->where('reviewed_by', $director->id)
+                        ->whereNull('review_note')
+                        ->delete();
+                }
+            }
+
             $slots = [
-                [1, 1, '08:00:00', '08:45:00', 'PHY'], [1, 2, '08:50:00', '09:35:00', 'BIO'], [1, 3, '09:45:00', '10:30:00', 'MATH'],
-                [2, 1, '08:00:00', '08:45:00', 'ENG'], [2, 2, '08:50:00', '09:35:00', 'PHY'], [2, 3, '09:45:00', '10:30:00', 'HIST'],
+                [1, 2, '08:50:00', '09:35:00', 'BIO'], [1, 3, '09:45:00', '10:30:00', 'MATH'],
+                [2, 1, '08:00:00', '08:45:00', 'ENG'], [2, 3, '09:45:00', '10:30:00', 'HIST'],
                 [3, 1, '08:00:00', '08:45:00', 'MATH'], [3, 2, '08:50:00', '09:35:00', 'ENG'],
-                [4, 1, '08:00:00', '08:45:00', 'PHY'], [4, 2, '08:50:00', '09:35:00', 'BIO'], [4, 3, '09:45:00', '10:30:00', 'EXTRA'],
+                [4, 2, '08:50:00', '09:35:00', 'BIO'], [4, 3, '09:45:00', '10:30:00', 'EXTRA'],
                 [5, 1, '08:00:00', '08:45:00', 'HIST'], [5, 2, '08:50:00', '09:35:00', 'MATH'],
-                [6, 1, '08:00:00', '08:45:00', 'ENG'], [6, 2, '08:50:00', '09:35:00', 'PHY'],
+                [6, 1, '08:00:00', '08:45:00', 'ENG'],
             ];
 
             $created = 0;
@@ -174,6 +207,7 @@ class ActiveEnrollmentTimetableSeeder extends Seeder
             return [
                 'section_id' => (int) $enrollment->section_id,
                 'academic_year_id' => (int) $enrollment->academic_year_id,
+                'timetables_removed' => $removed,
                 'timetables_created' => $created,
                 'timetables_total' => Timetable::query()->where('section_id', $enrollment->section_id)->where('status', 'approved')->count(),
             ];

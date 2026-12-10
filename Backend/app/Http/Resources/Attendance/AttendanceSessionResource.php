@@ -3,6 +3,7 @@
 namespace App\Http\Resources\Attendance;
 
 use App\Models\AttendanceRecord;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -20,6 +21,9 @@ class AttendanceSessionResource extends JsonResource
             ? trim(implode(' · ', array_filter([$gradeName, $className])).($sectionName ? " / {$sectionName}" : ''))
             : null;
 
+        $attendanceDate = $this->attendance_date->toDateString();
+        $today = CarbonImmutable::now((string) config('app.timezone', 'Africa/Addis_Ababa'))->toDateString();
+
         return [
             'id' => $this->id,
             'school_id' => $this->school_id,
@@ -33,8 +37,8 @@ class AttendanceSessionResource extends JsonResource
                 'grade' => $gradeName,
                 'academic_year' => $academicYearName,
             ] : null,
-            'attendance_date' => $this->attendance_date->toDateString(),
-            'is_future_dated' => $this->attendance_date->isAfter(today()),
+            'attendance_date' => $attendanceDate,
+            'is_future_dated' => $attendanceDate > $today,
             'session_type' => $this->session_type,
             'period_number' => $this->period_number,
             'status' => $this->status,

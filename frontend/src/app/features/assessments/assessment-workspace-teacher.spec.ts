@@ -1,6 +1,7 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../core/auth/auth.service';
 import { StudentApiService } from '../students/student-api.service';
@@ -365,5 +366,136 @@ describe('Teacher Assessments & results workspace', () => {
       requested_marks: 90,
       reason: 'Updated after checking rubric section B.',
     });
+  });
+
+  it('opens mark entry in an accessible foreground modal, guards unsaved changes on Escape, keeps modal open on error, and closes after successful submission', async () => {
+    const assessments = sampleAssessments();
+    let submitted = false;
+    const completedRoster: AssessmentRosterEntry[] = [
+      {
+        student_enrollment_id: 701,
+        student: { id: 801, registration_number: 'REG-01', first_name: 'Dawit', middle_name: null, last_name: 'Gebre' },
+        mark: { id: 501, marks_obtained: '42.00', is_absent: false, feedback: 'Good effort' },
+      },
+      {
+        student_enrollment_id: 702,
+        student: { id: 802, registration_number: 'REG-02', first_name: 'Hana', middle_name: null, last_name: 'Bekele' },
+        mark: { id: 502, marks_obtained: null, is_absent: true, feedback: 'Excused' },
+      },
+    ];
+
+    const assessmentApi = {
+      options: vi.fn(() => of({ data: teacherOptions() })),
+      assessments: vi.fn(() => {
+        const list = submitted
+          ? assessments.map((item) => (item.id === 102 ? { ...item, result_batch: { status: 'submitted', review_note: null } } : item))
+          : assessments;
+        return of({ data: list, links: {}, meta: { current_page: 1, last_page: 1, total: list.length } });
+      }),
+      assessment: vi.fn(() => of({ data: assessments[1] })),
+      roster: vi.fn(() => of({ data: completedRoster })),
+      saveMarks: vi.fn()
+        .mockImplementationOnce(() => throwError(() => new HttpErrorResponse({ status: 422, error: { message: 'Mark save rejected by validation.' } })))
+        .mockImplementation(() => of({ data: assessments[1] })),
+      submit: vi.fn()
+        .mockImplementationOnce(() => throwError(() => new HttpErrorResponse({ status: 422, error: { message: 'Temporary submission failure.' } })))
+        .mockImplementation(() => {
+          submitted = true;
+          return of({ data: { ...assessments[1], result_batch: { status: 'submitted', review_note: null } } });
+        }),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [AssessmentWorkspaceComponent],
+      providers: [
+        { provide: AuthService, useValue: teacherAuth() },
+        { provide: StudentApiService, useValue: { academicOptions: vi.fn() } },
+        { provide: AssessmentApiService, useValue: assessmentApi },
+      ],
+    }).compileComponents();
+
+    vi.useFakeTimers();
+    try {
+      const fixture = TestBed.createComponent(AssessmentWorkspaceComponent);
+      fixture.detectChanges();
+      const component = fixture.componentInstance;
+
+      expect(fixture.nativeElement.querySelector('#teacher-marks-panel')).toBeNull();
+
+      const openBtn = fixture.nativeElement.querySelector('#teacher-marks-btn-102') as HTMLButtonElement;
+      expect(openBtn).not.toBeNull();
+      openBtn.focus();
+      openBtn.click();
+      vi.runAllTimers();
+      fixture.detectChanges();
+
+      const modal = fixture.nativeElement.querySelector('#teacher-marks-panel') as HTMLElement | null;
+      expect(modal).not.toBeNull();
+      expect(modal?.getAttribute('role')).toBe('dialog');
+      expect(modal?.getAttribute('aria-modal')).toBe('true');
+      expect(modal?.getAttribute('aria-labelledby')).toBe('teacher-marks-modal-title');
+      expect(fixture.nativeElement.querySelector('.teacher-marks-modal-backdrop')).not.toBeNull();
+
+      const closeBtn = fixture.nativeElement.querySelector('#teacher-marks-close-btn') as HTMLButtonElement;
+      expect(document.activeElement).toBe(closeBtn);
+
+      // Escape with unsaved changes opens confirmation dialog instead of closing modal
+      component.roster()[0].markInput = 45;
+      component.markEdited(component.roster()[0]);
+      fixture.detectChanges();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      fixture.detectChanges();
+      expect(component.activeDialog()?.title).toContain('Discard unsaved mark changes');
+      expect(fixture.nativeElement.querySelector('#teacher-marks-panel')).not.toBeNull();
+
+      // Dismissing confirmation keeps modal open
+      component.closeDialog();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('#teacher-marks-panel')).not.toBeNull();
+
+      // Failed Save draft marks keeps modal open and shows error inside modal
+      component.saveMarks();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('#teacher-marks-panel')).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('#teacher-marks-panel')?.textContent).toContain('Mark save rejected by validation.');
+
+      // Successful Save draft marks keeps modal open and preserves success notice
+      component.saveMarks();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('#teacher-marks-panel')).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('#teacher-marks-panel')?.textContent).toContain('Draft marks saved.');
+
+      // Clean Escape closes modal and returns focus to trigger button
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      vi.runAllTimers();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('#teacher-marks-panel')).toBeNull();
+      expect(document.activeElement).toBe(openBtn);
+
+      // Reopen and attempt Submit for review: failure keeps modal open with error
+      openBtn.click();
+      vi.runAllTimers();
+      fixture.detectChanges();
+      component.submitMarks();
+      fixture.detectChanges();
+      expect(component.activeDialog()?.title).toContain('Submit marks for “Returned Lab Test”?');
+
+      component.confirmDialogAction(null);
+      fixture.detectChanges();
+      expect(component.activeDialog()).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('#teacher-marks-panel')).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('#teacher-marks-panel')?.textContent).toContain('Temporary submission failure.');
+
+      // Retrying succeeds: closes confirmation dialog & mark-entry modal and refreshes assessment status
+      component.confirmDialogAction(null);
+      vi.runAllTimers();
+      fixture.detectChanges();
+      expect(component.activeDialog()).toBeNull();
+      expect(fixture.nativeElement.querySelector('#teacher-marks-panel')).toBeNull();
+      expect(component.listNotice()).toContain('Results submitted for Director review.');
+      expect(assessmentApi.assessments).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

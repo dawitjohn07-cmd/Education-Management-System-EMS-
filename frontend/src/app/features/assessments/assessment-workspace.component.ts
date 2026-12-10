@@ -156,7 +156,7 @@ const PRIMARY_TYPES = ['Quiz', 'Test', 'Exam'] as const;
           </section>
         }
 
-        <section class="panel" id="teacher-assessments-list">
+        <section class="panel" id="teacher-assessments-list" tabindex="-1">
           <div class="section-heading list-heading">
             <div>
               <p class="eyebrow">My work</p>
@@ -258,11 +258,11 @@ const PRIMARY_TYPES = ['Quiz', 'Test', 'Exam'] as const;
                       <button type="button" (click)="activate(assessment)" [disabled]="busy()">Open for mark entry</button>
                       <button type="button" class="danger" (click)="confirmArchiveDraft(assessment)" [disabled]="busy()">Archive</button>
                     } @else if (canTeacherEditMarks(assessment)) {
-                      <button type="button" (click)="openRoster(assessment)" [disabled]="busy()">
+                      <button type="button" [id]="'teacher-marks-btn-' + assessment.id" (click)="openRoster(assessment, $event)" [disabled]="busy()">
                         {{ assessment.result_batch?.status === 'rejected' ? 'Revise marks' : (assessment.progress?.graded ? 'Edit marks' : 'Enter marks') }}
                       </button>
                     } @else {
-                      <button type="button" class="secondary" (click)="inspectTeacherAssessment(assessment)" [disabled]="busy()">View marks & history</button>
+                      <button type="button" class="secondary" [id]="'teacher-marks-btn-' + assessment.id" (click)="inspectTeacherAssessment(assessment, $event)" [disabled]="busy()">View marks & history</button>
                       @if (canTeacherClose(assessment)) {
                         <button type="button" class="secondary" (click)="confirmCloseAssessment(assessment)" [disabled]="busy()">Close</button>
                       }
@@ -275,139 +275,282 @@ const PRIMARY_TYPES = ['Quiz', 'Test', 'Exam'] as const;
         </section>
 
         @if (selectedAssessment(); as selected) {
-          <section class="panel" id="teacher-marks-panel">
-            <div class="section-heading marks-heading">
-              <div>
-                <p class="eyebrow">{{ formatScope(selected) }} · {{ selected.type }} · Maximum {{ selected.maximum_marks }} marks</p>
-                <div class="marks-title-row">
-                  <h2>{{ selected.title }}</h2>
-                  <span class="badge" [attr.data-tone]="workflowTone(selected)">{{ workflowLabel(selected) }}</span>
-                  @if (hasUnsavedMarkChanges()) {
-                    <span class="badge" data-tone="warn" role="status">Unsaved changes</span>
+          <div class="dialog-backdrop review-modal-backdrop teacher-marks-modal-backdrop" (click)="onTeacherMarksBackdropClick($event)">
+            <section
+              id="teacher-marks-panel"
+              class="confirmation-dialog review-modal teacher-marks-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="teacher-marks-modal-title"
+              (keydown)="onTeacherModalKeydown($event)">
+              <div class="section-heading marks-heading">
+                <div>
+                  <p class="eyebrow">{{ formatScope(selected) }} · {{ selected.type }} · Maximum {{ selected.maximum_marks }} marks</p>
+                  <div class="marks-title-row">
+                    <h2 id="teacher-marks-modal-title">{{ selected.title }}</h2>
+                    <span class="badge" [attr.data-tone]="workflowTone(selected)">{{ workflowLabel(selected) }}</span>
+                    @if (hasUnsavedMarkChanges()) {
+                      <span class="badge" data-tone="warn" role="status">Unsaved changes</span>
+                    }
+                  </div>
+                </div>
+                <div class="marks-header-actions">
+                  <button
+                    id="teacher-marks-close-btn"
+                    type="button"
+                    class="secondary"
+                    aria-label="Close marks dialog"
+                    (click)="requestCloseRoster()">Close</button>
+                </div>
+              </div>
+
+              <div class="review-modal-body">
+                @if (marksError()) { <div class="notice error" role="alert">{{ marksError() }}</div> }
+                @if (marksNotice()) { <div class="notice success" role="status">{{ marksNotice() }}</div> }
+
+                @if (selected.result_batch?.status === 'rejected' && selected.result_batch?.review_note) {
+                  <div class="review-note-callout" role="status">
+                    <strong>Director review comment:</strong> {{ selected.result_batch?.review_note }}
+                  </div>
+                }
+
+                @if (rosterLoading()) {
+                  <p class="loading" role="status">Loading eligible students for {{ formatScope(selected) }}…</p>
+                } @else if (teacherPanelMode() === 'edit') {
+                  @if (isDeadlinePassed(selected)) {
+                    <div class="notice error" role="alert">
+                      The deadline for this assessment has passed, so marks can no longer be edited.
+                    </div>
                   }
-                </div>
-              </div>
-              <div class="marks-header-actions">
-                <button type="button" class="secondary" (click)="requestCloseRoster()">Close</button>
-              </div>
-            </div>
 
-            @if (marksError()) { <div class="notice error" role="alert">{{ marksError() }}</div> }
-            @if (marksNotice()) { <div class="notice success" role="status">{{ marksNotice() }}</div> }
+                  <div class="roster-toolbar">
+                    <div class="progress-summary" role="status">
+                      <span class="count-chip" data-tone="ok">{{ enteredRosterCount() }} entered</span>
+                      <span class="count-chip" data-tone="warn">{{ absentRosterCount() }} absent</span>
+                      <span class="count-chip" data-tone="missing">{{ missingRosterCount() }} missing</span>
+                      <span class="progress-subtext">of {{ roster().length }} eligible students</span>
+                    </div>
 
-            @if (selected.result_batch?.status === 'rejected' && selected.result_batch?.review_note) {
-              <div class="review-note-callout" role="status">
-                <strong>Director review comment:</strong> {{ selected.result_batch?.review_note }}
-              </div>
-            }
+                    @if (roster().length > 0) {
+                      <label class="inline-filter">
+                        <span class="sr-only">Filter students</span>
+                        <input
+                          type="search"
+                          name="rosterSearch"
+                          [ngModel]="rosterSearch()"
+                          (ngModelChange)="rosterSearch.set($event)"
+                          placeholder="Filter students by name or ID">
+                      </label>
+                    }
+                  </div>
 
-            @if (rosterLoading()) {
-              <p class="loading" role="status">Loading eligible students for {{ formatScope(selected) }}…</p>
-            } @else if (teacherPanelMode() === 'edit') {
-              @if (isDeadlinePassed(selected)) {
-                <div class="notice error" role="alert">
-                  The deadline for this assessment has passed, so marks can no longer be edited.
-                </div>
-              }
+                  @if (roster().length === 0) {
+                    <p class="empty">No active students are enrolled in this section.</p>
+                  } @else {
+                    <div class="table-wrap results-table-wrap">
+                      <table class="results-table marks-entry-table">
+                        <thead>
+                          <tr>
+                            <th>Student</th>
+                            <th>Student ID</th>
+                            <th>Mark / {{ selected.maximum_marks }}</th>
+                            <th>Percentage</th>
+                            <th>Absent</th>
+                            <th>Feedback (optional)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (entry of filteredRoster(); track entry.student_enrollment_id) {
+                            <tr>
+                              <td class="cell-strong">{{ formatStudentName(entry.student) }}</td>
+                              <td class="cell-muted cell-nowrap">{{ entry.student.registration_number }}</td>
+                              <td class="mark-cell">
+                                <input
+                                  class="mark-input"
+                                  [class.input-invalid]="rowMarkError(entry) !== null"
+                                  type="number"
+                                  min="0"
+                                  [max]="selected.maximum_marks"
+                                  step="0.01"
+                                  [(ngModel)]="entry.markInput"
+                                  (ngModelChange)="markEdited(entry)"
+                                  [name]="'mark-' + entry.student_enrollment_id"
+                                  [disabled]="busy() || entry.absentInput || isDeadlinePassed(selected)"
+                                  [attr.aria-label]="'Mark for ' + formatStudentName(entry.student)"
+                                  [placeholder]="entry.absentInput ? 'Absent' : '0–' + selected.maximum_marks">
+                                @if (rowMarkError(entry); as rowErr) {
+                                  <span class="inline-field-error" role="alert">{{ rowErr }}</span>
+                                }
+                              </td>
+                              <td class="cell-marks cell-nowrap">
+                                @if (entry.absentInput) {
+                                  <span class="cell-muted">—</span>
+                                } @else if (rowMarkError(entry) !== null) {
+                                  <span class="cell-muted">—</span>
+                                } @else {
+                                  {{ formatRowPercent(entry.markInput, selected.maximum_marks, false) }}
+                                }
+                              </td>
+                              <td class="absent-cell">
+                                <label class="absent-toggle">
+                                  <input
+                                    type="checkbox"
+                                    [(ngModel)]="entry.absentInput"
+                                    (ngModelChange)="toggleAbsent(entry, $event)"
+                                    [name]="'absent-' + entry.student_enrollment_id"
+                                    [disabled]="busy() || isDeadlinePassed(selected)">
+                                  <span>Absent</span>
+                                </label>
+                              </td>
+                              <td>
+                                <input
+                                  class="feedback-input"
+                                  type="text"
+                                  [(ngModel)]="entry.feedbackInput"
+                                  (ngModelChange)="markEdited()"
+                                  [name]="'feedback-' + entry.student_enrollment_id"
+                                  [disabled]="busy() || isDeadlinePassed(selected)"
+                                  [attr.aria-label]="'Feedback for ' + formatStudentName(entry.student)"
+                                  maxlength="2000"
+                                  placeholder="Optional feedback">
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+                } @else {
+                  <p class="help readonly-note">
+                    @if (selected.result_batch?.status === 'submitted') {
+                      Submitted for Director review. Marks are locked unless returned for revision.
+                    } @else if (selected.result_batch?.status === 'approved') {
+                      Approved by Director and awaiting publication. Post-approval changes require a Director-reviewed mark correction.
+                    } @else if (selected.result_batch?.status === 'published') {
+                      Published to enrolled students and linked parents. Post-publication changes require a Director-reviewed mark correction.
+                    } @else {
+                      Read-only mark summary and workflow audit trail.
+                    }
+                  </p>
 
-              <div class="roster-toolbar">
-                <div class="progress-summary" role="status">
-                  <span class="count-chip" data-tone="ok">{{ enteredRosterCount() }} entered</span>
-                  <span class="count-chip" data-tone="warn">{{ absentRosterCount() }} absent</span>
-                  <span class="count-chip" data-tone="missing">{{ missingRosterCount() }} missing</span>
-                  <span class="progress-subtext">of {{ roster().length }} eligible students</span>
-                </div>
+                  <div class="roster-toolbar">
+                    <div class="progress-summary" role="status">
+                      <span class="count-chip" data-tone="ok">{{ readonlyCounts(selected).entered }} entered</span>
+                      <span class="count-chip" data-tone="warn">{{ readonlyCounts(selected).absent }} absent</span>
+                      <span class="count-chip" data-tone="missing">{{ readonlyCounts(selected).missing }} missing</span>
+                      <span class="progress-subtext">of {{ readonlyCounts(selected).total }} eligible students</span>
+                    </div>
+                  </div>
 
-                @if (roster().length > 0) {
-                  <label class="inline-filter">
-                    <span class="sr-only">Filter students</span>
-                    <input
-                      type="search"
-                      name="rosterSearch"
-                      [ngModel]="rosterSearch()"
-                      (ngModelChange)="rosterSearch.set($event)"
-                      placeholder="Filter students by name or ID">
-                  </label>
+                  @if ((selected.marks?.length ?? 0) === 0) {
+                    <p class="empty">No marks have been recorded for this assessment.</p>
+                  } @else {
+                    <div class="table-wrap results-table-wrap">
+                      <table class="results-table">
+                        <thead>
+                          <tr>
+                            <th>Student</th>
+                            <th>Student ID</th>
+                            <th>Mark</th>
+                            <th>Percentage</th>
+                            <th>Feedback</th>
+                            <th>Audit & corrections</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (mark of selected.marks ?? []; track mark.id ?? mark.student_enrollment_id) {
+                            <tr>
+                              <td class="cell-strong">{{ formatStudentName(mark.student) }}</td>
+                              <td class="cell-muted cell-nowrap">{{ mark.student.registration_number }}</td>
+                              <td class="cell-marks cell-nowrap">
+                                @if (mark.is_absent) {
+                                  <span class="badge" data-tone="warn">Absent</span>
+                                } @else {
+                                  {{ mark.marks_obtained }} / {{ selected.maximum_marks }}
+                                }
+                              </td>
+                              <td class="cell-marks cell-nowrap">
+                                @if (mark.is_absent) {
+                                  <span class="cell-muted">—</span>
+                                } @else {
+                                  {{ formatMarkPercent(mark.percentage, mark.marks_obtained, selected.maximum_marks, mark.is_absent) }}
+                                }
+                              </td>
+                              <td class="cell-feedback">{{ mark.feedback || '—' }}</td>
+                              <td class="audit-cell">
+                                @for (change of mark.changes ?? []; track change.id ?? $index) {
+                                  <p class="mini-audit">
+                                    Changed {{ change.previous_marks ?? 'Absent' }} → {{ change.new_marks ?? 'Absent' }} by {{ change.changed_by }}
+                                    @if (change.reason) { <span>({{ change.reason }})</span> }
+                                  </p>
+                                }
+                                @for (corr of mark.corrections ?? []; track corr.id) {
+                                  <p class="mini-audit correction-status" [attr.data-status]="corr.status">
+                                    Correction {{ corr.status }}: {{ corr.previous_marks ?? 'Absent' }} → {{ corr.requested_marks }}
+                                    @if (corr.review_note) { <span>— {{ corr.review_note }}</span> }
+                                  </p>
+                                }
+                                @if (canRequestCorrection(selected, mark)) {
+                                  @if (correctionMarkId() === mark.id) {
+                                    <div class="correction-form">
+                                      <label>
+                                        Requested mark (0–{{ selected.maximum_marks }})
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          [max]="selected.maximum_marks"
+                                          step="0.01"
+                                          [(ngModel)]="correctionRequestedMarks"
+                                          [name]="'corr-marks-' + mark.id">
+                                      </label>
+                                      <label>
+                                        Reason (min 10 characters)
+                                        <textarea
+                                          rows="2"
+                                          [(ngModel)]="correctionReason"
+                                          [name]="'corr-reason-' + mark.id"
+                                          maxlength="2000"
+                                          placeholder="Explain why this mark needs Director-approved correction"></textarea>
+                                      </label>
+                                      <div class="correction-actions">
+                                        <button type="button" class="compact-btn" (click)="submitCorrection(selected, mark)" [disabled]="busy()">Submit request</button>
+                                        <button type="button" class="secondary compact-btn" (click)="cancelCorrection()" [disabled]="busy()">Cancel</button>
+                                      </div>
+                                    </div>
+                                  } @else {
+                                    <button type="button" class="secondary compact-btn" (click)="startCorrection(mark)" [disabled]="busy()">Request correction</button>
+                                  }
+                                } @else if ((mark.changes?.length ?? 0) === 0 && (mark.corrections?.length ?? 0) === 0) {
+                                  <span class="cell-muted">—</span>
+                                }
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+                }
+
+                @if ((selected.workflow_history?.length ?? 0) > 0) {
+                  <div class="audit-section">
+                    <h3>Workflow & audit history</h3>
+                    <ul class="history-list">
+                      @for (event of selected.workflow_history ?? []; track event.id ?? $index) {
+                        <li class="history-item">
+                          <strong>{{ formatEventLabel(event.event) }}</strong>
+                          <span>by {{ event.actor }}</span>
+                          <span class="history-date">{{ event.occurred_at | date:'medium' }}</span>
+                          @if (event.note) { <p class="history-note">{{ event.note }}</p> }
+                        </li>
+                      }
+                    </ul>
+                  </div>
                 }
               </div>
 
-              @if (roster().length === 0) {
-                <p class="empty">No active students are enrolled in this section.</p>
-              } @else {
-                <div class="table-wrap results-table-wrap">
-                  <table class="results-table marks-entry-table">
-                    <thead>
-                      <tr>
-                        <th>Student</th>
-                        <th>Student ID</th>
-                        <th>Mark / {{ selected.maximum_marks }}</th>
-                        <th>Percentage</th>
-                        <th>Absent</th>
-                        <th>Feedback (optional)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      @for (entry of filteredRoster(); track entry.student_enrollment_id) {
-                        <tr>
-                          <td class="cell-strong">{{ formatStudentName(entry.student) }}</td>
-                          <td class="cell-muted cell-nowrap">{{ entry.student.registration_number }}</td>
-                          <td class="mark-cell">
-                            <input
-                              class="mark-input"
-                              [class.input-invalid]="rowMarkError(entry) !== null"
-                              type="number"
-                              min="0"
-                              [max]="selected.maximum_marks"
-                              step="0.01"
-                              [(ngModel)]="entry.markInput"
-                              (ngModelChange)="markEdited(entry)"
-                              [name]="'mark-' + entry.student_enrollment_id"
-                              [disabled]="busy() || entry.absentInput || isDeadlinePassed(selected)"
-                              [attr.aria-label]="'Mark for ' + formatStudentName(entry.student)"
-                              [placeholder]="entry.absentInput ? 'Absent' : '0–' + selected.maximum_marks">
-                            @if (rowMarkError(entry); as rowErr) {
-                              <span class="inline-field-error" role="alert">{{ rowErr }}</span>
-                            }
-                          </td>
-                          <td class="cell-marks cell-nowrap">
-                            @if (entry.absentInput) {
-                              <span class="cell-muted">—</span>
-                            } @else if (rowMarkError(entry) !== null) {
-                              <span class="cell-muted">—</span>
-                            } @else {
-                              {{ formatRowPercent(entry.markInput, selected.maximum_marks, false) }}
-                            }
-                          </td>
-                          <td class="absent-cell">
-                            <label class="absent-toggle">
-                              <input
-                                type="checkbox"
-                                [(ngModel)]="entry.absentInput"
-                                (ngModelChange)="toggleAbsent(entry, $event)"
-                                [name]="'absent-' + entry.student_enrollment_id"
-                                [disabled]="busy() || isDeadlinePassed(selected)">
-                              <span>Absent</span>
-                            </label>
-                          </td>
-                          <td>
-                            <input
-                              class="feedback-input"
-                              type="text"
-                              [(ngModel)]="entry.feedbackInput"
-                              (ngModelChange)="markEdited()"
-                              [name]="'feedback-' + entry.student_enrollment_id"
-                              [disabled]="busy() || isDeadlinePassed(selected)"
-                              [attr.aria-label]="'Feedback for ' + formatStudentName(entry.student)"
-                              maxlength="2000"
-                              placeholder="Optional feedback">
-                          </td>
-                        </tr>
-                      }
-                    </tbody>
-                  </table>
-                </div>
-
-                <div class="marks-footer">
+              @if (!rosterLoading() && teacherPanelMode() === 'edit' && roster().length > 0) {
+                <div class="marks-footer review-modal-footer">
                   <p class="help">
                     @if (hasUnsavedMarkChanges()) {
                       You have unsaved changes. Save draft marks before closing or submitting for Director review.
@@ -433,135 +576,13 @@ const PRIMARY_TYPES = ['Quiz', 'Test', 'Exam'] as const;
                     </button>
                   </div>
                 </div>
-              }
-            } @else {
-              <p class="help readonly-note">
-                @if (selected.result_batch?.status === 'submitted') {
-                  Submitted for Director review. Marks are locked unless returned for revision.
-                } @else if (selected.result_batch?.status === 'approved') {
-                  Approved by Director and awaiting publication. Post-approval changes require a Director-reviewed mark correction.
-                } @else if (selected.result_batch?.status === 'published') {
-                  Published to enrolled students and linked parents. Post-publication changes require a Director-reviewed mark correction.
-                } @else {
-                  Read-only mark summary and workflow audit trail.
-                }
-              </p>
-
-              <div class="roster-toolbar">
-                <div class="progress-summary" role="status">
-                  <span class="count-chip" data-tone="ok">{{ readonlyCounts(selected).entered }} entered</span>
-                  <span class="count-chip" data-tone="warn">{{ readonlyCounts(selected).absent }} absent</span>
-                  <span class="count-chip" data-tone="missing">{{ readonlyCounts(selected).missing }} missing</span>
-                  <span class="progress-subtext">of {{ readonlyCounts(selected).total }} eligible students</span>
-                </div>
-              </div>
-
-              @if ((selected.marks?.length ?? 0) === 0) {
-                <p class="empty">No marks have been recorded for this assessment.</p>
               } @else {
-                <div class="table-wrap results-table-wrap">
-                  <table class="results-table">
-                    <thead>
-                      <tr>
-                        <th>Student</th>
-                        <th>Student ID</th>
-                        <th>Mark</th>
-                        <th>Percentage</th>
-                        <th>Feedback</th>
-                        <th>Audit & corrections</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      @for (mark of selected.marks ?? []; track mark.id ?? mark.student_enrollment_id) {
-                        <tr>
-                          <td class="cell-strong">{{ formatStudentName(mark.student) }}</td>
-                          <td class="cell-muted cell-nowrap">{{ mark.student.registration_number }}</td>
-                          <td class="cell-marks cell-nowrap">
-                            @if (mark.is_absent) {
-                              <span class="badge" data-tone="warn">Absent</span>
-                            } @else {
-                              {{ mark.marks_obtained }} / {{ selected.maximum_marks }}
-                            }
-                          </td>
-                          <td class="cell-marks cell-nowrap">
-                            @if (mark.is_absent) {
-                              <span class="cell-muted">—</span>
-                            } @else {
-                              {{ formatMarkPercent(mark.percentage, mark.marks_obtained, selected.maximum_marks, mark.is_absent) }}
-                            }
-                          </td>
-                          <td class="cell-feedback">{{ mark.feedback || '—' }}</td>
-                          <td class="audit-cell">
-                            @for (change of mark.changes ?? []; track change.id ?? $index) {
-                              <p class="mini-audit">
-                                Changed {{ change.previous_marks ?? 'Absent' }} → {{ change.new_marks ?? 'Absent' }} by {{ change.changed_by }}
-                                @if (change.reason) { <span>({{ change.reason }})</span> }
-                              </p>
-                            }
-                            @for (corr of mark.corrections ?? []; track corr.id) {
-                              <p class="mini-audit correction-status" [attr.data-status]="corr.status">
-                                Correction {{ corr.status }}: {{ corr.previous_marks ?? 'Absent' }} → {{ corr.requested_marks }}
-                                @if (corr.review_note) { <span>— {{ corr.review_note }}</span> }
-                              </p>
-                            }
-                            @if (canRequestCorrection(selected, mark)) {
-                              @if (correctionMarkId() === mark.id) {
-                                <div class="correction-form">
-                                  <label>
-                                    Requested mark (0–{{ selected.maximum_marks }})
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      [max]="selected.maximum_marks"
-                                      step="0.01"
-                                      [(ngModel)]="correctionRequestedMarks"
-                                      [name]="'corr-marks-' + mark.id">
-                                  </label>
-                                  <label>
-                                    Reason (min 10 characters)
-                                    <textarea
-                                      rows="2"
-                                      [(ngModel)]="correctionReason"
-                                      [name]="'corr-reason-' + mark.id"
-                                      maxlength="2000"
-                                      placeholder="Explain why this mark needs Director-approved correction"></textarea>
-                                  </label>
-                                  <div class="correction-actions">
-                                    <button type="button" class="compact-btn" (click)="submitCorrection(selected, mark)" [disabled]="busy()">Submit request</button>
-                                    <button type="button" class="secondary compact-btn" (click)="cancelCorrection()" [disabled]="busy()">Cancel</button>
-                                  </div>
-                                </div>
-                              } @else {
-                                <button type="button" class="secondary compact-btn" (click)="startCorrection(mark)" [disabled]="busy()">Request correction</button>
-                              }
-                            } @else if ((mark.changes?.length ?? 0) === 0 && (mark.corrections?.length ?? 0) === 0) {
-                              <span class="cell-muted">—</span>
-                            }
-                          </td>
-                        </tr>
-                      }
-                    </tbody>
-                  </table>
+                <div class="dialog-actions review-modal-footer">
+                  <button type="button" class="secondary" (click)="requestCloseRoster()">Close</button>
                 </div>
               }
-            }
-
-            @if ((selected.workflow_history?.length ?? 0) > 0) {
-              <div class="audit-section">
-                <h3>Workflow & audit history</h3>
-                <ul class="history-list">
-                  @for (event of selected.workflow_history ?? []; track event.id ?? $index) {
-                    <li class="history-item">
-                      <strong>{{ formatEventLabel(event.event) }}</strong>
-                      <span>by {{ event.actor }}</span>
-                      <span class="history-date">{{ event.occurred_at | date:'medium' }}</span>
-                      @if (event.note) { <p class="history-note">{{ event.note }}</p> }
-                    </li>
-                  }
-                </ul>
-              </div>
-            }
-          </section>
+            </section>
+          </div>
         }
 
         <section class="panel final-result-panel" id="teacher-final-results-panel">
@@ -1570,6 +1591,8 @@ export class AssessmentWorkspaceComponent {
 
   private lastReviewTrigger: HTMLElement | null = null;
   private lastReviewAssessmentId: number | null = null;
+  private lastTeacherMarksTrigger: HTMLElement | null = null;
+  private lastTeacherMarksAssessmentId: number | null = null;
   private lastFinalReviewTrigger: HTMLElement | null = null;
   private lastFinalReviewId: number | null = null;
   private pendingDirectorFocusSectionId: 'director-review-section' | 'director-final-review-queue' | null = null;
@@ -1584,7 +1607,14 @@ export class AssessmentWorkspaceComponent {
 
   @HostListener('document:keydown.escape')
   handleEscape(): void {
-    if (this.isDirector() && this.activeDialog() === null) {
+    if (this.activeDialog() !== null) {
+      return;
+    }
+    if (this.isTeacher() && this.selectedAssessment() !== null) {
+      this.requestCloseRoster();
+      return;
+    }
+    if (this.isDirector()) {
       if (this.selectedFinalResult() !== null) {
         this.closeDirectorFinalModal();
         return;
@@ -1899,21 +1929,31 @@ export class AssessmentWorkspaceComponent {
     };
   }
 
-  openRoster(item: AssessmentRecord): void {
-    this.guardUnsavedChanges(() => this.loadRosterForAssessment(item));
+  openRoster(item: AssessmentRecord, event?: Event): void {
+    const trigger = (event?.currentTarget as HTMLElement | null) ?? (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    this.guardUnsavedChanges(() => {
+      this.lastTeacherMarksTrigger = trigger;
+      this.lastTeacherMarksAssessmentId = item.id;
+      this.loadRosterForAssessment(item, false, true);
+    });
   }
 
-  private loadRosterForAssessment(item: AssessmentRecord): void {
+  private loadRosterForAssessment(item: AssessmentRecord, preserveNotice = false, focusModal = false): void {
     this.busy.set(true);
     this.rosterLoading.set(true);
     this.marksError.set(null);
-    this.marksNotice.set(null);
+    if (!preserveNotice) {
+      this.marksNotice.set(null);
+    }
     this.rosterSearch.set('');
     this.correctionMarkId.set(null);
     this.teacherPanelMode.set('edit');
     this.api.assessment(item.id).subscribe({
       next: (response) => {
         this.selectedAssessment.set(response.data);
+        if (focusModal) {
+          this.focusTeacherMarksModal();
+        }
         this.api.roster(item.id).subscribe({
           next: (rosterResponse) => {
             this.roster.set(
@@ -1951,8 +1991,13 @@ export class AssessmentWorkspaceComponent {
     });
   }
 
-  inspectTeacherAssessment(item: AssessmentRecord): void {
+  inspectTeacherAssessment(item: AssessmentRecord, event?: Event): void {
+    const trigger = (event?.currentTarget as HTMLElement | null) ?? (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
     this.guardUnsavedChanges(() => {
+      if (this.selectedAssessment() === null) {
+        this.lastTeacherMarksTrigger = trigger;
+        this.lastTeacherMarksAssessmentId = item.id;
+      }
       this.busy.set(true);
       this.rosterLoading.set(true);
       this.marksError.set(null);
@@ -1965,6 +2010,7 @@ export class AssessmentWorkspaceComponent {
           this.selectedAssessment.set(response.data);
           this.rosterLoading.set(false);
           this.busy.set(false);
+          this.focusTeacherMarksModal();
         },
         error: (error: unknown) => {
           this.rosterLoading.set(false);
@@ -2036,7 +2082,7 @@ export class AssessmentWorkspaceComponent {
     }
 
     this.runFor('marks', this.api.saveMarks(selected.id, marks), 'Draft marks saved.', () => {
-      this.loadRosterForAssessment(selected);
+      this.loadRosterForAssessment(selected, true, false);
       this.loadAssessmentsQuietly();
     });
   }
@@ -2065,7 +2111,7 @@ export class AssessmentWorkspaceComponent {
     this.pendingDialogAction = () => {
       this.runFor('marks', this.api.submit(selected.id), 'Results submitted for review.', () => {
         this.closeDialog();
-        this.closeRoster();
+        this.closeTeacherMarksModal();
         this.listNotice.set('Results submitted for Director review.');
         this.loadAssessments();
       });
@@ -2118,7 +2164,41 @@ export class AssessmentWorkspaceComponent {
   }
 
   requestCloseRoster(): void {
-    this.guardUnsavedChanges(() => this.closeRoster());
+    this.guardUnsavedChanges(() => this.closeTeacherMarksModal());
+  }
+
+  onTeacherMarksBackdropClick(event: MouseEvent): void {
+    if (event.target === event.currentTarget && this.activeDialog() === null && !this.busy()) {
+      this.requestCloseRoster();
+    }
+  }
+
+  onTeacherModalKeydown(event: KeyboardEvent): void {
+    this.onDirectorModalKeydown(event);
+  }
+
+  closeTeacherMarksModal(): void {
+    const trigger = this.lastTeacherMarksTrigger;
+    const fallbackId = this.lastTeacherMarksAssessmentId;
+    this.lastTeacherMarksTrigger = null;
+    this.lastTeacherMarksAssessmentId = null;
+    this.closeRoster();
+    setTimeout(() => {
+      if (trigger?.isConnected) {
+        trigger.focus({ preventScroll: true });
+      } else if (fallbackId !== null) {
+        (document.getElementById(`teacher-marks-btn-${fallbackId}`) ?? document.getElementById('teacher-assessments-list'))
+          ?.focus({ preventScroll: true });
+      } else {
+        document.getElementById('teacher-assessments-list')?.focus({ preventScroll: true });
+      }
+    }, 0);
+  }
+
+  private focusTeacherMarksModal(): void {
+    setTimeout(() => {
+      document.getElementById('teacher-marks-close-btn')?.focus({ preventScroll: true });
+    }, 0);
   }
 
   closeRoster(): void {

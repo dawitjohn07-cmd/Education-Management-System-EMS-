@@ -511,4 +511,109 @@ describe('AttendanceWorkspaceComponent (Teacher usability & duplicate handling)'
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Roster service unavailable.');
   });
+
+  it('accepts yesterday and today after crossing local midnight and rejects tomorrow', async () => {
+    vi.useFakeTimers();
+    // Open page just before local midnight on 2026-12-09
+    vi.setSystemTime(new Date(2026, 11, 9, 23, 55, 0));
+
+    try {
+      const s1 = makeStudent(1, 'Hana', 'Bekele', 'QA/1001', 901, 281);
+
+      await TestBed.configureTestingModule({
+        imports: [AttendanceWorkspaceComponent],
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          {
+            provide: AuthService,
+            useValue: {
+              currentUser: signal({
+                id: 30,
+                name: 'Teacher Physics',
+                email: 'teacher@example.test',
+                email_verified: true,
+                must_change_password: false,
+                roles: ['teacher'],
+                schools: [{ id: 5, name: 'Menelik' }],
+              }),
+            },
+          },
+          {
+            provide: AssessmentApiService,
+            useValue: {
+              options: vi.fn(() =>
+                of({
+                  data: {
+                    assignments: [
+                      {
+                        teacher_assignment_id: 2,
+                        class_subject_id: 4,
+                        section_id: 281,
+                        section: 'A',
+                        school_class_id: 280,
+                        school_class: 'Class 9',
+                        grade: 'Grade 9',
+                        school_id: 5,
+                        academic_year_id: 242,
+                        academic_year: '2027-2028',
+                        subject_id: 3,
+                        subject: 'Physics',
+                        subject_code: 'PHY',
+                        terms: [],
+                      },
+                    ],
+                    assessment_types: ['Quiz'],
+                  },
+                }),
+              ),
+            },
+          },
+          {
+            provide: StudentApiService,
+            useValue: {
+              list: vi.fn(() => of({ data: [s1], meta: { current_page: 1, last_page: 1, total: 1 } })),
+            },
+          },
+        ],
+      }).compileComponents();
+
+      const httpMock = TestBed.inject(HttpTestingController);
+      const fixture = TestBed.createComponent(AttendanceWorkspaceComponent);
+      const component = fixture.componentInstance;
+      fixture.detectChanges();
+
+      httpMock.expectOne(`${environment.apiUrl}/attendance/sessions?per_page=50`).flush({
+        data: [],
+        meta: { current_page: 1, last_page: 1, total: 0 },
+      });
+      fixture.detectChanges();
+
+      // Advance past local midnight into 2026-12-10
+      vi.setSystemTime(new Date(2026, 11, 10, 0, 15, 0));
+
+      // Yesterday (2026-12-09) is accepted
+      component.dateChanged('2026-12-09');
+      fixture.detectChanges();
+      expect(component.isFutureDateSelected()).toBe(false);
+      expect(component.canSaveForm()).toBe(true);
+
+      // Today (2026-12-10) is accepted
+      component.dateChanged('2026-12-10');
+      fixture.detectChanges();
+      expect(component.todayDate).toBe('2026-12-10');
+      expect(component.isFutureDateSelected()).toBe(false);
+      expect(component.canSaveForm()).toBe(true);
+      expect(fixture.nativeElement.textContent).not.toContain('Attendance cannot be recorded for a future date');
+
+      // Tomorrow (2026-12-11) is rejected
+      component.dateChanged('2026-12-11');
+      fixture.detectChanges();
+      expect(component.isFutureDateSelected()).toBe(true);
+      expect(component.canSaveForm()).toBe(false);
+      expect(fixture.nativeElement.textContent).toContain('Attendance cannot be recorded for a future date');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -9,6 +9,7 @@ use App\Models\Section;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\User;
+use Carbon\Carbon;
 use Database\Seeders\EmsAccessControlSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\Support\CreatesAttendanceScenario;
@@ -530,5 +531,62 @@ class RecordAttendanceTest extends TestCase
         $this->actingAs($teacherUser->fresh(), 'sanctum')
             ->getJson('/api/students?school_id='.$otherSchool['school']->id.'&section_id='.$scenario['section']->id)
             ->assertNotFound();
+    }
+
+    public function test_attendance_date_validation_uses_school_timezone_accepts_yesterday_and_today_and_rejects_tomorrow(): void
+    {
+        config(['app.timezone' => 'Africa/Addis_Ababa']);
+
+        // 22:30 UTC on 2026-12-09 is 01:30+03:00 on 2026-12-10 in Africa/Addis_Ababa.
+        $this->travelTo(Carbon::create(2026, 12, 9, 22, 30, 0, 'UTC'));
+
+        try {
+            $scenario = $this->createAttendanceScenario();
+            $this->actingAs($scenario['teacher_user'], 'sanctum');
+
+            // Yesterday (2026-12-09) is accepted
+            $this->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => '2026-12-09',
+                'session_type' => 'daily',
+                'records' => [[
+                    'student_enrollment_id' => $scenario['enrollment']->id,
+                    'status' => 'present',
+                ]],
+            ])
+                ->assertCreated()
+                ->assertJsonPath('data.attendance_date', '2026-12-09')
+                ->assertJsonPath('data.is_future_dated', false);
+
+            // Today in Africa/Addis_Ababa (2026-12-10) is accepted even though UTC is still 2026-12-09
+            $this->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => '2026-12-10',
+                'session_type' => 'daily',
+                'records' => [[
+                    'student_enrollment_id' => $scenario['enrollment']->id,
+                    'status' => 'present',
+                ]],
+            ])
+                ->assertCreated()
+                ->assertJsonPath('data.attendance_date', '2026-12-10')
+                ->assertJsonPath('data.is_future_dated', false);
+
+            // Tomorrow in Africa/Addis_Ababa (2026-12-11) is rejected
+            $this->postJson('/api/attendance/sessions', [
+                'section_id' => $scenario['section']->id,
+                'attendance_date' => '2026-12-11',
+                'session_type' => 'daily',
+                'records' => [[
+                    'student_enrollment_id' => $scenario['enrollment']->id,
+                    'status' => 'present',
+                ]],
+            ])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['attendance_date'])
+                ->assertJsonPath('errors.attendance_date.0', 'Attendance cannot be recorded for a future date.');
+        } finally {
+            $this->travelBack();
+        }
     }
 }

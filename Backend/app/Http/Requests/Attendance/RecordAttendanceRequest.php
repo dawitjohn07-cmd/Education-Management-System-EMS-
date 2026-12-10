@@ -6,6 +6,8 @@ use App\Models\AttendanceSession;
 use App\Models\Section;
 use App\Models\StudentEnrollment;
 use App\Models\User;
+use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Auth\Access\Response;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Http\FormRequest;
@@ -58,7 +60,21 @@ class RecordAttendanceRequest extends FormRequest
                     ->where('session_type', $sessionType)
                     ->where('period_number', $periodNumber),
             ],
-            'attendance_date' => ['required', 'date', 'before_or_equal:today'],
+            'attendance_date' => [
+                'required',
+                'date_format:Y-m-d',
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    if (! is_string($value)) {
+                        return;
+                    }
+
+                    $today = CarbonImmutable::now((string) config('app.timezone', 'Africa/Addis_Ababa'))->toDateString();
+
+                    if ($value > $today) {
+                        $fail('Attendance cannot be recorded for a future date.');
+                    }
+                },
+            ],
             'session_type' => ['required', Rule::in(['daily', 'periodic', 'homeroom'])],
             'period_number' => [
                 'nullable',
@@ -88,6 +104,7 @@ class RecordAttendanceRequest extends FormRequest
     {
         return [
             'section_id.unique' => 'An attendance session has already been recorded for this section, date, and session type.',
+            'attendance_date.date_format' => 'Attendance date must be a valid calendar date (YYYY-MM-DD).',
             'attendance_date.before_or_equal' => 'Attendance cannot be recorded for a future date.',
         ];
     }

@@ -501,7 +501,10 @@ export class AttendanceWorkspaceComponent {
   readonly historyOnly = computed(() => this.isStudent() || this.isParent());
   readonly schools = computed(() => this.user()?.schools ?? []);
 
-  readonly todayDate = this.localToday();
+  get todayDate(): string {
+    return this.localToday();
+  }
+
   readonly statusChoices: ReadonlyArray<{ value: AttendanceStatus; label: string }> = [
     { value: 'present', label: 'Present' },
     { value: 'absent', label: 'Absent' },
@@ -727,11 +730,13 @@ export class AttendanceWorkspaceComponent {
   }
 
   isFutureDateSelected(): boolean {
-    return Boolean(this.attendanceDate) && this.attendanceDate > this.todayDate;
+    const selected = this.normalizeDateOnly(this.attendanceDate);
+    return Boolean(selected) && selected > this.todayDate;
   }
 
   isFutureDatedSession(session: AttendanceSessionView): boolean {
-    return Boolean(session.is_future_dated) || session.attendance_date > this.todayDate;
+    const sessionDate = this.normalizeDateOnly(session.attendance_date);
+    return Boolean(session.is_future_dated) || (Boolean(sessionDate) && sessionDate > this.todayDate);
   }
 
   canSaveForm(): boolean {
@@ -1386,6 +1391,12 @@ export class AttendanceWorkspaceComponent {
   }
 
   private hasRole(role: string): boolean { return this.user()?.roles.includes(role) ?? false; }
+
+  private normalizeDateOnly(value: string | null | undefined): string {
+    const trimmed = (value ?? '').trim();
+    const match = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+    return match ? match[1] : '';
+  }
 
   private localToday(): string {
     const now = new Date();

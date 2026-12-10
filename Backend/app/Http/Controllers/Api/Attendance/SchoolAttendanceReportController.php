@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Assessment;
 use App\Models\User;
 use App\Services\Attendance\SchoolAttendanceReportService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -72,10 +73,12 @@ class SchoolAttendanceReportController extends Controller
     /** @return array{school_id: string, from_date: string, to_date: string} */
     private function validatedFilters(Request $request): array
     {
+        $today = CarbonImmutable::now((string) config('app.timezone', 'Africa/Addis_Ababa'))->toDateString();
+
         return $request->validate([
             'school_id' => ['required', 'integer', 'exists:schools,id'],
-            'from_date' => ['required', 'date', 'before_or_equal:today'],
-            'to_date' => ['required', 'date', 'after_or_equal:from_date', 'before_or_equal:today'],
+            'from_date' => ['required', 'date_format:Y-m-d', "before_or_equal:{$today}"],
+            'to_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:from_date', "before_or_equal:{$today}"],
         ]);
     }
 }
