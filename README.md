@@ -43,7 +43,3 @@ The parent-student uniqueness migration may still be pending. Inspect its duplic
 
 - EMS_MASTER_PROGRESS.md: authoritative handover and next steps.
 - EMS_REQUIREMENTS_AUDIT.md: acceptance status and gaps.
-- EMS_REQUIREMENTS_DECISIONS.md: approved decisions and unresolved policy.
-- EMS_ROLE_GUIDE.md: plain-language role guide.
-- NEXT_AGENT_PROMPT.md: current coding-agent handoff.
-- GEMINI_PROJECT_GUIDE.md: guide-only context for Gemini.
